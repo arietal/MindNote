@@ -1,4 +1,4 @@
-# MindeNote
+# MindNote
 
 Stylus-first mind map with handwritten annotation, rich text nodes, and a portable HTML client.
 
