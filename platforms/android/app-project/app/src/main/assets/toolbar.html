@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body { margin: 0; background: transparent; overflow: visible; }
+.toolbar { display: flex; gap: 4px; padding: 6px; align-items: center; background: #fff; height: 36px; }
+.style-wrap { position: relative; flex-shrink: 0; }
+.style-btn { width: auto; min-width: 48px; padding: 0 8px; font-size: 12px; font-weight: 600; color: #333; border: 1px solid #ddd; background: #fafafa; }
+.style-menu { display: none; position: absolute; top: 100%; left: 0; background: #fff; border: 1px solid #ddd; border-radius: 4px; box-shadow: 0 2px 8px rgba(0,0,0,.15); z-index: 10; min-width: 100px; }
+.style-menu.open { display: block; }
+.style-menu div { padding: 8px 12px; font-size: 13px; cursor: pointer; }
+.style-menu div:hover, .style-menu div.active { background: #e3f2fd; }
+button { width: 34px; height: 30px; border: none; background: transparent; border-radius: 4px; transition: background 0.2s, transform 0.1s; flex-shrink: 0; }
+button:active { transform: scale(0.95); }
+button.active { background: #4CAF50; }
+button.active svg { stroke: #fff; }
+button svg { width: 18px; height: 18px; stroke: #333; fill: none; stroke-width: 2; }
+.sep { width: 1px; height: 20px; background: #ddd; margin: 0 4px; flex-shrink: 0; }
+</style>
+</head>
+<body>
+<div class="toolbar">
+<div class="style-wrap">
+  <button class="style-btn" id="styleBtn" onclick="toggleStyleMenu()">P ▾</button>
+  <div class="style-menu" id="styleMenu">
+    <div data-style="paragraph" onclick="pickStyle('paragraph','P')">Paragraph</div>
+    <div data-style="heading1" onclick="pickStyle('heading1','H1')">Heading 1</div>
+    <div data-style="heading2" onclick="pickStyle('heading2','H2')">Heading 2</div>
+    <div data-style="heading3" onclick="pickStyle('heading3','H3')">Heading 3</div>
+    <div data-style="codeBlock" onclick="pickStyle('codeBlock','Code')">Code</div>
+  </div>
+</div>
+<div class="sep"></div>
+<!-- Inline styles -->
+<button id="btnBold" onclick="cmd('bold')" title="Bold"><svg viewBox="0 0 24 24"><path d="M6 12h9a4 4 0 010 8H7a1 1 0 01-1-1V5a1 1 0 011-1h7a4 4 0 010 8"/></svg></button>
+<button id="btnItalic" onclick="cmd('italic')" title="Italic"><svg viewBox="0 0 24 24"><line x1="19" x2="10" y1="4" y2="4"/><line x1="14" x2="5" y1="20" y2="20"/><line x1="15" x2="9" y1="4" y2="20"/></svg></button>
+<button id="btnUnderline" onclick="cmd('underline')" title="Underline"><svg viewBox="0 0 24 24"><path d="M6 4v6a6 6 0 0 0 12 0V4"/><line x1="4" x2="20" y1="20" y2="20"/></svg></button>
+<div class="sep"></div>
+<!-- Horizontal alignment -->
+<button id="btnAlignLeft" onclick="cmd('alignLeft')" title="Align left"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h12M3 18h18"/></svg></button>
+<button id="btnAlignCenter" onclick="cmd('alignCenter')" title="Align center"><svg viewBox="0 0 24 24"><path d="M3 6h18M6 12h12M3 18h18"/></svg></button>
+<button id="btnAlignRight" onclick="cmd('alignRight')" title="Align right"><svg viewBox="0 0 24 24"><path d="M3 6h18M9 12h12M3 18h18"/></svg></button>
+<!-- Vertical alignment (tables) -->
+<button id="btnVAlignTop" onclick="cmd('vAlignTop')" title="Align top"><svg viewBox="0 0 24 24"><path d="M3 4h18M8 8v12M16 8v12M6 8h4M14 8h4"/></svg></button>
+<button id="btnVAlignMiddle" onclick="cmd('vAlignMiddle')" title="Align middle"><svg viewBox="0 0 24 24"><path d="M3 12h18M8 4v16M16 4v16"/></svg></button>
+<button id="btnVAlignBottom" onclick="cmd('vAlignBottom')" title="Align bottom"><svg viewBox="0 0 24 24"><path d="M3 20h18M8 4v12M16 4v12M6 16h4M14 16h4"/></svg></button>
+<div class="sep"></div>
+<!-- Lists & structure -->
+<button onclick="cmd('insertUnorderedList')" title="List"><svg viewBox="0 0 24 24"><path d="M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13"/></svg></button>
+<button onclick="cmd('insertOrderedList')" title="Numbered"><svg viewBox="0 0 24 24"><path d="M11 5h10M11 12h10M11 19h10"/></svg></button>
+<button onclick="cmd('insertTable')" title="Table"><svg viewBox="0 0 24 24"><path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18"/></svg></button>
+<button onclick="cmd('createLink')" title="Link"><svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/></svg></button>
+<div class="sep"></div>
+<button onclick="cmd('done')" title="Done"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></button>
+</div>
+<script>
+function cmd(c) { if (window.Android) Android.toolbarCmd(c); }
+function toggleStyleMenu() {
+  const menu = document.getElementById('styleMenu');
+  const open = menu.classList.toggle('open');
+  if (window.Android && Android.setToolbarExpanded) Android.setToolbarExpanded(open);
+}
+function pickStyle(cmdName, label) {
+  cmd(cmdName);
+  document.getElementById('styleBtn').textContent = label + ' ▾';
+  document.getElementById('styleMenu').classList.remove('open');
+  document.querySelectorAll('#styleMenu div').forEach(d => d.classList.toggle('active', d.dataset.style === cmdName));
+  if (window.Android && Android.setToolbarExpanded) Android.setToolbarExpanded(false);
+}
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('.style-wrap')) {
+    const menu = document.getElementById('styleMenu');
+    if (menu.classList.contains('open')) {
+      menu.classList.remove('open');
+      if (window.Android && Android.setToolbarExpanded) Android.setToolbarExpanded(false);
+    }
+  }
+});
+function setState(bold, italic, underline, style) {
+  document.getElementById('btnBold').classList.toggle('active', bold);
+  document.getElementById('btnItalic').classList.toggle('active', italic);
+  document.getElementById('btnUnderline').classList.toggle('active', underline);
+  if (style) {
+    const labels = { paragraph: 'P', heading1: 'H1', heading2: 'H2', heading3: 'H3', codeBlock: 'Code' };
+    document.getElementById('styleBtn').textContent = (labels[style] || 'P') + ' ▾';
+    document.querySelectorAll('#styleMenu div').forEach(d => d.classList.toggle('active', d.dataset.style === style));
+  }
+}
+</script>
+</body>
+</html>
