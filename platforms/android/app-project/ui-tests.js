@@ -2538,8 +2538,16 @@ async function run() {
       await note.locator('.rollup').click();
       const table = note.locator('.body-content table');
       await table.waitFor();
-      await note.evaluate(el => Promise.allSettled(el.getAnimations().map(animation => animation.finished)));
-      const widths = locator => locator.evaluate(el => [el.offsetWidth, ...[...el.rows[0].cells].map(cell => cell.offsetWidth)]);
+      await note.evaluate(el => Promise.allSettled(el.getAnimations({ subtree: true }).map(animation => animation.finished)));
+      const widths = async locator => {
+        const deadline = Date.now() + 4000;
+        do {
+          const values = await locator.evaluate(el => [el.offsetWidth, ...[...el.rows[0].cells].map(cell => cell.offsetWidth)]);
+          if (values.every(value => value > 0)) return values;
+          await preview.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+        } while (Date.now() < deadline);
+        assert.fail('The table did not reach a measurable width');
+      };
       const original = await widths(table);
       await preview.getByRole('button', { name: 'Maximize', exact: true }).click();
       const overlay = preview.locator('#maxOverlay.open');
