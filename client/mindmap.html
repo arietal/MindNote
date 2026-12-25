@@ -42,6 +42,18 @@ SOFTWARE.
   svg.ann-layer { position: absolute; top: 0; left: 0; width: 4000px; height: 4000px; pointer-events: none; overflow: visible; z-index: 1; }
   body.panning .node { pointer-events: none; }
   body.panning #edges { pointer-events: none; }
+  .edge-hit { pointer-events: stroke; cursor: pointer; touch-action: none; outline: none; }
+  .edge-hit:focus-visible, .edge-hit.edge-picked { stroke: #3984bf; stroke-opacity: .22; }
+  .edge-label { font: 13px sans-serif; fill: #222; stroke: #fff; stroke-width: 5px; stroke-linejoin: round; paint-order: stroke; pointer-events: auto; cursor: pointer; }
+  .edge-route-point { fill: #fff; stroke: #176ca4; stroke-width: 2px; cursor: move; touch-action: none; pointer-events: all; }
+  .edge-menu { z-index: 1020; }
+  #edgeStyle { border: 1px solid #aaa; border-radius: 9px; box-sizing: border-box; width: min(340px, calc(100% - 30px)); color: #222; padding: 15px; }
+  #edgeStyle::backdrop { background: rgba(0,0,0,.3); }
+  #edgeStyle form, #edgeStyle label { display: grid; gap: 8px; }
+  #edgeStyle label { grid-template-columns: 1fr 1fr; align-items: center; font-size: 13px; }
+  #edgeStyle input, #edgeStyle select { min-width: 0; min-height: 30px; box-sizing: border-box; }
+  #edgeStyle footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+  #edgeStyle button { min-height: 32px; padding-inline: 12px; }
   .node.selected { z-index: 5; }
   .node.selected .titlebar { box-shadow: 0 0 0 4px #333, 0 2px 8px rgba(0,0,0,.4); }
   .node.focused .body.open { box-shadow: inset 0 0 0 2px #2196F3; }
@@ -2656,7 +2668,7 @@ function floatingCreationTarget(event) {
   }
   const frame = event.target.closest('.canvas-viewport');
   const node = frame && nodes.find(n => n.el === frame.parentElement);
-  if (node && !node.rolledUp && event.target.closest('.node') === node.el && !event.target.closest('.resize, button, a')) {
+  if (node && !node.rolledUp && event.target.closest('.node') === node.el && !event.target.closest('.resize, button, a, [data-edge-key]')) {
     return spotInBody(node, point);
   }
   const editor = tiptapEditor;
@@ -3989,9 +4001,422 @@ function showBackgroundPicker(n, anchor) {
 // Edges: parent links and dashed cross-references
 // =============================================================================
 
+const EDGE_PATTERNS = { solid: '', dashed: '8 5', dotted: '1 5', 'dash-dot': '8 4 1 4' };
+const EDGE_ROUTES = { auto: 'Automatic', straight: 'Straight', angular: 'Manual corners', spline: 'Manual spline' };
+const EDGE_MARKERS = {
+  none: 'None', arrow: 'Open arrow', triangle: 'Filled triangle', 'open-triangle': 'Hollow triangle',
+  diamond: 'Filled diamond', 'open-diamond': 'Hollow diamond', circle: 'Filled circle', 'open-circle': 'Hollow circle'
+};
+const edgeMarkerShapes = {
+  arrow: 'M1 1 10 5.5 1 10', triangle: 'M1 1 10 5.5 1 10Z',
+  diamond: 'M1 5.5 5.5 1 10 5.5 5.5 10Z',
+  circle: 'M10 5.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0'
+};
+let activeEdgeKey = null;
+let edgeGesture = null;
+function edgeSvg(tag, attributes) {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  return element;
+}
+function edgePointBasis(start, end) {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const normalX = -dy / length;
+  const normalY = dx / length;
+  return {
+    absolute: ({ along, offset }) => ({
+      x: start.x + along * dx + offset * normalX,
+      y: start.y + along * dy + offset * normalY
+    }),
+    relative: ({ x, y }) => ({
+      along: ((x - start.x) * dx + (y - start.y) * dy) / (length * length),
+      offset: (x - start.x) * normalX + (y - start.y) * normalY
+    })
+  };
+}
+function edgeLine(points) {
+  return points.map(({ x, y }, index) => `${index ? 'L' : 'M'}${x},${y}`).join(' ');
+}
+function edgeSpline(points) {
+  let path = edgeLine([points[0]]);
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i - 1] || points[i];
+    const b = points[i];
+    const c = points[i + 1];
+    const d = points[i + 2] || c;
+    path += ` C${b.x + (c.x - a.x) / 6},${b.y + (c.y - a.y) / 6} ${c.x - (d.x - b.x) / 6},${c.y - (d.y - b.y) / 6} ${c.x},${c.y}`;
+  }
+  return path;
+}
+function edgeSegmentHits(a, b, box) {
+  let low = 0, high = 1;
+  for (const [start, end, min, max] of [[a.x, b.x, box.left, box.right], [a.y, b.y, box.top, box.bottom]]) {
+    const span = end - start;
+    if (!span) {
+      if (start <= min || start >= max) return false;
+      continue;
+    }
+    const near = (min - start) / span;
+    const far = (max - start) / span;
+    low = Math.max(low, Math.min(near, far));
+    high = Math.min(high, Math.max(near, far));
+    if (low >= high) return false;
+  }
+  return true;
+}
+function edgeAutoRoute(path, start, end, nodesInLayer, from, to) {
+  const margin = 120;
+  const inRange = node => node !== from && node !== to && node.el.isConnected
+    && node.el.style.display !== 'none'
+    && node.x < Math.max(start.x, end.x) + margin && node.x + nodeW(node) > Math.min(start.x, end.x) - margin
+    && node.y < Math.max(start.y, end.y) + margin && node.y + nodeH(node) > Math.min(start.y, end.y) - margin;
+  const obstacles = nodesInLayer.filter(inRange).map(node => ({
+    left: node.x - 8, top: node.y - 8, right: node.x + nodeW(node) + 8, bottom: node.y + nodeH(node) + 8
+  })).filter(box => ![start, end].some(point => point.x > box.left && point.x < box.right && point.y > box.top && point.y < box.bottom));
+  if (!obstacles.length) return;
+  const length = path.getTotalLength();
+  const samples = Math.max(8, Math.min(60, Math.ceil(length / 18)));
+  let previous = start;
+  let blocked = false;
+  for (let i = 1; i <= samples && !blocked; i++) {
+    const point = path.getPointAtLength(length * i / samples);
+    blocked = obstacles.some(box => edgeSegmentHits(previous, point, box));
+    previous = point;
+  }
+  if (!blocked) return;
+  const middle = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
+  const distanceToMiddle = box => Math.hypot((box.left + box.right) / 2 - middle.x, (box.top + box.bottom) / 2 - middle.y);
+  const corners = obstacles.slice().sort((a, b) => distanceToMiddle(a) - distanceToMiddle(b)).slice(0, 16)
+    .flatMap(box => [
+      { x: box.left - 1, y: box.top - 1 }, { x: box.right + 1, y: box.top - 1 },
+      { x: box.left - 1, y: box.bottom + 1 }, { x: box.right + 1, y: box.bottom + 1 }
+    ]);
+  const points = [start, end, ...corners];
+  const costs = points.map((_, index) => index === 0 ? 0 : Infinity);
+  const parents = points.map(() => -1);
+  const visited = new Set();
+  while (visited.size < points.length) {
+    const index = costs.reduce((best, cost, i) => !visited.has(i) && cost < (costs[best] ?? Infinity) ? i : best, -1);
+    if (index < 0 || index === 1) break;
+    visited.add(index);
+    points.forEach((point, next) => {
+      if (visited.has(next)) return;
+      const current = points[index];
+      const cost = costs[index] + Math.hypot(current.x - point.x, current.y - point.y);
+      if (cost >= costs[next] || obstacles.some(box => edgeSegmentHits(current, point, box))) return;
+      costs[next] = cost;
+      parents[next] = index;
+    });
+  }
+  if (parents[1] < 0) return;
+  const route = [];
+  for (let i = 1; i >= 0; i = parents[i]) route.unshift(points[i]);
+  path.setAttribute('d', edgeLine(route));
+}
+function edgeBoundary(node, toward) {
+  const width = nodeW(node) / 2;
+  const height = Math.max(1, nodeH(node) / 2);
+  const x = node.x + width;
+  const y = node.y + height;
+  const dx = toward.x - x;
+  const dy = toward.y - y;
+  const scale = Math.min(width / Math.abs(dx || 0.0001), height / Math.abs(dy || 0.0001));
+  return { x: x + dx * scale, y: y + dy * scale };
+}
+function appendEdgeMarker(defs, path, edge, position, color) {
+  const key = position === 'start' ? 'startMarker' : 'endMarker';
+  const name = edge.style[key];
+  if (name == null || name === 'none') {
+    if (name === 'none') path.removeAttribute('marker-' + position);
+    return;
+  }
+  const id = 'edge-marker-' + edge.key.replace(/[^a-z\d-]/gi, '-') + '-' + position;
+  const size = edge.style[key + 'Size'] ?? 13;
+  const marker = edgeSvg('marker', { id, viewBox: '0 0 11 11', markerWidth: size, markerHeight: size,
+    refX: 10, refY: 5.5, markerUnits: 'userSpaceOnUse', orient: 'auto-start-reverse' });
+  const shape = edgeMarkerShapes[name.replace('open-', '')];
+  marker.appendChild(edgeSvg('path', {
+    d: shape, fill: name === 'arrow' ? 'none' : name.startsWith('open-') ? '#fff' : color,
+    stroke: color, 'stroke-width': 1.1, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'
+  }));
+  defs.appendChild(marker);
+  path.setAttribute('marker-' + position, `url(#${id})`);
+}
+function drawEdgeTaper(group, path, width, endWidth, color, dash) {
+  const length = path.getTotalLength();
+  const steps = Math.max(8, Math.min(96, Math.ceil(length / 4)));
+  const left = [], right = [];
+  for (let i = 0; i <= steps; i++) {
+    const distance = length * i / steps;
+    const point = path.getPointAtLength(distance);
+    const a = path.getPointAtLength(Math.max(0, distance - .5));
+    const b = path.getPointAtLength(Math.min(length, distance + .5));
+    const span = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const radius = (width + (endWidth - width) * i / steps) / 2;
+    const x = (a.y - b.y) * radius / span;
+    const y = (b.x - a.x) * radius / span;
+    left.push({ x: point.x + x, y: point.y + y });
+    right.push({ x: point.x - x, y: point.y - y });
+  }
+  const outline = edgeSvg('path', { d: edgeLine([...left, ...right.reverse()]) + 'Z', fill: color });
+  if (dash) {
+    const id = 'taper-' + path.parentNode.dataset.edgeKey.replace(/[^a-z\d-]/gi, '-');
+    const mask = edgeSvg('mask', { id, 'mask-type': 'alpha' });
+    mask.appendChild(edgeSvg('path', { d: path.getAttribute('d'), fill: 'none', stroke: 'white',
+      'stroke-width': Math.max(width, endWidth) + 4, 'stroke-dasharray': dash, 'stroke-linecap': 'round' }));
+    group.appendChild(mask);
+    outline.setAttribute('mask', `url(#${id})`);
+  }
+  group.insertBefore(outline, path);
+  path.setAttribute('stroke', 'transparent');
+}
+function edgeRelativePointer(event, group, basis) {
+  const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(group.getScreenCTM().inverse());
+  return basis.relative(point);
+}
+function edgeTogglePoint(edge, point, index) {
+  const points = [...(edge.style.points || [])];
+  if (index == null) {
+    let insert = points.findIndex(item => item.along > point.along);
+    if (insert < 0) insert = points.length;
+    if (points.length >= 32) return;
+    points.splice(insert, 0, point);
+  } else points.splice(index, 1);
+  edge.update({ ...edge.style, points, route: ['angular', 'spline'].includes(edge.style.route) ? edge.style.route : 'spline' });
+  activeEdgeKey = edge.key;
+  drawEdges();
+}
+function finishEdgeGesture(event) {
+  if (edgeGesture?.id !== event.pointerId) return;
+  clearTimeout(edgeGesture.timer);
+  edgeGesture = null;
+}
+document.addEventListener('pointerup', finishEdgeGesture);
+document.addEventListener('pointercancel', finishEdgeGesture);
+document.addEventListener('pointermove', event => {
+  const gesture = edgeGesture;
+  if (!gesture || gesture.id !== event.pointerId) return;
+  if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < 7 && !gesture.dragging) return;
+  clearTimeout(gesture.timer);
+  if (!gesture.move) return;
+  gesture.dragging = true;
+  gesture.move(event);
+});
+function edgePointerMenu(element, show, dragPoint = null) {
+  element.oncontextmenu = event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (element.isConnected && !document.getElementById('edgePointMenu')) show(event);
+  };
+  element.onpointerdown = event => {
+    if (event.button !== 0 || !event.isPrimary || mode !== 'select' || editorAnnotating) return;
+    const hold = { id: event.pointerId, x: event.clientX, y: event.clientY, move: dragPoint };
+    hold.timer = setTimeout(() => { hold.move = null; if (element.isConnected) show(event); }, 450);
+    edgeGesture = hold;
+  };
+}
+function showEdgePointMenu(event, edge, point, index) {
+  const add = index == null;
+  showConnectionMenu(event, 'edgePointMenu', [[add ? 'Add route point' : 'Remove route point',
+    add ? MENU_ICONS.block : MENU_ICONS.delete, () => edgeTogglePoint(edge, point, index)]]);
+}
+function edgeTapBlocked() {
+  return mode !== 'select' || editorAnnotating || !!document.getElementById('edgePointMenu');
+}
+function renderInteractiveEdge(path, edge, nodesInLayer) {
+  const layer = path.parentNode;
+  const group = edgeSvg('g', { 'data-edge-key': edge.key });
+  layer.insertBefore(group, path);
+  group.appendChild(path);
+  path.style.pointerEvents = 'none';
+  path.onclick = null;
+  const style = edge.style;
+  const { start, end } = edge;
+  const basis = edgePointBasis(start, end);
+  const points = (style.points || []).map(basis.absolute);
+  const route = style.route || 'auto';
+  if (route === 'straight') path.setAttribute('d', edgeLine([start, end]));
+  else if (route === 'angular' || route === 'spline') {
+    path.setAttribute('d', (route === 'spline' ? edgeSpline : edgeLine)([start, ...points, end]));
+  } else edgeAutoRoute(path, start, end, nodesInLayer, edge.from, edge.to);
+  const color = style.color || path.getAttribute('stroke');
+  const width = style.width ?? Number(path.getAttribute('stroke-width'));
+  const dash = style.pattern ? EDGE_PATTERNS[style.pattern] : path.getAttribute('stroke-dasharray') || '';
+  path.setAttribute('stroke', color);
+  path.setAttribute('stroke-width', width);
+  path.setAttribute('stroke-linecap', 'round');
+  path.setAttribute('stroke-linejoin', 'round');
+  if (dash) path.setAttribute('stroke-dasharray', dash);
+  else path.removeAttribute('stroke-dasharray');
+  if (style.startMarker && style.startMarker !== 'none' || style.endMarker && style.endMarker !== 'none') {
+    const defs = edgeSvg('defs', {});
+    group.prepend(defs);
+    appendEdgeMarker(defs, path, edge, 'start', color);
+    appendEdgeMarker(defs, path, edge, 'end', color);
+  }
+  if (style.endMarker === 'none') path.removeAttribute('marker-end');
+  if (style.taper && style.taper !== 'none') {
+    drawEdgeTaper(group, path, style.taper === 'to-start' ? Math.max(.5, width * .25) : width,
+      style.taper === 'to-end' ? Math.max(.5, width * .25) : width, color, dash);
+  }
+  const selected = activeEdgeKey === edge.key;
+  const hit = edgeSvg('path', { class: 'edge-hit', d: path.getAttribute('d'), fill: 'none', stroke: 'transparent',
+    'stroke-width': Math.max(20, width + 10), 'vector-effect': 'non-scaling-stroke', tabindex: '0',
+    role: 'button', 'aria-label': style.label || `${edge.from.text} to ${edge.to.text}` });
+  if (selected) hit.classList.add('edge-picked');
+  const select = event => {
+    if (edgeTapBlocked()) return;
+    event.stopPropagation();
+    activeEdgeKey = edge.key;
+    showEdgeOptions(event, edge);
+    drawEdges();
+  };
+  hit.onclick = select;
+  hit.onkeydown = event => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    select(event);
+  };
+  edgePointerMenu(hit, event => showEdgePointMenu(event, edge, edgeRelativePointer(event, group, basis)));
+  group.appendChild(hit);
+  if (style.label) {
+    const middle = path.getPointAtLength(path.getTotalLength() / 2);
+    const label = edgeSvg('text', { class: 'edge-label', x: middle.x, y: middle.y - 5, 'text-anchor': 'middle' });
+    label.textContent = style.label;
+    group.appendChild(label);
+    label.onclick = select;
+    edgePointerMenu(label, event => showEdgePointMenu(event, edge, edgeRelativePointer(event, group, basis)));
+  }
+  if (selected && ['angular', 'spline'].includes(route)) {
+    points.forEach((point, index) => {
+      const handle = edgeSvg('circle', { class: 'edge-route-point', cx: point.x, cy: point.y, r: 8, 'aria-label': 'Route point' });
+      group.appendChild(handle);
+      const inverse = group.getScreenCTM().inverse();
+      edgePointerMenu(handle, event => showEdgePointMenu(event, edge, null, index), event => {
+        const moved = new DOMPoint(event.clientX, event.clientY).matrixTransform(inverse);
+        const next = [...edge.style.points];
+        next[index] = basis.relative(moved);
+        edge.update({ ...edge.style, points: next });
+        edge.style = { ...edge.style, points: next };
+        drawEdges();
+      });
+    });
+  }
+}
+function showConnectionMenu(event, id, items) {
+  document.getElementById('edgeMenu')?.remove();
+  document.getElementById('edgePointMenu')?.remove();
+  const menu = document.createElement('div');
+  menu.id = id;
+  menu.className = 'menu action-menu open edge-menu';
+  for (const [label, icon, run] of items) {
+    const item = menuAction(label, icon);
+    item.onclick = () => { menu.remove(); run(); };
+    menu.appendChild(item);
+  }
+  const rect = event.currentTarget?.getBoundingClientRect() || event.target.getBoundingClientRect();
+  const anchor = { getBoundingClientRect: () => new DOMRect(event.clientX ?? rect.left, event.clientY ?? rect.top, 0, 0) };
+  document.body.appendChild(menu);
+  positionPopup(menu, anchor, { align: 'left', gap: 4 });
+  if (event.type === 'keydown') menu.querySelector('button').focus();
+}
+function showEdgeOptions(event, edge) {
+  const items = [
+    ['Label and style', MENU_ICONS.settings, () => editEdgeAppearance(edge)],
+    ['Go to source', MENU_ICONS.source, () => goToShadowSource(edge.from)],
+    ['Go to target', MENU_ICONS.crossRef, () => goToShadowSource(edge.to)]
+  ];
+  if (edge.remove) items.push(['Remove link', MENU_ICONS.delete, edge.remove]);
+  showConnectionMenu(event, 'edgeMenu', items);
+}
+function editEdgeAppearance(edge) {
+  const old = document.getElementById('edgeStyle');
+  if (old) old.remove();
+  const dialog = document.createElement('dialog');
+  const form = document.createElement('form');
+  dialog.id = 'edgeStyle';
+  dialog.setAttribute('aria-label', 'Edge label and style');
+  form.method = 'dialog';
+  const addField = (text, name, field) => {
+    field.name = name;
+    field.setAttribute('aria-label', text);
+    const label = document.createElement('label');
+    const caption = document.createElement('span');
+    caption.textContent = text;
+    label.append(caption, field);
+    form.appendChild(label);
+    return field;
+  };
+  const input = (text, name, value, type = 'text', min, max) => {
+    const field = document.createElement('input');
+    field.type = type;
+    field.value = value;
+    if (min != null) { field.min = min; field.max = max; field.step = '.5'; }
+    if (type === 'text') field.maxLength = 140;
+    return addField(text, name, field);
+  };
+  const selectField = (text, name, values, current) => {
+    const field = document.createElement('select');
+    for (const [value, label] of Object.entries(values)) field.appendChild(new Option(label, value));
+    field.value = current;
+    return addField(text, name, field);
+  };
+  const style = edge.style;
+  input('Label', 'label', style.label || '');
+  const color = input('Line color', 'color', /^#[a-f\d]{6}$/i.test(style.color || edge.color) ? style.color || edge.color : '#666666', 'color');
+  color.addEventListener('input', () => color.dataset.changed = 'true');
+  input('Line width', 'width', style.width ?? edge.width, 'number', .5, 20);
+  selectField('Stroke pattern', 'pattern', { default: 'Default', solid: 'Solid', dashed: 'Dashed', dotted: 'Dotted', 'dash-dot': 'Dash-dot' }, style.pattern ?? 'default');
+  selectField('Taper', 'taper', { none: 'None', 'to-end': 'Thinner toward end', 'to-start': 'Thinner toward start' }, style.taper ?? 'none');
+  selectField('Routing', 'route', EDGE_ROUTES, style.route || 'auto');
+  selectField('Start marker', 'startMarker', EDGE_MARKERS, style.startMarker || 'none');
+  input('Start marker size', 'startMarkerSize', style.startMarkerSize ?? 13, 'number', 5, 40);
+  selectField('End marker', 'endMarker', EDGE_MARKERS, style.endMarker ?? edge.endMarker ?? 'none');
+  input('End marker size', 'endMarkerSize', style.endMarkerSize ?? 13, 'number', 5, 40);
+
+  const footer = document.createElement('footer');
+  const cancel = document.createElement('button');
+  cancel.type = 'button';
+  cancel.textContent = 'Cancel';
+  cancel.onclick = () => dialog.close();
+  const apply = document.createElement('button');
+  apply.textContent = 'Apply';
+  footer.append(cancel, apply);
+  form.appendChild(footer);
+  dialog.appendChild(form);
+  document.body.appendChild(dialog);
+  form.onsubmit = event => {
+    event.preventDefault();
+    const values = Object.fromEntries(new FormData(form));
+    const { label, width, pattern, taper, route, startMarker, startMarkerSize, endMarker, endMarkerSize } = values;
+    const points = style.points || [];
+    edge.update({
+      ...style, label: label.trim(), width: Number(width), pattern: pattern === 'default' ? undefined : pattern,
+      color: color.dataset.changed ? values.color : style.color, taper, route, startMarker, endMarker,
+      startMarkerSize: Number(startMarkerSize), endMarkerSize: Number(endMarkerSize),
+      points: !points.length && ['angular', 'spline'].includes(route) ? [{ along: .5, offset: 0 }] : points
+    });
+    dialog.close();
+    drawEdges();
+  };
+  dialog.onclose = () => dialog.remove();
+  dialog.showModal();
+}
+document.addEventListener('pointerdown', event => {
+  if (event.target.closest('.edge-menu, #edgeStyle, [data-edge-key]')) return;
+  document.getElementById('edgeMenu')?.remove();
+  document.getElementById('edgePointMenu')?.remove();
+  if (activeEdgeKey != null) {
+    activeEdgeKey = null;
+    drawEdges();
+  }
+});
+
 function drawBodyEdges() {
   document.querySelectorAll('.body-canvas').forEach(canvasLayer => {
-    let svg = canvasLayer.querySelector('svg.body-edges');
+    let svg = canvasLayer.querySelector(':scope > svg.body-edges');
     if (!svg) {
       svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('class', 'body-edges');
@@ -3999,16 +4424,17 @@ function drawBodyEdges() {
       canvasLayer.insertBefore(svg, canvasLayer.firstChild);
     }
     svg.innerHTML = '';
-    const nodesIn = Array.from(canvasLayer.querySelectorAll('.node')).map(el => nodes.find(n => n.el === el)).filter(Boolean);
+    const nodesIn = Array.from(canvasLayer.querySelectorAll(':scope > .node')).map(el => nodes.find(n => n.el === el)).filter(Boolean);
     nodesIn.forEach(n => {
       if (!n.parent || !n.parent._inBody) return;
       const p = n.parent;
       if (!nodesIn.includes(p)) return;
       const pEl = p.el, cEl = n.el;
       if (!pEl || !cEl) return;
-      const x1 = p.x + pEl.offsetWidth;
+      const goLeft = n.side === 'left';
+      const x1 = goLeft ? p.x : p.x + pEl.offsetWidth;
       const y1 = p.y + pEl.offsetHeight / 2;
-      const x2 = n.x;
+      const x2 = goLeft ? n.x + cEl.offsetWidth : n.x;
       const y2 = n.y + cEl.offsetHeight / 2;
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       path.setAttribute('d', `M ${x1} ${y1} C ${(x1+x2)/2} ${y1}, ${(x1+x2)/2} ${y2}, ${x2} ${y2}`);
@@ -4016,13 +4442,20 @@ function drawBodyEdges() {
       path.setAttribute('fill', 'none');
       path.setAttribute('stroke-width', '2');
       svg.appendChild(path);
+      const start = { x: x1, y: y1 }, end = { x: x2, y: y2 };
+      renderInteractiveEdge(path, {
+        key: `tree-${p.id}-${n.id}`, from: p, to: n, start, end,
+        color: path.getAttribute('stroke'), width: Number(path.getAttribute('stroke-width')),
+        style: n.parentEdge || {}, update: appearance => { n.parentEdge = appearance; }
+      }, nodesIn);
     });
   });
 }
 function drawEdges() {
   edgesSvg.innerHTML = '';
   const isVisible = (n) => n.el && n.el.parentNode && n.el.style.display !== 'none';
-  nodes.forEach(n => {
+  const visibleNodes = nodes.filter(n => !n._inBody && isVisible(n));
+  visibleNodes.forEach(n => {
     if (!n.parent || !isVisible(n) || !isVisible(n.parent)) return;
     if (n._inBody) return; // drawn into the body-canvas SVG instead
     const p = n.parent;
@@ -4030,14 +4463,14 @@ function drawEdges() {
     const tb2 = n.el.querySelector('.titlebar');
     const goLeft = n.side === 'left';
     // Attach to visible boundary: board frame if unrolled, pill if rolled
-    const pBody = p.el.querySelector('.body');
+    const pBody = p.el.querySelector(':scope > .body');
     const pUnrolled = pBody && pBody.classList.contains('open');
-    const pVisibleH = pUnrolled ? p.el.offsetHeight : (tb ? tb.offsetHeight : p.el.offsetHeight);
+    const pVisibleH = pUnrolled || p.titleHidden ? p.el.offsetHeight : (tb ? tb.offsetHeight : p.el.offsetHeight);
     const pVisibleW = pUnrolled ? p.el.offsetWidth : nodeW(p);
     const x1 = goLeft ? p.x : p.x + pVisibleW;
     const y1 = p.y + pVisibleH / 2;
     const x2 = goLeft ? n.x + nodeW(n) : n.x;
-    const y2 = n.y + (tb2 ? tb2.offsetHeight / 2 : n.el.offsetHeight / 2);
+    const y2 = n.y + (tb2 && !n.titleHidden ? tb2.offsetHeight / 2 : n.el.offsetHeight / 2);
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     const d = `M ${x1} ${y1} C ${(x1+x2)/2} ${y1}, ${(x1+x2)/2} ${y2}, ${x2} ${y2}`;
     path.setAttribute('d', d);
@@ -4050,11 +4483,16 @@ function drawEdges() {
     path.dataset.src = p.id;
     path.dataset.tgt = n.id;
     path.dataset.implicit = '1';
-    path.onclick = (e) => { e.stopPropagation(); showLinkEdgeMenu(e, p, n, path); };
     edgesSvg.appendChild(path);
+    const start = { x: x1, y: y1 }, end = { x: x2, y: y2 };
+      renderInteractiveEdge(path, {
+        key: `tree-${p.id}-${n.id}`, from: p, to: n, start, end,
+        color: path.getAttribute('stroke'), width: Number(path.getAttribute('stroke-width')),
+        style: n.parentEdge || {}, update: appearance => { n.parentEdge = appearance; }
+      }, visibleNodes);
   });
   // Reference edges (dashed, directed)
-  nodes.forEach(src => {
+  visibleNodes.forEach(src => {
     const html = src.html || '';
     const re = /data-node-ref="(\d+)"/g;
     let m;
@@ -4064,13 +4502,11 @@ function drawEdges() {
       if (seen.has(tid)) continue;
       seen.add(tid);
       const tgt = nodes.find(x => String(x.id) === tid);
-      if (!tgt || !isVisible(tgt) || !isVisible(src)) continue;
-      const x1 = src.x + src.el.offsetWidth / 2;
-      const y1 = src.y + src.el.offsetHeight / 2;
-      const x2 = tgt.x + tgt.el.offsetWidth / 2;
-      const y2 = tgt.y + tgt.el.offsetHeight / 2;
+      if (!tgt || tgt._inBody || !isVisible(tgt)) continue;
+      const start = edgeBoundary(src, { x: tgt.x + nodeW(tgt) / 2, y: tgt.y + nodeH(tgt) / 2 });
+      const end = edgeBoundary(tgt, { x: src.x + nodeW(src) / 2, y: src.y + nodeH(src) / 2 });
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', `M ${x1} ${y1} L ${x2} ${y2}`);
+      path.setAttribute('d', edgeLine([start, end]));
       path.setAttribute('stroke', '#FF9800');
       path.setAttribute('stroke-dasharray', '6 4');
       path.setAttribute('fill', 'none');
@@ -4080,17 +4516,21 @@ function drawEdges() {
       path.style.cursor = 'pointer';
       path.dataset.src = src.id;
       path.dataset.tgt = tgt.id;
-      path.onclick = (e) => { e.stopPropagation(); showRefMenu(e, src, tgt); };
       edgesSvg.appendChild(path);
+      renderInteractiveEdge(path, {
+        key: `reference-${src.id}-${tgt.id}`, from: src, to: tgt, start, end,
+        color: path.getAttribute('stroke'), width: Number(path.getAttribute('stroke-width')),
+        style: src.referenceEdges?.[tgt.id] || {}, update: appearance => { (src.referenceEdges ??= {})[tgt.id] = appearance; }, endMarker: 'arrow'
+      }, visibleNodes);
     }
   });
   // Soft links colored by type
   const softColors = { query: '#42A5F5', ref: '#7E57C2', wiki: '#7E57C2', promoted: '#E91E63', default: '#9E9E9E' };
-  nodes.forEach(n => {
+  visibleNodes.forEach(n => {
     if (!n.softLinks) return;
-    n.softLinks.forEach(sl => {
+    n.softLinks.forEach((sl, index) => {
       const tgt = nodes.find(x => x.id === sl.target);
-      if (!tgt || !isVisible(tgt) || !isVisible(n)) return;
+      if (!tgt || tgt._inBody || !isVisible(tgt)) return;
       const x1 = n.x + nodeW(n), y1 = n.y + nodeH(n) / 2;
       const x2 = tgt.x, y2 = tgt.y + nodeH(tgt) / 2;
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -4106,21 +4546,26 @@ function drawEdges() {
       path.dataset.src = n.id;
       path.dataset.tgt = tgt.id;
       path.dataset.soft = sl.type || 'default';
-      path.onclick = (e) => { e.stopPropagation(); showLinkEdgeMenu(e, n, tgt, path); };
       edgesSvg.appendChild(path);
+      const start = { x: x1, y: y1 }, end = { x: x2, y: y2 };
+      renderInteractiveEdge(path, {
+        key: `soft-${n.id}-${tgt.id}-${index}`, from: n, to: tgt, start, end,
+        color: path.getAttribute('stroke'), width: Number(path.getAttribute('stroke-width')),
+        style: sl.appearance || {}, update: appearance => { sl.appearance = appearance; }
+      }, visibleNodes);
     });
   });
   if (typeof drawBodyEdges === 'function') drawBodyEdges();
   // Cross-edges (symbolic links)
-  nodes.forEach(n => {
+  visibleNodes.forEach(n => {
     if (!n.crossEdges) return;
     n.crossEdges.forEach(ce => {
       const tgt = getCrossEdgeTarget(ce);
-      if (!tgt || !isVisible(tgt) || !isVisible(n)) return;
-      const x1 = n.x + nodeW(n) / 2, y1 = n.y + nodeH(n) / 2;
-      const x2 = tgt.x + nodeW(tgt) / 2, y2 = tgt.y + nodeH(tgt) / 2;
+      if (!tgt || tgt._inBody || !isVisible(tgt)) return;
+      const start = edgeBoundary(n, { x: tgt.x + nodeW(tgt) / 2, y: tgt.y + nodeH(tgt) / 2 });
+      const end = edgeBoundary(tgt, { x: n.x + nodeW(n) / 2, y: n.y + nodeH(n) / 2 });
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', `M ${x1} ${y1} L ${x2} ${y2}`);
+      path.setAttribute('d', edgeLine([start, end]));
       path.setAttribute('stroke', '#9C27B0');
       path.setAttribute('stroke-dasharray', '8 4');
       path.setAttribute('stroke-width', '2');
@@ -4128,116 +4573,15 @@ function drawEdges() {
       path.style.cursor = 'pointer';
       path.dataset.crossFrom = n.id;
       path.dataset.crossTo = tgt.id;
-      path.onclick = (e) => {
-        e.stopPropagation();
-        showCrossEdgeMenu(e, n, tgt);
-      };
       edgesSvg.appendChild(path);
+      renderInteractiveEdge(path, {
+        key: `cross-${n.id}-${tgt.id}`, from: n, to: tgt, start, end,
+        color: path.getAttribute('stroke'), width: Number(path.getAttribute('stroke-width')),
+        style: ce.appearance || {}, update: appearance => { ce.appearance = appearance; }, remove: () => removeCrossEdge(n, tgt.id)
+      }, visibleNodes);
     });
   });
 }
-function showCrossEdgeMenu(e, from, to) {
-  let menu = document.getElementById('crossEdgeMenu');
-  if (menu) menu.remove();
-  menu = document.createElement('div');
-  menu.id = 'crossEdgeMenu';
-  menu.style.cssText = 'position:fixed;z-index:100;background:#fff;border:1px solid #ccc;border-radius:6px;padding:4px;box-shadow:0 2px 8px rgba(0,0,0,.2);';
-  menu.style.left = e.clientX + 'px';
-  menu.style.top = e.clientY + 'px';
-  const goTo = document.createElement('button');
-  goTo.textContent = 'Go to ' + (to.text || 'target').slice(0, 20);
-  goTo.style.cssText = 'display:block;width:100%;padding:6px 10px;border:none;background:transparent;cursor:pointer;text-align:left;';
-  goTo.onclick = () => { navigateCrossEdge(from, to); menu.remove(); };
-  const goFrom = document.createElement('button');
-  goFrom.textContent = 'Go to ' + (from.text || 'source').slice(0, 20);
-  goFrom.style.cssText = 'display:block;width:100%;padding:6px 10px;border:none;background:transparent;cursor:pointer;text-align:left;';
-  goFrom.onclick = () => { navigateCrossEdge(to, from); menu.remove(); };
-  const remove = document.createElement('button');
-  remove.textContent = 'Remove link';
-  remove.style.cssText = 'display:block;width:100%;padding:6px 10px;border:none;background:transparent;cursor:pointer;text-align:left;color:#e53935;';
-  remove.onclick = () => { removeCrossEdge(from, to.id); menu.remove(); };
-  menu.appendChild(goTo);
-  menu.appendChild(goFrom);
-  menu.appendChild(remove);
-  document.body.appendChild(menu);
-  setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }), 10);
-}
-
-function showLinkEdgeMenu(e, src, tgt, pathEl) {
-  let menu = document.getElementById('linkEdgeMenu');
-  if (menu) menu.remove();
-  menu = document.createElement('div');
-  menu.id = 'linkEdgeMenu';
-  menu.style.cssText = 'position:fixed;z-index:400;background:#fff;border:1px solid #ccc;border-radius:6px;padding:4px;box-shadow:0 3px 10px rgba(0,0,0,.15);display:flex;flex-direction:column;';
-  const items = [
-    { label: '… Go to source', fn: () => { select(src); if (typeof panToNodeAnimated === 'function') panToNodeAnimated(src); } },
-    { label: '… Go to target', fn: () => { select(tgt); if (typeof panToNodeAnimated === 'function') panToNodeAnimated(tgt); } },
-    { label: 'Label…', fn: () => labelEdge(pathEl) }
-  ];
-  items.forEach(it => {
-    const b = document.createElement('button');
-    b.textContent = it.label;
-    b.style.cssText = 'background:none;border:none;padding:6px 12px;text-align:left;cursor:pointer;font-size:13px;';
-    b.onclick = (ev) => { ev.stopPropagation(); it.fn(); menu.remove(); };
-    menu.appendChild(b);
-  });
-  document.body.appendChild(menu);
-  menu.style.left = e.clientX + 'px';
-  menu.style.top = e.clientY + 'px';
-  const r = menu.getBoundingClientRect();
-  if (r.bottom > window.innerHeight - 8) menu.style.top = (window.innerHeight - r.height - 8) + 'px';
-  if (r.right > window.innerWidth - 8) menu.style.left = (window.innerWidth - r.width - 8) + 'px';
-}
-function labelEdge(pathEl) {
-  const label = prompt('Edge label:', pathEl.dataset.label || '');
-  if (label === null) return;
-  pathEl.dataset.label = label;
-  // Remove old label text if any
-  const old = pathEl.parentNode?.querySelector('text[data-for="' + pathEl.dataset.src + '-' + pathEl.dataset.tgt + '"]');
-  if (old) old.remove();
-  if (!label) return;
-  const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-  text.setAttribute('data-for', pathEl.dataset.src + '-' + pathEl.dataset.tgt);
-  text.setAttribute('fill', '#333');
-  text.setAttribute('font-size', '11');
-  text.textContent = label;
-  const d = pathEl.getAttribute('d');
-  const m = d && d.match(/M\s*([\d.]+)\s*([\d.]+)/);
-  if (m) {
-    text.setAttribute('x', parseFloat(m[1]) + 8);
-    text.setAttribute('y', parseFloat(m[2]) - 6);
-  }
-  pathEl.parentNode.appendChild(text);
-}
-function showRefMenu(e, src, tgt) {
-  let menu = document.getElementById('refMenu');
-  if (!menu) {
-    menu = document.createElement('div');
-    menu.id = 'refMenu';
-    menu.style.cssText = 'position:fixed;background:#2A2A2A;border:1px solid #555;border-radius:8px;z-index:40;padding:4px;display:flex;gap:4px;';
-    document.body.appendChild(menu);
-  }
-  menu.innerHTML = '';
-  const b1 = document.createElement('button');
-  b1.textContent = 'Source';
-  b1.onclick = () => { panTo(src); select(src); menu.style.display = 'none'; };
-  const b2 = document.createElement('button');
-  b2.textContent = 'Target';
-  b2.onclick = () => { panTo(tgt); select(tgt); menu.style.display = 'none'; };
-  [b1, b2].forEach(b => { b.style.cssText = 'background:#444;color:#fff;border:none;border-radius:4px;padding:8px 12px;'; });
-  menu.appendChild(b1);
-  menu.appendChild(b2);
-  menu.style.left = e.clientX + 'px';
-  menu.style.top = e.clientY + 'px';
-  menu.style.display = 'flex';
-  setTimeout(() => {
-    const close = (ev) => {
-      if (!menu.contains(ev.target)) { menu.style.display = 'none'; document.removeEventListener('pointerdown', close); }
-    };
-    document.addEventListener('pointerdown', close);
-  }, 0);
-}
-
 function getViewportSize() {
   const vv = window.visualViewport;
   if (vv) return { w: vv.width, h: vv.height };
@@ -12043,6 +12387,31 @@ function guardedObserver(name, callback, maxCalls = 50) {
     input.click();
   }
 
+  function sanitizeEdgeAppearance(raw) {
+    if (!isMapRecord(raw)) return undefined;
+    const appearance = {};
+    const label = mapString(raw.label).trim().slice(0, 140);
+    const color = safeColor(raw.color);
+    if (label) appearance.label = label;
+    if (color) appearance.color = color;
+    for (const [key, options] of Object.entries({
+      route: EDGE_ROUTES, pattern: EDGE_PATTERNS, startMarker: EDGE_MARKERS, endMarker: EDGE_MARKERS
+    })) {
+      if (typeof raw[key] === 'string' && Object.hasOwn(options, raw[key])) appearance[key] = raw[key];
+    }
+    if (['none', 'to-start', 'to-end'].includes(raw.taper)) appearance.taper = raw.taper;
+    for (const [key, min, max] of [['width', .5, 20], ['startMarkerSize', 5, 40], ['endMarkerSize', 5, 40]]) {
+      if (Number.isFinite(raw[key])) appearance[key] = Math.max(min, Math.min(max, raw[key]));
+    }
+    if (Array.isArray(raw.points)) {
+      appearance.points = raw.points.slice(0, 32)
+        .filter(point => Number.isFinite(point?.along) && Number.isFinite(point?.offset))
+        .map(({ along, offset }) => ({
+          along: Math.max(-10, Math.min(10, along)), offset: Math.max(-10000, Math.min(10000, offset))
+        }));
+    }
+    return appearance;
+  }
   function sanitizeMapNode(raw) {
     if (!isMapRecord(raw)) throw new Error('Invalid node');
     const titleHtml = sanitizeNoteHtml(mapString(raw.titleHtml) || mapString(raw.html) || mapString(raw.text));
@@ -12113,15 +12482,22 @@ function guardedObserver(name, callback, maxCalls = 50) {
         content: sanitizeNoteHtml(mapString(element.content))
       }));
     }
+    const parentEdge = sanitizeEdgeAppearance(raw.parentEdge);
+    if (parentEdge) node.parentEdge = parentEdge;
+    if (isMapRecord(raw.referenceEdges)) node.referenceEdges = Object.fromEntries(
+      Object.entries(raw.referenceEdges)
+        .filter(([id, appearance]) => /^\d+$/.test(id) && isMapRecord(appearance))
+        .map(([id, appearance]) => [id, sanitizeEdgeAppearance(appearance)])
+    );
     if (Array.isArray(raw.crossEdges)) {
       node.crossEdges = raw.crossEdges.filter(isMapRecord).map(edge => ({
         to: mapNumber(edge.to ?? edge.targetId ?? edge.toNodeId, -1),
-        style: mapString(edge.style)
+        style: mapString(edge.style), appearance: sanitizeEdgeAppearance(edge.appearance)
       }));
     }
     if (Array.isArray(raw.softLinks)) {
       node.softLinks = raw.softLinks.filter(isMapRecord).map(link => ({
-        target: mapNumber(link.target, -1), type: mapString(link.type)
+        target: mapNumber(link.target, -1), type: mapString(link.type), appearance: sanitizeEdgeAppearance(link.appearance)
       }));
     }
     if (isMapRecord(raw.cloud)) {
@@ -12221,6 +12597,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (editingNode) closeTiptapEditor({ reflow: false });
     if (editorMaximized) setMaximized(false);
     rememberJmmLayout();
+    activeEdgeKey = null;
     const documentId = map.documentId || createJmmId();
     const storedLayout = getJmmLayout(documentId);
     const savedGeometry = reconcileJmmLayout(map, storedLayout);
@@ -12949,7 +13326,7 @@ function enableBodyCanvas(node) {
   applyViewport();
 
   const isEmpty = event => event.target.closest('.node') === node.el
-    && !event.target.closest('button, a, .resize, .content-element, .note-attachment-chip');
+    && !event.target.closest('button, a, .resize, .content-element, .note-attachment-chip, [data-edge-key]');
   const scale = () => body.getBoundingClientRect().width / body.offsetWidth || 1;
   let pan = null;
   body.addEventListener('pointerdown', event => {

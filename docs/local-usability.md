@@ -40,8 +40,10 @@ Attachments use the existing JMM asset storage and Android document picker. The 
 
 ## Edges
 
-- [ ] Give connections and their labels a selectable, touch-friendly hit area. Store edge labels and appearance in the map.
-- [ ] Offer solid, dashed, dotted, and dash-dot strokes, with adjustable color, width, and taper.
-- [ ] Offer separately sized start and end markers, including open arrows, hollow triangles, hollow or filled diamonds, and circles.
-- [ ] Offer straight, automatic, and manually routed paths. Manual routes can be angular or use draggable spline points. Right-click or long-press the edge or a point to manage points.
-- [ ] Keep manual points relative to the endpoint nodes during reflow. Route automatic edges around unrelated nodes where possible, allowing crossings between edges.
+- [x] Give connections and their labels a selectable, touch-friendly hit area. Store edge labels and appearance in the map.
+- [x] Offer solid, dashed, dotted, and dash-dot strokes, with adjustable color, width, and taper.
+- [x] Offer separately sized start and end markers, including open arrows, hollow triangles, hollow or filled diamonds, and circles.
+- [x] Offer straight, automatic, and manually routed paths. Manual routes can be angular or use draggable spline points. Right-click or long-press the edge or a point to manage points.
+- [x] Keep manual points relative to the endpoint nodes during reflow. Route automatic edges around unrelated nodes where possible, allowing crossings between edges.
+
+Edge labels and styles are map data. Manual control points are stored relative to the connection endpoints. Automatic routing looks for a path around nearby node frames when a direct route is blocked.

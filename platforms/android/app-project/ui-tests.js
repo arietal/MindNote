@@ -1515,6 +1515,84 @@ async function run() {
     }
   });
 
+  test('edge labels, markers and manual routes survive touch editing, reflow and JMM reopen', async () => {
+    const preview = await browser.newPage({ viewport: { width: 950, height: 650 }, isMobile: true, hasTouch: true });
+    const errors = [];
+    preview.on('pageerror', error => errors.push(error.message));
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Styled edges', nodes: [
+          { id: 7550, titleHtml: 'Source', x: 300, y: 390 },
+          { id: 7551, titleHtml: 'Destination', parentId: 7550, x: 640, y: 552, side: 'right' },
+          { id: 7552, titleHtml: 'Routing obstacle', x: 510, y: 462 }
+        ] });
+        restoreJmmViewport({zoom: 1, originX: 0, originY: 0, centerX: 520, centerY: 465});
+      });
+      const edge = preview.locator('[data-edge-key="tree-7550-7551"]');
+      const hit = edge.locator('.edge-hit');
+      const pointAt = fraction => hit.evaluate((path, portion) => {
+        const local = path.getPointAtLength(path.getTotalLength() * portion);
+        const point = new DOMPoint(local.x, local.y).matrixTransform(path.getScreenCTM());
+        return { x: point.x, y: point.y };
+      }, fraction);
+      const startRoute = await hit.getAttribute('d');
+      assert.ok(startRoute.includes('L'), startRoute);
+      const tap = await pointAt(.5);
+      await preview.touchscreen.tap(tap.x, tap.y + 4);
+      await preview.locator('#edgeMenu').getByRole('button', { name: 'Label and style' }).tap();
+      const style = preview.getByRole('dialog', { name: 'Edge label and style' });
+      await style.getByLabel('Label', { exact: true }).fill('depends on');
+      await style.getByLabel('Line width').fill('6');
+      await style.getByLabel('Stroke pattern').selectOption('dash-dot');
+      await style.getByLabel('Taper').selectOption('to-end');
+      await style.getByLabel('Routing').selectOption('spline');
+      await style.getByLabel('Start marker', { exact: true }).selectOption('open-circle');
+      await style.getByLabel('Start marker size').fill('16');
+      await style.getByLabel('End marker', { exact: true }).selectOption('open-triangle');
+      await style.getByLabel('End marker size').fill('19');
+      await style.getByRole('button', { name: 'Apply' }).tap();
+      assert.equal(await edge.locator('.edge-label').textContent(), 'depends on');
+      const originalPoint = await edge.locator('.edge-route-point').boundingBox();
+      await preview.mouse.move(originalPoint.x + originalPoint.width / 2, originalPoint.y + originalPoint.height / 2);
+      await preview.mouse.down();
+      await preview.mouse.move(originalPoint.x + originalPoint.width / 2 + 15, originalPoint.y - 57, { steps: 7 });
+      await preview.mouse.up();
+      const curved = await hit.getAttribute('d');
+      assert.notEqual(curved, startRoute);
+      const newPoint = await pointAt(.23);
+      await preview.mouse.click(newPoint.x, newPoint.y, { button: 'right' });
+      await preview.getByRole('button', { name: 'Add route point' }).click();
+      assert.equal(await edge.locator('.edge-route-point').count(), 2);
+      const handle = await edge.locator('.edge-route-point').first().boundingBox();
+      const touch = await preview.context().newCDPSession(preview);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{x: handle.x + handle.width / 2, y: handle.y + handle.height / 2}] });
+      await preview.getByRole('button', { name: 'Remove route point' }).waitFor({ timeout: 2500 });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await preview.getByRole('button', { name: 'Remove route point' }).tap();
+      assert.equal(await edge.locator('.edge-route-point').count(), 1);
+      const saved = await preview.evaluate(() => {
+        const before = nodes[1].parentEdge;
+        nodes[1].x += 70;
+        setNodePos(nodes[1]);
+        drawEdges();
+        const map = JSON.parse(MindMap.prepareJmmSave().content);
+        loadJsonData(map);
+        return { before, reopened: nodes[1].parentEdge };
+      });
+      assert.notEqual(await hit.getAttribute('d'), curved);
+      assert.equal(saved.reopened.label, saved.before.label);
+      assert.equal(saved.reopened.endMarkerSize, 19);
+      assert.equal(saved.reopened.startMarker, 'open-circle');
+      assert.equal(saved.reopened.pattern, 'dash-dot');
+      assert.deepEqual(saved.reopened.points, saved.before.points);
+      assert.deepEqual(errors, []);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('Canvas body pans independently and restores its local viewport after reopening', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 620 }, isMobile: true, hasTouch: true });
     try {
