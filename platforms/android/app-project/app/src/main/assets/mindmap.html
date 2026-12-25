@@ -2257,12 +2257,15 @@ function shiftNode(n, dx, dy) {
   n.y += dy;
   if (dx && n._frameX != null) n._frameX += dx;
 }
+function sharesParentCanvas(child, parent) {
+  return !!child._inBody === !!parent._inBody && !(child._inBody && child.isNestedMapRoot);
+}
 function shiftSubtree(n, dx, dy) {
   if (!dx && !dy) return;
   shiftNode(n, dx, dy);
   if (n.folded) return;
   for (const child of n.children) {
-    if (child.type === 'floating' || !!child._inBody !== !!n._inBody || (child._inBody && child.isNestedMapRoot)) continue;
+    if (child.type === 'floating' || !sharesParentCanvas(child, n)) continue;
     shiftSubtree(child, dx, dy);
   }
 }
@@ -2736,6 +2739,12 @@ function spotInBody(owner, point) {
   const x = (point.x - surface.left) / zoom;
   const innerY = (y - surface.top) / zoom;
   return { point, root: nodes[0], owner, x: owner.bodyType === 'canvas' ? x : Math.max(0, x), y: owner.bodyType === 'canvas' ? innerY : Math.max(0, innerY) };
+}
+
+function fitBodyNodeX(owner, node, x) {
+  if (owner.bodyType === 'canvas') return x;
+  const body = owner.el.querySelector(':scope > .body');
+  return Math.min(x, Math.max(0, body.clientWidth - nodeW(node)));
 }
 
 function attachmentCaretSpot(owner, editor) {
@@ -3466,7 +3475,7 @@ function subtreeBounds(n) {
       else b.maxX = Math.max(b.maxX, node.x + bw);
       b.maxY = Math.max(b.maxY, node.y + bh);
     }
-    if (!node.folded) (node.children || []).forEach(expandBoard);
+    if (!node.folded) node.children.filter(child => sharesParentCanvas(child, node)).forEach(expandBoard);
   }
   expandBoard(n);
   return b;
@@ -3495,7 +3504,9 @@ function subtreePoints(n, pad) {
     const w = nodeW(node) + pad * 2, h = nodeH(node) + pad * 2;
     pts.push({ x, y }, { x: x + w, y }, { x, y: y + h }, { x: x + w, y: y + h });
     if (node.folded) return;
-    node.children.forEach(c => { if (c.el.style.display !== 'none') add(c); });
+    node.children.forEach(c => {
+      if (sharesParentCanvas(c, node) && c.el.style.display !== 'none') add(c);
+    });
   }
   add(n);
   return pts;
@@ -5464,7 +5475,7 @@ function placementForDrop(node, target) {
     const spot = spotInBody(parent, point);
     return {
       parent, inBody: true, nestedRoot: true, insertAt: parent.children.length,
-      x: spot.x, y: spot.y, side: 'right'
+      x: fitBodyNodeX(parent, node, spot.x), y: spot.y, side: 'right'
     };
   }
   const side = target.type === 'gap' && target.side ? target.side
@@ -5522,8 +5533,8 @@ function makeDropLink(source) {
   link.bodyHtml = '<p>Link to <a href="#node-' + source.id + '" data-node-id="' + source.id + '">' + title + '</a></p>';
   return link;
 }
-function finishDropLayout(node) {
-  if (nodes[0]) layoutHierarchical(nodes[0]);
+function finishDropLayout(node, { reflow = true } = {}) {
+  if (nodes[0]) layoutHierarchical(nodes[0], { reflow });
   select(node);
   updateNodeButtons();
   queueJmmLayoutSave();
@@ -5542,24 +5553,25 @@ function applyDropAction(action, source, target) {
   }
   if (!node) return;
   const location = placementForDrop(node, target);
+  const layoutOptions = { reflow: action !== 'shadow' || !location.inBody };
   if (action === 'move' && target.parent === source.parent && location.insertAt > original.insertAt) location.insertAt--;
   attachDroppedNode(node, location);
-  finishDropLayout(node);
+  finishDropLayout(node, layoutOptions);
 
   const branch = collectSubtree(node);
   const undo = () => {
     if (action === 'move') {
       attachDroppedNode(node, original);
-      finishDropLayout(node);
+      finishDropLayout(node, layoutOptions);
     } else {
-      removeNode(node);
-      finishDropLayout(source);
+      removeNode(node, { refreshQueries: layoutOptions.reflow });
+      finishDropLayout(source, layoutOptions);
     }
   };
   const redo = () => {
     if (action !== 'move') branch.forEach(child => { if (!nodes.includes(child)) nodes.push(child); });
     attachDroppedNode(node, location);
-    finishDropLayout(node);
+    finishDropLayout(node, layoutOptions);
   };
   pushHistory({ undo, redo });
 }
@@ -5940,7 +5952,7 @@ function isDescendantOf(node, ancestor) {
   return false;
 }
 function avoidBoardZones() {
-  const boards = nodes.filter(n => n.type === 'board' && n.el && n.el.style.display !== 'none');
+  const boards = nodes.filter(n => n.type === 'board' && !n._inBody && n.el && n.el.style.display !== 'none');
   if (!boards.length) return;
   const vGap = 16;
   for (let iter = 0; iter < 8; iter++) {
@@ -5952,7 +5964,7 @@ function avoidBoardZones() {
       const bw = b.maxX - b.minX + pad * 2;
       const bh = b.maxY - b.minY + pad * 2;
       nodes.forEach(n => {
-        if (n === board || isDescendantOf(n, board)) return;
+        if (n._inBody || n === board || isDescendantOf(n, board)) return;
         if (!n.parent && n !== nodes[0]) return; // free roots stay put
         if (board.parent && board.parent.parent && isDescendantOf(n, board.parent.parent)) return;
         if (!n.el || n.el.style.display === 'none') return;
@@ -8946,7 +8958,7 @@ function createFloatingAt(spot, type, attachment = null) {
     const layer = ensureBodyCanvas(body);
     layer.appendChild(n.el);
     n.el.style.pointerEvents = 'auto';
-    if (owner.bodyType !== 'canvas') n.x = Math.min(n.x, Math.max(0, layer.offsetWidth - nodeW(n)));
+    n.x = fitBodyNodeX(owner, n, n.x);
     owner.el.classList.add('has-body');
   } else {
     n.isFloatingRoot = true;
@@ -10666,7 +10678,7 @@ function collectSubtree(n) {
   (n.children || []).forEach(c => out.push(...collectSubtree(c)));
   return out;
 }
-function removeNode(n) {
+function removeNode(n, { refreshQueries = true } = {}) {
   const subtree = collectSubtree(n);
   const ids = new Set(subtree.map(x => x.id));
   // Clean softLinks pointing to deleted nodes
@@ -10682,9 +10694,10 @@ function removeNode(n) {
   subtree.forEach(x => { if (x.el) x.el.remove(); });
   nodes = nodes.filter(x => !ids.has(x.id));
   if (selected && ids.has(selected.id)) select(parent || nodes[0] || null);
-  // Force query refresh
-  nodes.forEach(q => { if (q.query) q._lastMatchIds = null; });
-  if (typeof updateQueryNodes === 'function') updateQueryNodes();
+  if (refreshQueries) {
+    nodes.forEach(q => { if (q.query) q._lastMatchIds = null; });
+    if (typeof updateQueryNodes === 'function') updateQueryNodes();
+  }
   return { subtree, parent, idx };
 }
 function restoreSubtree(subtree, parent, idx) {
@@ -11578,7 +11591,7 @@ function contentBounds(n) {
   function walk(node) {
     if (node.folded) return;
     (node.children || []).forEach(c => {
-      if (!c.el || c.el.style.display === 'none' || c.type === 'floating') return;
+      if (!sharesParentCanvas(c, node) || !c.el || c.el.style.display === 'none' || c.type === 'floating') return;
       minX = Math.min(minX, c.x);
       maxX = Math.max(maxX, c.x + nodeW(c));
       minY = Math.min(minY, c.y);
@@ -11616,6 +11629,7 @@ function fitBoardToDescendants(board) {
   // Ensure frame includes all nested board frames
   function checkNested(n) {
     (n.children || []).forEach(c => {
+      if (!sharesParentCanvas(c, n)) return;
       if (c.type === 'board' && c._frameX !== undefined) {
         const nestedLeft = c._frameX;
         const nestedRight = c._frameX + (c.boardW || 0);

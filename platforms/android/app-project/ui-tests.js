@@ -1599,6 +1599,88 @@ async function run() {
     }
   });
 
+  test('shadowing Progress Description into Timeline Description preserves the outer layout', async () => {
+    const preview = await browser.newPage({ viewport: { width: 430, height: 860 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.waitForTimeout(550); // The demo centers itself during startup.
+      const ids = await preview.evaluate(() => {
+        const description = title => nodes.find(n => n.text === title).children.find(n => n.text === 'Description');
+        const target = description('Timeline');
+        const source = description('Progress');
+        select(target);
+        target.setRolled(false, { animate: false });
+        layoutHierarchical(nodes[0]);
+        restoreJmmViewport({ zoom: 0.67, originX: 0, originY: 0, centerX: target.x + 100, centerY: (target.y + source.y) / 2 });
+        return { target: target.id, source: source.id };
+      });
+      const outerLayout = () => preview.evaluate(() => ({
+        positions: nodes.filter(n => !n._inBody && n.el.isConnected).map(n => [n.id, n.x, n.y]).sort((a, b) => a[0] - b[0]),
+        bounds: { ...content._bounds },
+        viewport: readJmmViewport()
+      }));
+      const points = await preview.evaluate(async ids => {
+        const source = nodes.find(n => n.id === ids.source);
+        const target = nodes.find(n => n.id === ids.target);
+        await Promise.allSettled([...source.el.getAnimations(), ...target.el.getAnimations({ subtree: true })].map(animation => animation.finished));
+        const title = source.el.querySelector(':scope > .titlebar > .title').getBoundingClientRect();
+        const body = target.el.querySelector(':scope > .body').getBoundingClientRect();
+        return {
+          start: { x: title.left + title.width / 2, y: title.top + title.height / 2 },
+          end: { x: body.left + body.width * 0.66, y: body.top + body.height / 2 }
+        };
+      }, ids);
+      const before = await outerLayout();
+      const touch = await preview.context().newCDPSession(preview);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [points.start] });
+      await preview.waitForFunction(() => drag?.reparentMode);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [points.end] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await preview.locator('#dropActionMenu').getByRole('button', { name: 'Shadow', exact: true }).tap();
+      assert.deepEqual(await outerLayout(), before);
+
+      const inspectShadow = () => preview.evaluate(ids => {
+        const target = nodes.find(n => n.id === ids.target);
+        const body = target.el.querySelector(':scope > .body.open');
+        const shadow = target.children.find(n => n._source?.id === ids.source);
+        const layer = body?.querySelector(':scope > .body-canvas');
+        return {
+          id: shadow?.id,
+          mounted: !!layer && shadow?.el.parentElement === layer,
+          fits: !!body && !!shadow && shadow.x >= 0 && shadow.x + nodeW(shadow) <= body.clientWidth,
+          text: shadow?.bodyHtml
+        };
+      }, ids);
+      const shadow = await inspectShadow();
+      assert.ok(shadow.mounted && shadow.fits);
+      assert.match(shadow.text, /Progress bar/);
+
+      await preview.evaluate(() => layoutHierarchical(nodes[0]));
+      assert.deepEqual(await outerLayout(), before);
+      await preview.evaluate(() => {
+        const note = nodes.find(n => n.text === 'References');
+        shiftNode(note, 30, 0);
+        setNodePos(note);
+      });
+      const customized = (await outerLayout()).positions;
+      await preview.evaluate(async () => {
+        doUndo();
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      });
+      assert.equal((await inspectShadow()).id, undefined);
+      assert.deepEqual((await outerLayout()).positions, customized);
+      await preview.evaluate(() => doRedo());
+      assert.deepEqual(await inspectShadow(), shadow);
+      assert.deepEqual((await outerLayout()).positions, customized);
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.deepEqual(await inspectShadow(), shadow);
+      assert.deepEqual((await outerLayout()).positions, customized);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('full-screen title accepts a nested attachment drop as a branch child', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 650 } });
     preview.setDefaultTimeout(8000);
