@@ -820,7 +820,7 @@ async function run() {
     }
   });
 
-  test('Today Description keeps its purple frame and bottom lip after rolling and deselecting', async () => {
+  test('Today Description keeps its purple lip through selection, rolling and deselection', async () => {
     const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     try {
       await preview.goto(MAP_URL);
@@ -834,8 +834,12 @@ async function run() {
         const style = getComputedStyle(title);
         return [style.borderTopColor, style.borderBottomColor, style.borderBottomWidth];
       });
-      const purpleLip = ['rgb(171, 71, 188)', 'rgb(171, 71, 188)', '8px'];
-      assert.deepEqual(await frame(), purpleLip);
+      const purple = 'rgb(171, 71, 188)';
+      const selectedFrame = ['rgb(255, 255, 255)', purple, '8px'];
+      const unselectedFrame = [purple, purple, '8px'];
+      assert.deepEqual(await frame(), unselectedFrame);
+      await description.click();
+      assert.deepEqual(await frame(), selectedFrame);
       const roll = await description.$('.rollup');
       await roll.click();
       await preview.waitForFunction(() => {
@@ -844,10 +848,10 @@ async function run() {
       });
       await roll.click();
       await preview.waitForFunction(() => selected?.el.classList.contains('rolled') && !selected.el.getAnimations().length);
-      assert.deepEqual(await frame(), ['rgb(255, 255, 255)', 'rgb(255, 255, 255)', '8px']);
+      assert.deepEqual(await frame(), selectedFrame);
       await preview.locator('#content > .node > .titlebar > .title').getByText('Today', { exact: true }).click();
       assert.equal(await preview.evaluate(() => selected?.text), 'Today');
-      assert.deepEqual(await frame(), purpleLip);
+      assert.deepEqual(await frame(), unselectedFrame);
     } finally {
       await preview.close();
     }
