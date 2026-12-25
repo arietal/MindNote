@@ -1681,6 +1681,115 @@ async function run() {
     }
   });
 
+  async function openBodyShadowFixture(preview) {
+    await preview.goto(MAP_URL);
+    await preview.waitForFunction(() => initComplete);
+    await preview.evaluate(() => {
+      loadJsonData({ schemaVersion: 2, name: 'Embedded shadow', nodes: [
+        { id: 7700, titleHtml: 'Root' },
+        { id: 7701, parentId: 7700, titleHtml: 'Host note', side: 'right', bodyHtml: '<p>Host text.</p>',
+          bodyW: 215, bodyH: 170, rolledUp: false },
+        { id: 7702, parentId: 7700, titleHtml: 'Other branch', side: 'right' },
+        { id: 7703, parentId: 7700, titleHtml: 'Source', side: 'left' },
+        { id: 7704, parentId: 7701, titleHtml: 'Shadow', shadowSourceId: 7703, inBody: true, isNestedMapRoot: true,
+          side: 'right', x: 26, y: 74 }
+      ] });
+      select(nodes.find(n => n.id === 7701));
+      panToNodeInstant(selected);
+    });
+  }
+
+  test('resizing a note with a body shadow reflows the outer branch', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+    try {
+      await openBodyShadowFixture(preview);
+      const geometry = () => preview.evaluate(() => {
+        const owner = nodes.find(n => n.id === 7701);
+        const shadow = nodes.find(n => n.id === 7704);
+        const sibling = nodes.find(n => n.id === 7702);
+        return { height: owner.bodyH, bottom: owner.y + nodeH(owner), siblingY: sibling.y, inner: [shadow.x, shadow.y] };
+      });
+      const before = await geometry();
+      const grip = await preview.locator('.node.selected > .body > .resize').boundingBox();
+      const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+      await preview.mouse.move(x, y);
+      await preview.mouse.down();
+      await preview.mouse.move(x + 20, y + 70, { steps: 8 });
+      await preview.mouse.up();
+      const resized = await geometry();
+      assert.equal(resized.height, before.height + 70);
+      assert.ok(resized.siblingY >= resized.bottom && resized.siblingY > before.siblingY);
+      assert.deepEqual(resized.inner, before.inner);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('adding a child through a body shadow reveals it in the same body and at the source', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+    try {
+      await openBodyShadowFixture(preview);
+      await preview.locator('.body-canvas .title').getByText('Shadow', { exact: true }).click();
+      await preview.locator('#btnAddChild').click();
+      const created = await preview.evaluate(() => ({
+        shadowId: selected.id,
+        sourceId: selected._source?.id,
+        shadowParent: selected.parent.id,
+        sourceParent: selected._source?.parent.id
+      }));
+      assert.equal(created.shadowParent, 7704);
+      assert.equal(created.sourceParent, 7703);
+
+      const expectReachable = () => preview.waitForFunction(id => {
+        const child = nodes.find(node => node.id === id);
+        const viewport = nodes.find(node => node.id === 7701).el.querySelector(':scope > .body > .body-content');
+        const layer = viewport.parentElement.querySelector(':scope > .body-canvas');
+        if (child?.el.parentElement !== layer) return false;
+        const title = child.el.querySelector(':scope > .titlebar').getBoundingClientRect();
+        const area = viewport.getBoundingClientRect();
+        const hit = document.elementFromPoint(title.left + title.width / 2, title.top + title.height / 2);
+        return selected === child && viewport.scrollLeft > 0 && title.left >= area.left - 1
+          && title.right <= area.left + viewport.clientWidth + 1 && hit?.closest('.node') === child.el;
+      }, created.shadowId);
+      await expectReachable();
+      await preview.keyboard.press('ArrowLeft');
+      await preview.waitForFunction(() => selected?.id === 7704);
+      const fold = preview.locator('.body-canvas .node.selected > .fold');
+      await fold.click();
+      assert.equal(await preview.evaluate(id => nodes.find(n => n.id === id).el.isConnected, created.shadowId), false);
+      await fold.click();
+      await preview.keyboard.press('ArrowRight');
+      await expectReachable();
+
+      await preview.keyboard.press('Control+z');
+      assert.equal(await preview.evaluate(id => nodes.some(node => node.id === id || node._sourceId === id), created.sourceId), false);
+      await preview.keyboard.press('Control+Shift+z');
+      await expectReachable();
+
+      await preview.evaluate(() => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        const parent = nodes.find(n => n.id === 7704);
+        selectAndPan(parent);
+      });
+      await preview.keyboard.press('ArrowRight');
+      await expectReachable();
+      assert.equal(await preview.evaluate(id => nodes.find(n => n.id === id).parent.id, created.sourceId), 7703);
+
+      await preview.evaluate(id => {
+        const olderMap = JSON.parse(MindMap.prepareJmmSave().content);
+        delete olderMap.documentId;
+        Object.assign(olderMap.nodes.find(node => node.id === id), { inBody: false, x: -200, y: 1200 });
+        olderMap.nodes.find(node => node.id === 7701).rolledUp = false;
+        loadJsonData(olderMap);
+        selectAndPan(nodes.find(node => node.id === 7704));
+      }, created.shadowId);
+      await preview.keyboard.press('ArrowRight');
+      await expectReachable();
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('full-screen title accepts a nested attachment drop as a branch child', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 650 } });
     preview.setDefaultTimeout(8000);

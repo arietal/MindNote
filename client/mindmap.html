@@ -2046,8 +2046,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       resizeHandle.removeEventListener('pointermove', onMove);
       resizeHandle.removeEventListener('pointerup', onUp);
       resizeHandle.removeEventListener('pointercancel', onUp);
-      // Nested maps stay fixed relative to the body; only re-layout the outer map if there is no nested map
-      if (!n.el.querySelector('.body-canvas .node')) layoutPreservingNode(n);
+      layoutPreservingNode(n);
       queueJmmLayoutSave();
     };
     resizeHandle.addEventListener('pointermove', onMove);
@@ -2056,7 +2055,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   };
   const foldBtn = el.querySelector('.fold');
   function updateFoldBtn() {
-    foldBtn.style.display = n.children.filter(c => !c._inBody).length > 0 ? 'block' : 'none';
+    foldBtn.style.display = n.children.some(child => sharesParentCanvas(child, n)) ? 'block' : 'none';
     const leftSide = n.side === 'left';
     foldBtn.textContent = n.folded ? (leftSide ? '◀' : '▶') : '▼';
     const pillW = parseInt(n.el.style.width) || titlebar?.offsetWidth || 100;
@@ -2150,7 +2149,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   body.onpointerdown = (e) => {
     if (crossEdgeSource) return;
     if (mode === 'annotate') return;
-    if (e.button !== 0 || e.target.classList.contains('resize')) return;
+    if (e.button !== 0 || e.target.closest('.node') !== el || e.target.classList.contains('resize')) return;
     if (n.el.classList.contains('editing')) return;
     if (ptrs.size > 1 || gesture === 'pinch' || resizing) return;
     e.stopPropagation();
@@ -2356,13 +2355,7 @@ function updateNodeButtons() {
   }
   plus.style.display = 'block';
   star.style.display = n.parent && !n.isNestedMapRoot && !(n._isShadow && !n.parent._isShadow) ? 'block' : 'none';
-  const fold = n.el.querySelector('.fold');
-  if (fold) {
-    const titlebar = n.el.querySelector('.titlebar');
-    const pillW = titlebar ? titlebar.offsetWidth : w;
-    fold.style.left = leftSide ? (pillW + 4) + 'px' : '-22px';
-    fold.textContent = n.folded ? (leftSide ? '◀' : '▶') : '▼';
-  }
+  n.updateFoldBtn?.();
 }
 
 function setFocus(n, focus) {
@@ -2432,14 +2425,15 @@ function select(n) {
 }
 function selectAndPan(n) {
   select(n);
-  if (editorMaximized || n._inBody) return;
   requestAnimationFrame(async () => {
     if (selected !== n || !n.el?.isConnected) return;
     const transitions = (n.el.getAnimations?.() || []).filter(animation =>
       ['transform', 'left', 'top', 'width'].includes(animation.transitionProperty)
     );
     await Promise.allSettled(transitions.map(animation => animation.finished));
-    if (selected === n && !editorMaximized) panToFit(n, { pillOnly: true, margin: 0 });
+    if (selected !== n) return;
+    if (n._inBody) revealBodyNode(n);
+    else if (!editorMaximized) panToFit(n, { pillOnly: true, margin: 0 });
   });
 }
 function toggleMulti(n) {
@@ -2521,6 +2515,22 @@ function createShadowsForChild(child, previous) {
   });
 }
 
+function mountBranchNode(node) {
+  const parent = node.parent;
+  if (parent && (parent.folded || !parent.el.isConnected)) {
+    node.el.remove();
+  } else {
+    const container = nodeContainer(node);
+    if (node.el.parentElement !== container) container.appendChild(node.el);
+  }
+  node.el.style.pointerEvents = node._inBody ? 'auto' : '';
+  parent?.updateFoldBtn?.();
+}
+
+function layoutAffectedBranches(branches) {
+  for (const root of new Set(branches.map(layoutRootFor))) layoutHierarchical(root);
+}
+
 function initAttachmentNode(node, attachment) {
   node.attachment = attachment;
   node.bodyType = 'attachment';
@@ -2529,56 +2539,27 @@ function initAttachmentNode(node, attachment) {
 
 function addChildOfType(type, parent = selected, attachment = null) {
   if (!parent) return;
-  if (parent._isShadow && parent._source) {
-    const srcParent = parent._source;
-    const x = type === 'floating' ? srcParent.x + nodeW(srcParent) + 80 : srcParent.x + 220;
-    const y = type === 'floating' ? srcParent.y + srcParent.children.filter(c => c.type === 'floating').length * 70 : srcParent.y + 40;
-    const label = attachment ? escapeHtml(attachment.name) : type === 'floating' ? 'Note' : 'New node';
-    const real = createNode(label, x, y, srcParent, type);
-    real.side = srcParent.side || 'right';
-    if (attachment) initAttachmentNode(real, attachment);
-    fadeIn(real);
-    const shadows = createShadowsForChild(real);
-    const child = shadows.find(sh => sh.parent === parent) || real;
-    recordAdd(real, { shadows, selection: child });
-    if (nodes[0]) layoutHierarchical(nodes[0]);
-    selectAndPan(child);
-    return;
-  }
-  dbg('addChild type=' + type + ' parent=' + parent.id);
-  const x = type === 'floating' ? parent.x + nodeW(parent) + 80 : parent.x + 220;
-  const y = type === 'floating' ? parent.y + parent.children.filter(c => c.type === 'floating').length * 70 : parent.y + 40;
+  // Adding through a shadow edits its source while keeping the selection in the active view.
+  const source = parent._isShadow && parent._source ? parent._source : parent;
+  const x = type === 'floating' ? source.x + nodeW(source) + 80 : source.x + 220;
+  const y = type === 'floating' ? source.y + source.children.filter(c => c.type === 'floating').length * 70 : source.y + 40;
   const labels = { canvas: 'New map', document: 'New document', query: 'New query' };
   const label = attachment ? escapeHtml(attachment.name) : labels[type] || (type === 'floating' ? 'Note' : 'New node');
-  const child = createNode(label, x, y, parent, type === 'canvas' || type === 'document' || type === 'query' ? 'normal' : type);
-  child.side = parent.side || 'right';
-  if (type === 'canvas') { child.bodyType = 'canvas'; child.isNestedMapRoot = true; }
-  else if (type === 'document') child.bodyType = 'document';
-  else if (type === 'query') child.bodyType = 'query';
+  const child = createNode(label, x, y, source, labels[type] ? 'normal' : type);
+  child.side = source.side || 'right';
+  child._inBody = !!source._inBody;
+  if (labels[type]) child.bodyType = type;
+  if (type === 'canvas' && !child._inBody) child.isNestedMapRoot = true;
   if (type === 'floating') child.el.style.outline = '3px dashed #FF9800';
-  // If parent lives in a body canvas, the child does too (same layout path afterward)
-  if (parent._inBody) {
-    child._inBody = true;
-    let owner = parent;
-    while (owner && !(owner.el && owner.el.querySelector('.body-canvas')) && owner.parent) owner = owner.parent;
-    const canvasLayer = owner && owner.el ? owner.el.querySelector('.body-canvas') : null;
-    if (canvasLayer && child.el) {
-      if (child.el.parentNode) child.el.parentNode.removeChild(child.el);
-      canvasLayer.appendChild(child.el);
-      child.el.style.position = 'absolute';
-      child.el.style.pointerEvents = 'auto';
-      child.el.style.zIndex = '10';
-    }
-  }
+  mountBranchNode(child);
   if (attachment) initAttachmentNode(child, attachment);
   const shadows = createShadowsForChild(child);
-  recordAdd(child, { shadows });
-  const layoutRoot = layoutRootFor(child);
-  if (layoutRoot) layoutHierarchical(layoutRoot);
-  dbg('created id=' + child.id + ' x=' + child.x + ' y=' + child.y + ' nodes=' + nodes.length);
   child.el.style.opacity = '1';
-  selectAndPan(child);
-  updateNodeButtons();
+  if (parent.folded) parent.el.querySelector(':scope > .fold')?.click();
+  const selection = shadows.find(shadow => shadow.parent === parent) || child;
+  recordAdd(child, { shadows, selection });
+  layoutAffectedBranches([child, ...shadows]);
+  selectAndPan(selection);
 }
 function addSiblingOfType(type, current = selected, attachment = null) {
   if (!current?.parent) return;
@@ -2591,25 +2572,13 @@ function addSiblingOfType(type, current = selected, attachment = null) {
   sib.side = source.side || 'right';
   sib.parent = parent;
   parent.children.splice(idx + 1, 0, sib);
-  if (source._inBody) {
-    sib._inBody = true;
-    let owner = source;
-    while (owner && !(owner.el && owner.el.querySelector('.body-canvas')) && owner.parent) owner = owner.parent;
-    const canvasLayer = owner && owner.el ? owner.el.querySelector('.body-canvas') : null;
-    if (canvasLayer && sib.el) {
-      if (sib.el.parentNode) sib.el.parentNode.removeChild(sib.el);
-      canvasLayer.appendChild(sib.el);
-      sib.el.style.position = 'absolute';
-      sib.el.style.pointerEvents = 'auto';
-      sib.el.style.zIndex = '10';
-    }
-  }
+  sib._inBody = !!source._inBody;
+  sib.isNestedMapRoot = !!(source._inBody && source.isNestedMapRoot);
+  mountBranchNode(sib);
   if (attachment) initAttachmentNode(sib, attachment);
   if (parent.updateFoldBtn) parent.updateFoldBtn();
   const shadows = createShadowsForChild(sib, source);
-  for (const root of new Set([sib, ...shadows].map(layoutRootFor))) {
-    if (root) layoutHierarchical(root);
-  }
+  layoutAffectedBranches([sib, ...shadows]);
   // A filtered view can omit the new sibling, so use the source in that case.
   const target = current === source ? sib : current.parent.children.find(n => n._source === sib) || sib;
   recordAdd(sib, { shadows, selection: target });
@@ -5534,7 +5503,8 @@ function makeDropLink(source) {
   return link;
 }
 function finishDropLayout(node, { reflow = true } = {}) {
-  if (nodes[0]) layoutHierarchical(nodes[0], { reflow });
+  if (node._inBody) layoutHierarchical(layoutRootFor(node));
+  if (reflow || !node._inBody) layoutHierarchical(nodes[0], { reflow });
   select(node);
   updateNodeButtons();
   queueJmmLayoutSave();
@@ -8882,12 +8852,59 @@ function ensureBodyCanvas(bodyEl) {
     const host = bodyEl.querySelector(':scope > .body-content');
     host?.addEventListener('scroll', () => {
       if (bodyEl.classList.contains('canvas-viewport')) return;
-      canvasLayer.style.transform = `translateY(${-host.scrollTop}px)`;
+      positionDocumentBodyCanvas(canvasLayer, host);
       if (selected?._inBody) updateNodeButtons();
     }, { passive: true });
+    canvasLayer.addEventListener('wheel', event => {
+      if (bodyEl.classList.contains('canvas-viewport') || event.ctrlKey || event.metaKey
+          || event.target.closest('.body') !== bodyEl || !host) return;
+      const canScrollX = host.scrollWidth > host.clientWidth;
+      const canScrollY = host.scrollHeight > host.clientHeight;
+      const horizontal = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY) || !canScrollY;
+      if (horizontal ? !canScrollX : !canScrollY) return;
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? (horizontal ? host.clientWidth : host.clientHeight) : 1;
+      event.preventDefault();
+      if (horizontal) host.scrollLeft += (event.deltaX || event.deltaY) * unit;
+      else host.scrollTop += event.deltaY * unit;
+    }, { passive: false });
   }
   return canvasLayer;
 }
+function positionDocumentBodyCanvas(layer, host) {
+  layer.style.transform = `translate(${(layer._documentOriginX || 0) - host.scrollLeft}px, ${-host.scrollTop}px)`;
+}
+
+function revealBodyNode(node) {
+  const layer = node.el.parentElement;
+  if (!layer?.classList.contains('body-canvas')) return;
+  const body = layer.parentElement;
+  const host = body.querySelector(':scope > .body-content');
+  const title = node.el.querySelector(':scope > .titlebar, :scope > .compact-note');
+  if (!host || !title) return;
+  const viewport = host.getBoundingClientRect();
+  const scale = viewport.width / host.offsetWidth;
+  if (!scale) return;
+  const rect = title.getBoundingClientRect();
+  const controls = [node.el.querySelector(':scope > .fold'), title.querySelector('.dots'), title.querySelector('.rollup')]
+    .map(control => control?.getBoundingClientRect()).filter(control => control?.width && control.height);
+  const dx = panDistance(rect.left, rect.right, viewport.left, viewport.left + host.clientWidth * scale, controls, 'left', 'right');
+  const dy = panDistance(rect.top, rect.bottom, viewport.top, viewport.top + host.clientHeight * scale, controls, 'top', 'bottom');
+  if (!dx && !dy) return;
+  if (body.classList.contains('canvas-viewport')) {
+    const owner = layoutRootFor(node)?.parent;
+    if (!owner) return;
+    owner.innerPanX = (owner.innerPanX ?? 0) - dx / scale;
+    owner.innerPanY = (owner.innerPanY ?? 0) - dy / scale;
+    positionCanvasBodyViewport(owner, layer);
+    queueJmmLayoutSave();
+  } else {
+    host.scrollBy(Math.ceil(Math.abs(dx) / scale) * Math.sign(dx), Math.ceil(Math.abs(dy) / scale) * Math.sign(dy));
+    positionDocumentBodyCanvas(layer, host);
+  }
+  if (selected === node) updateNodeButtons();
+}
+
 function keepDocumentTextClear(layer) {
   const body = layer.parentElement;
   const owner = nodes.find(node => node.el === body?.parentElement);
@@ -8898,6 +8915,8 @@ function keepDocumentTextClear(layer) {
   let space = host.querySelector(':scope > .document-object-space');
   if (!objects.length) {
     space?.remove();
+    layer._documentOriginX = 0;
+    positionDocumentBodyCanvas(layer, host);
     return;
   }
   const rect = host.getBoundingClientRect();
@@ -8920,16 +8939,28 @@ function keepDocumentTextClear(layer) {
   }
   const visibleObjects = [...layer.querySelectorAll(':scope > .node')].map(element => nodes.find(node => node.el === element))
     .filter(node => node && node.el.style.display !== 'none');
-  const last = visibleObjects.reduce((max, item) => Math.max(max, item.y + nodeH(item)), 0);
+  let left = 0, right = 0, bottomOfObjects = 0;
+  for (const item of visibleObjects) {
+    const fold = item.el.querySelector(':scope > .fold');
+    const hasFold = fold?.offsetWidth > 0;
+    left = Math.min(left, item.x - (hasFold && item.side !== 'left' ? 22 : 0));
+    right = Math.max(right, item.x + nodeW(item) + (hasFold && item.side === 'left' ? 22 : 0));
+    bottomOfObjects = Math.max(bottomOfObjects, item.y + nodeH(item));
+  }
   if (!space) {
     space = document.createElement('div');
     space.className = 'document-object-space';
     space.setAttribute('aria-hidden', 'true');
     host.appendChild(space);
   }
-  space.style.height = Math.ceil(Math.max(0, last + 8 - space.offsetTop)) + 'px';
+  const originX = Math.ceil(-left);
+  const originChange = originX - (layer._documentOriginX || 0);
+  layer._documentOriginX = originX;
+  space.style.width = Math.ceil(Math.max(0, right + originX + 4 - space.offsetLeft)) + 'px';
+  space.style.height = Math.ceil(Math.max(0, bottomOfObjects + 8 - space.offsetTop)) + 'px';
+  if (originChange) host.scrollLeft += originChange;
   layer.style.overflow = 'visible';
-  layer.style.transform = `translateY(${-host.scrollTop}px)`;
+  positionDocumentBodyCanvas(layer, host);
 }
 function nodeContainer(node) {
   const owner = node._inBody && layoutRootFor(node)?.parent;
@@ -10740,7 +10771,7 @@ function recordAdd(n, { shadows = [], selection = n } = {}) {
       if (selected && !nodes.includes(selected)) {
         select(nodes.includes(selected.parent) ? selected.parent : nodes[0] || null);
       }
-      if (nodes[0]) layoutHierarchical(nodes[0]);
+      layoutAffectedBranches(added.map(({ parent }) => parent));
     },
     redo: () => {
       for (const { node, parent, index } of added) {
@@ -10748,12 +10779,11 @@ function recordAdd(n, { shadows = [], selection = n } = {}) {
         if (parent) {
           parent.children.splice(index, 0, node);
           node.parent = parent;
-          parent.updateFoldBtn?.();
         }
         nodes.push(node);
-        nodeContainer(node).appendChild(node.el);
+        mountBranchNode(node);
       }
-      if (nodes[0]) layoutHierarchical(nodes[0]);
+      layoutAffectedBranches(added.filter(({ node }) => nodes.includes(node)).map(({ node }) => node));
       const target = nodes.includes(selection) ? selection
         : nodes.find(shadow => shadow.parent === selection.parent && shadow._source === n) || n;
       selectAndPan(target);
@@ -11529,8 +11559,9 @@ function createShadowNode(source, parent) {
   sh.titleHidden = source.titleHidden;
   sh.bodyW = source.bodyW;
   sh.bodyH = source.bodyH;
-  sh._inBody = source._inBody;
-  sh.isNestedMapRoot = source.isNestedMapRoot;
+  sh.isNestedMapRoot = !!(source._inBody && source.isNestedMapRoot && source.parent === parent._source);
+  sh._inBody = !!parent._inBody || sh.isNestedMapRoot;
+  mountBranchNode(sh);
   const bodyContent = sh.el.querySelector('.body-content');
   if (source.bodyHtml) bodyContent.innerHTML = source.bodyHtml;
   sh.folded = false;
@@ -13239,6 +13270,17 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const legacyLayout = new Map(records.map((record, index) => [
       record.id, sanitizeJmmLayout(data.nodes[index])
     ]));
+    // Older builds saved new shadow children in map coordinates even when their parent lived in a body.
+    for (const record of [...records].sort((a, b) => depths.get(a.id) - depths.get(b.id))) {
+      const parent = byId.get(record.parentId);
+      if (record.inBody || record.shadowSourceId == null || !parent?.inBody || parent.shadowSourceId == null) continue;
+      record.inBody = true;
+      record.isNestedMapRoot = false;
+      const layout = legacyLayout.get(record.id);
+      delete layout.x;
+      delete layout.y;
+      delete layout.side;
+    }
     const rootIndex = records.findIndex(n => n.parentId === null);
     if (rootIndex > 0) records.unshift(...records.splice(rootIndex, 1));
     const ink = Array.isArray(data.mapInk) ? data.mapInk.filter(isMapRecord).map(stroke => ({
@@ -13985,6 +14027,9 @@ window.addEventListener('load', () => { setTimeout(() => { ensureRootWorld(); re
 // =============================================================================
 // Phase 4: Read-only portals and local pan/zoom
 // =============================================================================
+function positionCanvasBodyViewport(node, layer) {
+  layer.style.transform = `translate(${node.innerPanX ?? 0}px, ${node.innerPanY ?? 0}px) scale(${node.innerZoom ?? 1})`;
+}
 function enableBodyCanvas(node) {
   const body = node.el.querySelector(':scope > .body');
   if (body.classList.contains('canvas-viewport')) return;
@@ -13992,10 +14037,7 @@ function enableBodyCanvas(node) {
   const layer = ensureBodyCanvas(body);
   layer.style.overflow = 'visible';
   layer.style.transformOrigin = '0 0';
-  const applyViewport = () => {
-    layer.style.transform = `translate(${node.innerPanX ?? 0}px, ${node.innerPanY ?? 0}px) scale(${node.innerZoom ?? 1})`;
-  };
-  applyViewport();
+  positionCanvasBodyViewport(node, layer);
 
   const isEmpty = event => event.target.closest('.node') === node.el
     && !event.target.closest('button, a, .resize, .content-element, .note-attachment-chip, [data-edge-key]');
@@ -14020,7 +14062,7 @@ function enableBodyCanvas(node) {
     pan.moved = true;
     node.innerPanX = pan.left + dx / pan.scale;
     node.innerPanY = pan.top + dy / pan.scale;
-    applyViewport();
+    positionCanvasBodyViewport(node, layer);
     if (selected?._inBody) updateNodeButtons();
   });
   const finishPan = event => {
@@ -14042,7 +14084,7 @@ function enableBodyCanvas(node) {
     node.innerPanX = (node.innerPanX ?? 0) + (event.clientX - rect.left) * factor;
     node.innerPanY = (node.innerPanY ?? 0) + (event.clientY - rect.top) * factor;
     node.innerZoom = zoom;
-    applyViewport();
+    positionCanvasBodyViewport(node, layer);
     if (selected?._inBody) updateNodeButtons();
     queueJmmLayoutSave();
   }, { passive: false });
