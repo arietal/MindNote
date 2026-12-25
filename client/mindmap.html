@@ -46,7 +46,7 @@ SOFTWARE.
   .edge-hit:focus-visible, .edge-hit.edge-picked { stroke: #3984bf; stroke-opacity: .22; }
   .edge-label { font: 13px sans-serif; fill: #222; stroke: #fff; stroke-width: 5px; stroke-linejoin: round; paint-order: stroke; pointer-events: auto; cursor: pointer; }
   .edge-route-point { fill: #fff; stroke: #176ca4; stroke-width: 2px; cursor: move; touch-action: none; pointer-events: all; }
-  .edge-menu { z-index: 1020; }
+  .menu.edge-menu { z-index: 1020; }
   #edgeStyle { border: 1px solid #aaa; border-radius: 9px; box-sizing: border-box; width: min(340px, calc(100% - 30px)); color: #222; padding: 15px; }
   #edgeStyle::backdrop { background: rgba(0,0,0,.3); }
   #edgeStyle form, #edgeStyle label { display: grid; gap: 8px; }
@@ -62,6 +62,7 @@ SOFTWARE.
   .node.focused .titlebar { border-color: #2196F3; }
   .node.has-body .titlebar { border-bottom-width: 8px; }
   .node.dragging { z-index: 8; }
+  .drop-highlight { outline: 3px solid #e1a923; outline-offset: 2px; }
   .node .resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: se-resize; background: linear-gradient(135deg, transparent 50%, #aaa 50%); border-radius: 0 0 14px 0; z-index: 4; }
   .node .fold { position: absolute; left: -22px; top: 9px; width: 18px; height: 18px; background: #888; border-radius: 50%; text-align: center; line-height: 18px; font-size: 11px; color: #fff; z-index: 3; }
   .node-btn { position: absolute; width: 22px; height: 22px; border-radius: 50%; background: #fff; color: #333; border: 1px solid #ccc; font-size: 14px; z-index: 20; display: none; line-height: 20px; text-align: center; padding: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -162,6 +163,8 @@ SOFTWARE.
   .action-menu { width: max-content; min-width: min(185px, calc(100vw - 8px)); max-width: min(285px, calc(100vw - 8px)); max-height: min(465px, calc(100dvh - 8px)); flex-flow: column nowrap; align-items: stretch; overflow: auto; overscroll-behavior: contain; box-sizing: border-box; }
   .menu-action { display: flex; gap: 9px; align-items: center; justify-content: flex-start; text-align: left; line-height: 1.3; }
   .action-menu .menu-action { width: 100%; min-height: 32px; height: auto; padding: 6px 8px; }
+  .menu-colors { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; }
+  .action-menu .menu-swatch { width: 24px; min-width: 24px; height: 24px; border: 1px solid #aaa; padding: 0; }
   .menu-action svg { width: 18px; height: 18px; flex: 0 0 18px; }
   .menu-action[data-action="delete"] { color: #b3261e; }
   .type-menu .menu-action { background: transparent; color: #fff; border: 0; border-radius: 4px; cursor: pointer; font-size: 13px; }
@@ -254,6 +257,7 @@ SOFTWARE.
   .node.title-hidden.rolled.shape-unframed > .compact-note { background: transparent; }
   .node.title-hidden.rolled.selected > .compact-note { padding-inline-end: 65px; outline: 2px solid #777; }
   .compact-note > span { display: block; line-height: 1.4; max-height: 2.1em; overflow: hidden; overflow-wrap: anywhere; }
+  .document-object-space { flex: none; pointer-events: none; }
   .body-canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: auto; z-index: 1; }
   .node.shape-sharp:not(.rolled) .titlebar { border-radius: 4px 4px 0 0; }
   .node.shape-ellipse:not(.rolled) .titlebar { border-radius: 50% 50% 0 0; }
@@ -304,6 +308,29 @@ SOFTWARE.
   .note-attachment-chip { display: inline-block; max-width: 100%; box-sizing: border-box; padding: 1px 7px; border: 1px solid #b5c3d1; border-radius: 5px; background: #edf3f8; color: #173c60; overflow-wrap: anywhere; cursor: pointer; }
   .note-attachment-chip::before { content: '📎'; margin-inline-end: 5px; }
   .note-attachment-image { position: relative; height: 100%; }
+  .node > .body > .body-content > .attachment-ink { width: 100%; height: 100%; }
+  .node[data-annotating] > .body > .body-content > svg.attachment-ink { display: none !important; }
+  .note-attachment-image .attachment-crop-view { display: block; width: 100%; height: 100%; overflow: hidden; }
+  #imageCropEditor { padding: 14px; max-width: calc(100vw - 28px); border: 1px solid #aaa; border-radius: 10px; box-sizing: border-box; }
+  #imageCropEditor::backdrop { background: rgba(0,0,0,.45); }
+  #imageCropEditor .crop-stage { position: relative; width: max-content; max-width: 100%; overflow: hidden; background: #eee; margin-inline: auto; }
+  #imageCropEditor img { display: block; max-width: min(720px, calc(100vw - 60px)); max-height: 70dvh; width: auto; height: auto; }
+  #imageCropEditor .crop-frame { position: absolute; border: 1px solid #fff; box-shadow: 0 0 0 100vmax #ffffff88; pointer-events: none; }
+  #imageCropEditor .crop-corner { position: absolute; display: grid; place-items: center; opacity: .94; width: 28px; height: 28px; border: none; background: none; padding: 0; touch-action: none; cursor: nwse-resize; pointer-events: auto; }
+  .crop-corner::after { content: ''; width: 13px; height: 13px; border: 3px solid white; filter: drop-shadow(0 0 2px #333); }
+  .crop-corner.top-left { left: 0; top: 0; }
+  .crop-corner.top-right { right: 0; top: 0; cursor: nesw-resize !important; }
+  .crop-corner.bottom-left { left: 0; bottom: 0; cursor: nesw-resize !important; }
+  .crop-corner.bottom-right { right: 0; bottom: 0; }
+  .crop-corner.top-left::after { border-right: 0; border-bottom: 0; }
+  .crop-corner.top-right::after { border-left: 0; border-bottom: 0; }
+  .crop-corner.bottom-left::after { border-right: 0; border-top: 0; }
+  .crop-corner.bottom-right::after { border-left: 0; border-top: 0; }
+  #imageCropEditor footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; margin-top: 12px; }
+  #imageCropEditor footer button { min-height: 32px; }
+  .pdf-preview-card { padding: 4px 0; }
+  .pdf-preview-card iframe { display: block; width: 100%; min-height: 200px; border: none; }
+  .pdf-preview-card img { display: block; max-width: 100%; max-height: 65dvh; margin: auto; }
   .note-attachment-image img { display: block; width: 100%; height: 100%; object-fit: contain; }
   .attachment-more { position: absolute; top: 4px; right: 4px; min-width: 28px; min-height: 28px; border: 1px solid #b5c3d1; border-radius: 5px; background: #fff; color: #173c60; cursor: pointer; }
   #attachmentMenu { z-index: 1022; width: max-content; max-width: min(230px, calc(100vw - 8px)); }
@@ -493,6 +520,8 @@ SOFTWARE.
   #penStyleBar.ann-bar { top: 112px; }
   .ann-bar.open { display: flex; }
   .ann-bar button { width: 30px; height: 30px; border: none; background: transparent; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  #imageInkDone { width: auto; padding-inline: 10px; }
+  #imageInkDone[hidden] { display: none; }
   .ann-bar button.active { background: #4CAF50; }
   .ann-bar button.active svg { stroke: #fff; }
   .ann-bar svg { width: 16px; height: 16px; stroke: #333; fill: none; stroke-width: 2; }
@@ -2684,7 +2713,11 @@ function floatingCreationTarget(event) {
 }
 
 function bodyEditorTextBottom(editor, top) {
-  return [...editor.view.dom.childNodes].reduce((bottom, block) => {
+  return documentTextBottom(editor.view.dom, top);
+}
+function documentTextBottom(host, top) {
+  return [...host.childNodes].reduce((bottom, block) => {
+    if (block.matches?.('.body-ink, .document-object-space, .doc-end-spacer')) return bottom;
     if (!block.textContent.trim() && !block.matches?.('img, table, hr') && !block.querySelector?.('img, table, hr')) return bottom;
     const range = document.createRange();
     range.selectNode(block);
@@ -2791,6 +2824,15 @@ const MENU_ICONS = {
   hiddenTitle: '<path d="M4 4l16 16M9 4h10v3m-7 3v10m-3 0h6"/>',
   shadowFrame: '<rect x="3" y="3" width="14" height="14" rx="3"/><path d="M21 8v10a3 3 0 0 1-3 3H8"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1"/><path d="m4 17 5-4 3 2 4-6 5 6"/>',
+  ink: '<path d="M4 20l1-5L17 3l4 4L9 19zM13 7l4 4M13 20h7"/>',
+  rectangle: '<rect x="3" y="5" width="18" height="14"/>',
+  lines: '<path d="M3 5h18M3 10h18M3 15h18M3 20h18"/>',
+  grid: '<path d="M3 3h18v18H3zM3 9h18M3 15h18M9 3v18m6-18v18"/>',
+  dots: '<path d="M4 4h.1m7.9 0h.1m7.9 0h.1M4 12h.1m7.9 0h.1m7.9 0h.1M4 20h.1m7.9 0h.1m7.9 0h.1" stroke-width="3"/>',
+  diagonal: '<path d="m3 11 8-8m-8 15L18 3M7 21 21 7m-7 14 7-7"/>',
+  transparent: '<path d="M3 3h18v18H3zM3 3l18 18"/>',
+  strokeColor: '<path d="M3 18h18M7 14l1-4 8-7 3 3-8 8z"/>',
+  crop: '<path d="M7 3v14h14M3 7h14v14m0-14 4-4"/>',
   attachment: '<path d="m8 13 6-6a2 2 0 0 1 3 3l-8 8a4 4 0 0 1-6-6l8-8a5 5 0 0 1 7 7l-8 8"/>',
   checkbox: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="m7 12 3 3 7-7"/>',
   cloud: '<path d="M6 18h12a4 4 0 0 0 0-8 6 6 0 0 0-11-1 4.5 4.5 0 0 0-1 9z"/>',
@@ -3046,6 +3088,14 @@ function showNodeMenu(n, anchor) {
       hideMenu();
     };
     menu.appendChild(fileBtn);
+    if (MindMap.isImageNode(n)) {
+      const cropBtn = menuAction('Crop image', MENU_ICONS.crop);
+      cropBtn.onclick = () => { hideMenu(); MindMap.showImageCrop(n); };
+      menu.appendChild(cropBtn);
+      const inkBtn = menuAction('Annotate image', MENU_ICONS.ink);
+      inkBtn.onclick = () => { hideMenu(); startImageAnnotation(n); };
+      menu.appendChild(inkBtn);
+    }
   }
   menu.appendChild(cloudBtn);
   menu.appendChild(gearBtn);
@@ -3061,6 +3111,14 @@ function showNodeMenu(n, anchor) {
     const sourceBtn = menuAction('Go to source', MENU_ICONS.source);
     sourceBtn.onclick = () => { hideMenu(); goToShadowSource(n._source); };
     menu.appendChild(sourceBtn);
+  }
+  if (n.nodeLinkId != null) {
+    const target = nodes.find(node => node.id === n.nodeLinkId);
+    if (target) {
+      const sourceBtn = menuAction('Go to linked node', MENU_ICONS.crossRef);
+      sourceBtn.onclick = () => { hideMenu(); goToShadowSource(target); };
+      menu.appendChild(sourceBtn);
+    }
   }
   if (n._isShadow && n._convertible) {
     const conv = menuAction('Convert to copy', MENU_ICONS.copy);
@@ -3213,48 +3271,42 @@ function showCloudMenu(n, anchor) {
   if (menu.parentNode !== document.body) document.body.appendChild(menu);
   hideMenu();
   menu.innerHTML = '';
-  menu.classList.remove('action-menu');
-  const conv = iconBtn(ICON.convex, 'Convex', n.cloud.shape === 'convex');
+  menu.classList.add('action-menu');
+  menu.style.zIndex = '1020';
+  const conv = menuAction('Convex', MENU_ICONS.cloud, n.cloud.shape === 'convex');
   conv.onclick = () => { n.cloud.shape = 'convex'; syncBoardCloud(n); hideMenu(); drawClouds(); };
-  const rect = iconBtn(ICON.rect, 'Rectangle', n.cloud.shape === 'rect');
+  const rect = menuAction('Rectangle', MENU_ICONS.rectangle, n.cloud.shape === 'rect');
   rect.onclick = () => { n.cloud.shape = 'rect'; syncBoardCloud(n); hideMenu(); drawClouds(); };
-  const borderBtn = iconBtn(ICON.border, 'Border color');
-  borderBtn.querySelector('rect').setAttribute('stroke', n.cloud.border || '#90CAF9');
+  const borderBtn = menuAction('Border color', MENU_ICONS.strokeColor);
+  borderBtn.querySelector('svg').style.color = n.cloud.border || '#90CAF9';
   const bc = document.createElement('input');
   bc.type = 'color'; bc.value = toHex(n.cloud.border);
-  bc.style.cssText = 'position:absolute;opacity:0;width:36px;height:36px;';
+  bc.style.cssText = 'position:absolute;opacity:0;inset:0;width:100%;height:100%;';
   borderBtn.style.position = 'relative';
   borderBtn.appendChild(bc);
   bc.oninput = () => { n.cloud.border = bc.value; syncBoardCloud(n); drawClouds(); };
-  const fillBtn = iconBtn(ICON.fill, 'Fill color');
-  fillBtn.querySelector('rect').setAttribute('fill', toHex(n.cloud.fill));
+  const fillBtn = menuAction('Fill color', MENU_ICONS.background);
+  fillBtn.querySelector('svg').style.color = toHex(n.cloud.fill);
   const fc = document.createElement('input');
   fc.type = 'color'; fc.value = toHex(n.cloud.fill);
-  fc.style.cssText = 'position:absolute;opacity:0;width:36px;height:36px;';
+  fc.style.cssText = 'position:absolute;opacity:0;inset:0;width:100%;height:100%;';
   fillBtn.style.position = 'relative';
   fillBtn.appendChild(fc);
   fc.oninput = () => { n.cloud.fill = hexToRgba(fc.value, 0.18); syncBoardCloud(n); drawClouds(); };
   menu.appendChild(conv); menu.appendChild(rect); menu.appendChild(borderBtn); menu.appendChild(fillBtn);
   if (n.type === 'board') {
     const papers = [
-      { p: 'plain', icon: '□', tip: 'Plain' },
-      { p: 'lined', icon: '≡', tip: 'Lined' },
-      { p: 'grid', icon: '⊞', tip: 'Grid' },
-      { p: 'dots', icon: '⠿', tip: 'Dotted' }
+      { p: 'plain', icon: MENU_ICONS.document, tip: 'Plain' },
+      { p: 'lined', icon: MENU_ICONS.lines, tip: 'Lined' },
+      { p: 'grid', icon: MENU_ICONS.grid, tip: 'Grid' },
+      { p: 'dots', icon: MENU_ICONS.dots, tip: 'Dotted' }
     ];
     papers.forEach(pp => {
-      const b = document.createElement('button');
-      b.textContent = pp.icon;
-      b.title = pp.tip;
-      b.style.cssText = 'width:30px;height:30px;background:transparent;color:#ddd;border:none;font-size:16px;cursor:pointer;border-radius:4px;';
-      if (n.cloud.paper === pp.p) b.style.background = '#444';
+      const b = menuAction(pp.tip, pp.icon, n.cloud.paper === pp.p);
       b.onclick = () => { n.cloud.paper = pp.p; n.cloud.wallpaper = null; syncBoardCloud(n); hideMenu(); drawClouds(); };
       menu.appendChild(b);
     });
-    const imgBtn = document.createElement('button');
-    imgBtn.textContent = '🖼';
-    imgBtn.title = 'Wallpaper image';
-    imgBtn.style.cssText = 'width:30px;height:30px;background:transparent;color:#ddd;border:none;font-size:16px;cursor:pointer;border-radius:4px;';
+    const imgBtn = menuAction('Wallpaper image', MENU_ICONS.image);
     imgBtn.onclick = () => {
       if (window.Android && Android.pickImage) {
         window._pendingWallpaperNode = n;
@@ -3911,13 +3963,16 @@ function showCanvasBackgroundPicker(anchor) {
   if (menu) menu.remove();
   menu = document.createElement('div');
   menu.id = 'canvasBgMenu';
-  menu.style.cssText = 'position:fixed;z-index:100;background:#fff;border:1px solid #ccc;border-radius:6px;padding:8px;box-shadow:0 2px 8px rgba(0,0,0,.2);';
+  menu.className = 'menu action-menu open';
+  menu.style.cssText = 'position:fixed;z-index:1020;background:#fff;border:1px solid #ccc;border-radius:6px;padding:8px;box-shadow:0 2px 8px rgba(0,0,0,.2);';
   const colors = ['#ffffff', '#f5f5f5', '#e8eaf6', '#e0f2f1', '#fff8e1', '#fce4ec'];
   const colorRow = document.createElement('div');
-  colorRow.style.cssText = 'display:flex;gap:4px;margin-bottom:8px;';
+  colorRow.className = 'menu-colors';
   colors.forEach(c => {
     const btn = document.createElement('button');
-    btn.style.cssText = 'width:24px;height:24px;border:1px solid #ccc;border-radius:4px;cursor:pointer;background:' + c;
+    btn.className = 'menu-swatch';
+    btn.style.backgroundColor = c;
+    btn.setAttribute('aria-label', 'Background color ' + c);
     btn.onclick = () => { setCanvasBackground('color', c); menu.remove(); };
     colorRow.appendChild(btn);
   });
@@ -3927,19 +3982,12 @@ function showCanvasBackgroundPicker(anchor) {
     { id: 'grid', label: 'Grid', value: 'linear-gradient(#ddd 1px, transparent 1px), linear-gradient(90deg, #ddd 1px, transparent 1px)' },
     { id: 'dots', label: 'Dots', value: 'radial-gradient(circle, #ccc 1px, transparent 1px)' }
   ];
-  const patternRow = document.createElement('div');
-  patternRow.style.cssText = 'display:flex;gap:4px;margin-bottom:8px;';
   patterns.forEach(pat => {
-    const btn = document.createElement('button');
-    btn.textContent = pat.label;
-    btn.style.cssText = 'padding:4px 8px;border:1px solid #ccc;border-radius:4px;cursor:pointer;background:#fff;font-size:11px;';
+    const btn = menuAction(pat.label, MENU_ICONS[pat.id]);
     btn.onclick = () => { setCanvasBackground('pattern', pat.value); menu.remove(); };
-    patternRow.appendChild(btn);
+    menu.appendChild(btn);
   });
-  menu.appendChild(patternRow);
-  const clearBtn = document.createElement('button');
-  clearBtn.textContent = 'Clear';
-  clearBtn.style.cssText = 'display:block;width:100%;padding:6px;border:1px solid #ccc;border-radius:4px;cursor:pointer;background:#fff;';
+  const clearBtn = menuAction('Clear', MENU_ICONS.transparent);
   clearBtn.onclick = () => { setCanvasBackground('transparent'); menu.remove(); };
   menu.appendChild(clearBtn);
   document.body.appendChild(menu);
@@ -3952,13 +4000,16 @@ function showBackgroundPicker(n, anchor) {
   if (menu) menu.remove();
   menu = document.createElement('div');
   menu.id = 'bgMenu';
+  menu.className = 'menu action-menu open';
   menu.style.cssText = 'position:fixed;background:#fff;border:1px solid #ccc;border-radius:6px;padding:8px;box-shadow:0 2px 8px rgba(0,0,0,.2);';
   const colors = ['#ffffff', '#f5f5f5', '#fff9c4', '#e3f2fd', '#e8f5e9', '#fce4ec', '#f3e5f5'];
   const colorRow = document.createElement('div');
-  colorRow.style.cssText = 'display:flex;gap:4px;margin-bottom:8px;';
+  colorRow.className = 'menu-colors';
   colors.forEach(c => {
     const btn = document.createElement('button');
-    btn.style.cssText = 'width:24px;height:24px;border:1px solid #ccc;border-radius:4px;cursor:pointer;background:' + c;
+    btn.className = 'menu-swatch';
+    btn.style.backgroundColor = c;
+    btn.setAttribute('aria-label', 'Background color ' + c);
     btn.onclick = () => { setBoardBackground(n, 'color', c); menu.remove(); };
     colorRow.appendChild(btn);
   });
@@ -3974,24 +4025,17 @@ function showBackgroundPicker(n, anchor) {
     { id: 'dots', label: 'Dots', value: 'radial-gradient(circle, #ccc 1px, transparent 1px)' },
     { id: 'diagonal', label: 'Diagonal', value: 'repeating-linear-gradient(45deg, transparent, transparent 10px, #eee 10px, #eee 11px)' }
   ];
-  const patternRow = document.createElement('div');
-  patternRow.style.cssText = 'display:flex;gap:4px;margin-bottom:8px;flex-wrap:wrap;';
   patterns.forEach(pat => {
-    const btn = document.createElement('button');
-    btn.textContent = pat.label;
-    btn.style.cssText = 'padding:4px 8px;border:1px solid #ccc;border-radius:4px;cursor:pointer;background:#fff;font-size:11px;';
+    const btn = menuAction(pat.label, MENU_ICONS[pat.id]);
     btn.onclick = () => { 
       setBoardBackground(n, 'pattern', pat.value);
       if (pat.id === 'grid') n.el.querySelector('.body').style.backgroundSize = '20px 20px';
       if (pat.id === 'dots') n.el.querySelector('.body').style.backgroundSize = '10px 10px';
       menu.remove(); 
     };
-    patternRow.appendChild(btn);
+    menu.appendChild(btn);
   });
-  menu.appendChild(patternRow);
-  const transparentBtn = document.createElement('button');
-  transparentBtn.textContent = 'Transparent';
-  transparentBtn.style.cssText = 'display:block;width:100%;padding:6px;border:1px solid #ccc;border-radius:4px;cursor:pointer;background:#fff;';
+  const transparentBtn = menuAction('Transparent', MENU_ICONS.transparent);
   transparentBtn.onclick = () => { setBoardBackground(n, 'transparent'); menu.remove(); };
   menu.appendChild(transparentBtn);
   showNodeSubmenu(menu, anchor);
@@ -4308,6 +4352,7 @@ function renderInteractiveEdge(path, edge, nodesInLayer) {
 function showConnectionMenu(event, id, items) {
   document.getElementById('edgeMenu')?.remove();
   document.getElementById('edgePointMenu')?.remove();
+  document.getElementById('dropActionMenu')?.remove();
   const menu = document.createElement('div');
   menu.id = id;
   menu.className = 'menu action-menu open edge-menu';
@@ -4316,7 +4361,7 @@ function showConnectionMenu(event, id, items) {
     item.onclick = () => { menu.remove(); run(); };
     menu.appendChild(item);
   }
-  const rect = event.currentTarget?.getBoundingClientRect() || event.target.getBoundingClientRect();
+  const rect = event.currentTarget?.getBoundingClientRect?.() || event.target?.getBoundingClientRect?.() || new DOMRect();
   const anchor = { getBoundingClientRect: () => new DOMRect(event.clientX ?? rect.left, event.clientY ?? rect.top, 0, 0) };
   document.body.appendChild(menu);
   positionPopup(menu, anchor, { align: 'left', gap: 4 });
@@ -4416,6 +4461,7 @@ document.addEventListener('pointerdown', event => {
 
 function drawBodyEdges() {
   document.querySelectorAll('.body-canvas').forEach(canvasLayer => {
+    keepDocumentTextClear(canvasLayer);
     let svg = canvasLayer.querySelector(':scope > svg.body-edges');
     if (!svg) {
       svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -5172,21 +5218,7 @@ function startDrag(n, e, reparentMode, firstMove) {
     });
   }
   collect(n);
-  const savedParent = reparentMode ? n.parent : null;
-  const savedIndex = savedParent ? savedParent.children.indexOf(n) : -1;
-  // For nested nodes, remember original left/top so drag is relative
-  if (n._inBody) {
-    group.forEach(g => {
-      g.origLeft = parseFloat(g.n.el.style.left) || 0;
-      g.origTop = parseFloat(g.n.el.style.top) || 0;
-    });
-  }
-  if (reparentMode && n.parent) {
-    const i = n.parent.children.indexOf(n);
-    if (i >= 0) n.parent.children.splice(i, 1);
-    n.parent = null;
-  }
-  drag = { n, sx: e.clientX, sy: e.clientY, group, reparentMode, savedParent, savedIndex, pointerId: e.pointerId };
+  drag = { n, sx: e.clientX, sy: e.clientY, group, reparentMode, pointerId: e.pointerId };
   n.el.style.transition = 'none';
   n.el.classList.add('dragging');
   group.forEach(g => g.n.el.style.transition = 'none');
@@ -5233,14 +5265,25 @@ function endDrag(ev) {
     g.n.el.style.transition = '';
   });
   d.n.el.classList.remove('dragging');
-  const zone = window._dropZone;
   drag = null;
   if (d.reparentMode) {
-    if (!d.n.parent && d.n.isFloatingRoot && nodes[0]) {
-      d.n._rootDx = d.n.x - nodes[0].x;
-      d.n._rootDy = d.n.y - nodes[0].y;
+    const destination = ev?.type === 'pointerup' ? dropDestination(ev, d.n) : null;
+    clearDropHighlight();
+    d.n.el.style.outline = '';
+    for (const original of d.group) {
+      original.n.el.style.transition = 'none';
+      original.n.x = original.ox;
+      original.n.y = original.oy;
+      setNodePos(original.n);
     }
-    finishReparent(d.n, ev || { clientX: 0, clientY: 0 }, d.savedParent, zone, d.savedIndex);
+    void content.offsetWidth;
+    d.group.forEach(({ n }) => { n.el.style.transition = ''; });
+    drawEdges();
+    if (typeof redrawAnnotations === 'function') redrawAnnotations();
+    updateNodeButtons();
+    if (destination) showDropActions(ev, d.n, destination);
+    queueJmmLayoutSave();
+    return;
   } else if (d.n.parent && !d.n.isNestedMapRoot) {
     const mid = d.n.parent.x + d.n.parent.el.offsetWidth / 2;
     const newSide = d.n.x + d.n.el.offsetWidth / 2 < mid ? 'left' : 'right';
@@ -5266,37 +5309,34 @@ function endDrag(ev) {
       root._rootDy = root.y - d.n.y;
     }
   }
+  if (d.n._inBody) drawBodyEdges();
   if (minimapVisible) drawMinimap();
   queueJmmLayoutSave();
 }
 
-function highlightDropTarget(ev, dragged) {
+function highlightDropTarget(event, dragged) {
   clearDropHighlight();
-  const zone = siblingDropZone(ev, dragged);
-  if (zone) {
+  const destination = dropDestination(event, dragged);
+  if (!destination || dependencyReaches(dragged, destination.parent)) return;
+  if (destination.type === 'gap') {
     const line = document.getElementById('dropZone');
     line.style.display = 'block';
-    line.style.left = zone.x + 'px';
-    line.style.top = zone.y + 'px';
-    line.style.width = zone.w + 'px';
-    window._dropZone = zone;
-    return;
-  }
-  const target = nodeAt(ev.clientX, ev.clientY, dragged);
-  if (target) target.el.style.boxShadow = '0 0 0 3px #FFEB3B';
-  window._dropTarget = target;
+    line.style.left = destination.x + 'px';
+    line.style.top = destination.y + 'px';
+    line.style.width = destination.w + 'px';
+  } else destination.element.classList.add('drop-highlight');
 }
 function clearDropHighlight() {
-  nodes.forEach(nd => nd.el.style.boxShadow = '');
-  window._dropTarget = null;
-  window._dropZone = null;
+  document.querySelector('.drop-highlight')?.classList.remove('drop-highlight');
   const line = document.getElementById('dropZone');
   if (line) line.style.display = 'none';
 }
 function siblingDropZone(ev, dragged) {
   for (const parent of nodes) {
     if (parent === dragged || isDescendant(dragged, parent)) continue;
-    const sibs = parent.children.filter(c => c !== dragged && c.el.style.display !== 'none');
+    if (!parent.el.isConnected || parent.folded) continue;
+    const sibs = parent.children.filter(c => c !== dragged && !(c._inBody && c.isNestedMapRoot)
+      && c.el.isConnected && c.el.style.display !== 'none');
     if (sibs.length < 1) continue;
     const shadowStart = sibs.findIndex(c => c._isShadow);
     const shadowEnd = shadowStart >= 0 ? sibs.findLastIndex(c => c._isShadow) : -1;
@@ -5312,26 +5352,19 @@ function siblingDropZone(ev, dragged) {
       const right = (rAbove || rBelow).right;
       if (ev.clientX >= left - 10 && ev.clientX <= right + 10 &&
           ev.clientY >= top - 8 && ev.clientY <= bottom + 8) {
-        const canvasRect = canvas.getBoundingClientRect();
+        const canvasRect = content.getBoundingClientRect();
         const y = (top + bottom) / 2;
         const s = pinchScale || 1;
         return {
           parent,
-          insertAt: i,
-          x: (left - canvasRect.left - offsetX) / s,
-          y: (y - canvasRect.top - offsetY) / s,
+          insertAt: below ? parent.children.indexOf(below) : parent.children.length,
+          side: (above || below).side,
+          x: (left - canvasRect.left) / s,
+          y: (y - canvasRect.top) / s,
           w: (right - left) / s
         };
       }
     }
-  }
-  return null;
-}
-function nodeAt(x, y, exclude) {
-  for (const nd of nodes) {
-    if (nd === exclude || isDescendant(exclude, nd)) continue;
-    const r = nd.el.getBoundingClientRect();
-    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return nd;
   }
   return null;
 }
@@ -5340,47 +5373,215 @@ function isDescendant(ancestor, node) {
   while (p) { if (p === ancestor) return true; p = p.parent; }
   return false;
 }
-function finishReparent(n, ev, savedParent, zone, savedIndex) {
-  n.el.style.outline = '';
-  if (zone && zone.parent && !isDescendant(n, zone.parent)) {
-    n.parent = zone.parent;
-    const arr = zone.parent.children;
-    const idx = arr.indexOf(n);
-    if (idx >= 0) arr.splice(idx, 1);
-    arr.splice(Math.min(zone.insertAt, arr.length), 0, n);
-    // Side from drop position relative to parent
-    const mid = zone.parent.x + (zone.parent.el ? zone.parent.el.offsetWidth / 2 : 60);
-    const dropX = (ev.clientX - canvas.getBoundingClientRect().left - offsetX) / (pinchScale || 1);
-    n.side = dropX < mid ? 'left' : 'right';
-    setSideRecursive(n, n.side);
-    if (zone.parent.updateFoldBtn) zone.parent.updateFoldBtn();
-  } else {
-    const target = nodeAt(ev.clientX, ev.clientY, n);
-    if (target && target !== n && !isDescendant(n, target)) {
-      n.parent = target;
-      target.children.push(n);
-      // Side from drop position relative to target
-      const mid = target.x + (target.el ? target.el.offsetWidth / 2 : 60);
-      const dropX = (ev.clientX - canvas.getBoundingClientRect().left - offsetX) / (pinchScale || 1);
-      n.side = dropX < mid ? 'left' : 'right';
-      setSideRecursive(n, n.side);
-      if (target.updateFoldBtn) target.updateFoldBtn();
-    } else if (savedParent) {
-      n.parent = savedParent;
-      if (!savedParent.children.includes(n)) {
-        const at = (savedIndex >= 0) ? savedIndex : savedParent.children.length;
-        savedParent.children.splice(at, 0, n);
-      }
-      if (savedParent.updateFoldBtn) savedParent.updateFoldBtn();
+function dependencyReaches(source, target) {
+  const pending = [source];
+  const seen = new Set();
+  while (pending.length) {
+    const node = pending.pop();
+    if (node === target) return true;
+    if (!node || seen.has(node)) continue;
+    seen.add(node);
+    pending.push(...node.children);
+    if (node._isShadow) pending.push(node._source);
+    if (node.nodeLinkId != null) pending.push(nodes.find(n => n.id === node.nodeLinkId));
+  }
+  return false;
+}
+
+function dropDestination(event, dragged) {
+  const point = { x: event.clientX, y: event.clientY };
+  const allowed = node => node && node !== dragged && !isDescendant(dragged, node);
+  for (const element of document.elementsFromPoint(point.x, point.y)) {
+    const crumb = element.closest('#breadcrumbBar button[data-node-id]');
+    if (crumb && editorMaximized) {
+      const parent = nodes.find(n => n.id === Number(crumb.dataset.nodeId));
+      if (allowed(parent)) return { type: 'title', parent, point, element: crumb };
+    }
+    const item = element.closest('.node');
+    if (!item) continue;
+    const parent = nodes.find(n => n.el === item);
+    if (!allowed(parent)) continue;
+    const body = element.closest('.body');
+    if (body?.parentElement === item) return { type: 'body', parent, point, element: body };
+    const title = element.closest('.titlebar, .compact-note');
+    if (title?.parentElement === item) return { type: 'title', parent, point, element: title };
+  }
+  const gap = siblingDropZone(event, dragged);
+  return gap ? { ...gap, type: 'gap', point } : null;
+}
+
+function attachDroppedNode(node, destination) {
+  const previous = node.parent;
+  const parent = destination.parent;
+  if (previous) {
+    const index = previous.children.indexOf(node);
+    if (index !== -1) previous.children.splice(index, 1);
+  }
+  node.parent = parent;
+  if (parent) {
+    const insertion = destination.insertAt ?? parent.children.length;
+    parent.children.splice(Math.min(insertion, parent.children.length), 0, node);
+  }
+  node.isFloatingRoot = !parent && node !== nodes[0];
+  node._inBody = destination.inBody;
+  node.isNestedMapRoot = destination.nestedRoot;
+  node.x = destination.x;
+  node.y = destination.y;
+  node.side = destination.side;
+  if (node.isFloatingRoot && nodes[0]) {
+    node._rootDx = node.x - nodes[0].x;
+    node._rootDy = node.y - nodes[0].y;
+  }
+  function mount(child, inside, visible) {
+    child._inBody = inside;
+    child.el.style.pointerEvents = inside ? 'auto' : '';
+    if (visible) {
+      const container = nodeContainer(child);
+      if (container !== child.el.parentNode) container.appendChild(child.el);
+    } else child.el.remove();
+    setNodePos(child);
+    for (const nested of child.children) {
+      const rootInOwnBody = nested._inBody && nested.isNestedMapRoot;
+      if (!rootInOwnBody) nested.side = child.side;
+      mount(nested, inside || rootInOwnBody, visible && !child.folded);
     }
   }
-  if (n.layer && n.layer.parentNode) n.layer.parentNode.removeChild(n.layer);
-  n.layer = null;
-  if (savedParent && savedParent.updateFoldBtn) savedParent.updateFoldBtn();
-  clearDropHighlight();
-  select(n);
-  layoutHierarchical(nodes[0]);
+  if (parent?.folded) parent.el.querySelector(':scope > .fold')?.click();
+  mount(node, !!node._inBody, true);
+  previous?.updateFoldBtn?.();
+  parent?.updateFoldBtn?.();
+  updateRollButtons();
 }
+function dropNodePlacement(node) {
+  return {
+    parent: node.parent, insertAt: node.parent?.children.indexOf(node),
+    x: node.x, y: node.y, side: node.side, inBody: !!node._inBody, nestedRoot: !!node.isNestedMapRoot
+  };
+}
+function placementForDrop(node, target) {
+  const { parent, point } = target;
+  if (target.type === 'body') {
+    const spot = spotInBody(parent, point);
+    return {
+      parent, inBody: true, nestedRoot: true, insertAt: parent.children.length,
+      x: spot.x, y: spot.y, side: 'right'
+    };
+  }
+  const side = target.type === 'gap' && target.side ? target.side
+    : point.x < parent.el.getBoundingClientRect().left + parent.el.getBoundingClientRect().width / 2 ? 'left' : 'right';
+  return {
+    parent, inBody: !!parent._inBody, nestedRoot: false, insertAt: target.insertAt,
+    x: parent.x + (side === 'left' ? -220 : 220), y: parent.y + 36, side
+  };
+}
+
+function copyDroppedBranch(root) {
+  const originals = collectSubtree(root);
+  const copies = new Map();
+  for (const source of originals) {
+    const parent = copies.get(source.parent);
+    const copy = createNode(source.titleHtml || '', source.x, source.y, parent || null, source.type);
+    MindMap.copyNodeContent(source, copy);
+    copy.side = source.side;
+    copy._inBody = source._inBody;
+    copy.isNestedMapRoot = source.isNestedMapRoot;
+    if (source._isShadow && nodes.includes(source._source)) {
+      copy._isShadow = true;
+      copy._source = source._source;
+      copy._sourceId = source._sourceId;
+      copy._convertible = source._convertible;
+      copy.el.classList.add('shadow');
+    }
+    copies.set(source, copy);
+  }
+  const idMap = new Map([...copies].map(([source, copy]) => [source.id, copy.id]));
+  const remap = id => idMap.get(Number(id)) ?? id;
+  for (const [source, copy] of copies) {
+    if (copy.nodeLinkId != null) copy.nodeLinkId = remap(copy.nodeLinkId);
+    for (const edge of copy.crossEdges || []) edge.to = remap(edge.to);
+    for (const edge of copy.softLinks || []) edge.target = remap(edge.target);
+    if (copy.referenceEdges) copy.referenceEdges = Object.fromEntries(
+      Object.entries(copy.referenceEdges).map(([id, appearance]) => [remap(id), appearance])
+    );
+    const remapReferences = html => html.replace(/(data-node-(?:ref|id)="|href="#node-)(\d+)(?=")/g,
+      (_, prefix, id) => prefix + remap(id));
+    copy.bodyHtml = remapReferences(copy.bodyHtml);
+    copy.titleHtml = copy.html = remapReferences(copy.titleHtml);
+    copy.el.querySelector(':scope > .titlebar > .title').innerHTML = copy.titleHtml;
+    copy.updatePillWidth();
+    if (!source.rolledUp) copy.setRolled(false, { animate: false });
+    copy.updateFoldBtn();
+    fadeIn(copy);
+  }
+  return copies.get(root);
+}
+function makeDropLink(source) {
+  const title = escapeHtml(source.text || 'Untitled');
+  const link = createNode(title, source.x, source.y);
+  link.nodeLinkId = source.id;
+  link.bodyHtml = '<p>Link to <a href="#node-' + source.id + '" data-node-id="' + source.id + '">' + title + '</a></p>';
+  return link;
+}
+function finishDropLayout(node) {
+  if (nodes[0]) layoutHierarchical(nodes[0]);
+  select(node);
+  updateNodeButtons();
+  queueJmmLayoutSave();
+}
+
+function applyDropAction(action, source, target) {
+  if (!nodes.includes(source) || !nodes.includes(target.parent)
+      || dependencyReaches(source, target.parent)) return;
+  const original = dropNodePlacement(source);
+  let node = source;
+  if (action === 'copy') node = copyDroppedBranch(source);
+  else if (action === 'link') node = makeDropLink(source._source || source);
+  else if (action === 'shadow') {
+    if (source._isShadow) return;
+    node = createShadowNode(source, target.parent);
+  }
+  if (!node) return;
+  const location = placementForDrop(node, target);
+  if (action === 'move' && target.parent === source.parent && location.insertAt > original.insertAt) location.insertAt--;
+  attachDroppedNode(node, location);
+  finishDropLayout(node);
+
+  const branch = collectSubtree(node);
+  const undo = () => {
+    if (action === 'move') {
+      attachDroppedNode(node, original);
+      finishDropLayout(node);
+    } else {
+      removeNode(node);
+      finishDropLayout(source);
+    }
+  };
+  const redo = () => {
+    if (action !== 'move') branch.forEach(child => { if (!nodes.includes(child)) nodes.push(child); });
+    attachDroppedNode(node, location);
+    finishDropLayout(node);
+  };
+  pushHistory({ undo, redo });
+}
+
+function showDropActions(event, source, destination) {
+  if (!destination || dependencyReaches(source, destination.parent)) return;
+  const actions = [
+    ['Move', MENU_ICONS.promote, () => applyDropAction('move', source, destination)],
+    ['Copy', MENU_ICONS.copy, () => applyDropAction('copy', source, destination)],
+    ['Link', MENU_ICONS.copyLink, () => applyDropAction('link', source, destination)]
+  ];
+  if (!source._isShadow) actions.push(['Shadow', MENU_ICONS.shadow, () => applyDropAction('shadow', source, destination)]);
+  showConnectionMenu(event, 'dropActionMenu', actions);
+}
+
+document.addEventListener('pointerdown', event => {
+  const menu = document.getElementById('dropActionMenu');
+  if (menu && !menu.contains(event.target)) menu.remove();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') document.getElementById('dropActionMenu')?.remove();
+});
 
 function setSideRecursive(n, side) {
   n.side = side;
@@ -6358,6 +6559,8 @@ function openTiptapEditor(n, field) {
         updateTableControls(editor); 
         scheduleGripSync(); 
         updateLiveFormulas(editor);
+        const layer = field === 'body' && n.el.querySelector(':scope > .body > .body-canvas');
+        if (layer) requestAnimationFrame(() => { if (layer.isConnected) drawBodyEdges(); });
         // Detect formulas and store for decoration on save
         const html = editor.getHTML();
         const formulaMatch = html.match(/=(?:[A-Z]+\([^)]*\)|\$\w+)/gi);
@@ -7046,6 +7249,7 @@ function propagateFromShadow(shadow, field, value) {
   propagateToShadows(src, field, value);
 }
 function closeTiptapEditor({ reflow = true } = {}) {
+  if (imageAnnotationNode) setEditorAnnotate(false);
   clearNoteImageControls();
   closeSubMenus();
   document.getElementById('linkDlg')?.remove();
@@ -7536,6 +7740,40 @@ document.addEventListener('pointerdown', (e) => {
   }
 }, true);
 let editorAnnotating = false;
+let imageAnnotationNode = null;
+function startImageAnnotation(node) {
+  if (editingNode) closeTiptapEditor({ reflow: false });
+  selectAndPan(node);
+  if (node.rolledUp) node.setRolled(false, { animate: false });
+  editingNode = node;
+  imageAnnotationNode = node;
+  editingField = 'body';
+  ensureInkOverlay().strokes = loadInk(node._source || node);
+  ensureImageInkDone();
+  setEditorAnnotate(true);
+}
+function ensureImageInkDone() {
+  let done = document.getElementById('imageInkDone');
+  if (done) { done.hidden = false; return; }
+  done = document.createElement('button');
+  done.id = 'imageInkDone';
+  done.textContent = 'Done';
+  wireToolbarButton(done, () => closeTiptapEditor({ reflow: false }));
+  document.getElementById('annBar').appendChild(done);
+}
+function commitImageAnnotation(node, host) {
+  const owner = node._source || node;
+  const strokes = inkOverlay?.strokes || [];
+  if (!host) return;
+  const original = document.createElement('template');
+  original.innerHTML = owner.bodyHtml || '';
+  original.content.querySelectorAll('svg.body-ink').forEach(element => element.remove());
+  owner.bodyHtml = inkToSvg(strokes, host.clientWidth, host.clientHeight) + original.innerHTML;
+  for (const view of [owner, ...nodes.filter(item => item._source === owner)]) {
+    if (!view.rolledUp) MindMap.renderAttachment(view, view.el.querySelector(':scope > .body > .body-content'));
+  }
+}
+
 let inkOverlay = null;
 let inkTool = 'pen';
 let selectedStrokes = [];
@@ -8438,6 +8676,8 @@ function onOverlayDown(e) {
   inkOverlay.wrap.addEventListener('pointerup', up);
 }
 function setEditorAnnotate(on) {
+  const endingImageInk = !on && imageAnnotationNode;
+  const imageHost = endingImageInk ? inkHost() : null;
   editorAnnotating = on;
   // Update toolbar control buttons
   const editText = document.getElementById('editText');
@@ -8464,6 +8704,14 @@ function setEditorAnnotate(on) {
     showInkPreview(editingNode);
   }
   if (editorMaximized && typeof fitMaximized === 'function') fitMaximized();
+  if (endingImageInk) {
+    commitImageAnnotation(endingImageInk, imageHost);
+    imageAnnotationNode = null;
+    editingNode = null;
+    inkOverlay.strokes = [];
+    document.getElementById('imageInkDone').hidden = true;
+    editBar.style.display = 'none';
+  }
   syncInkOverlay();
   if (editorMaximized && maxOverlay) {
     setTimeout(syncInkOverlay, 50);
@@ -8619,8 +8867,57 @@ function ensureBodyCanvas(bodyEl) {
     canvasLayer.className = 'body-canvas';
     canvasLayer.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;pointer-events:none;z-index:1;';
     bodyEl.appendChild(canvasLayer);
+    const host = bodyEl.querySelector(':scope > .body-content');
+    host?.addEventListener('scroll', () => {
+      if (bodyEl.classList.contains('canvas-viewport')) return;
+      canvasLayer.style.transform = `translateY(${-host.scrollTop}px)`;
+      if (selected?._inBody) updateNodeButtons();
+    }, { passive: true });
   }
   return canvasLayer;
+}
+function keepDocumentTextClear(layer) {
+  const body = layer.parentElement;
+  const owner = nodes.find(node => node.el === body?.parentElement);
+  if (!owner || owner.rolledUp || !['richtext', 'document'].includes(owner.bodyType)) return;
+  const host = body.querySelector(':scope > .body-content');
+  if (!host) return;
+  const objects = owner.children.filter(child => child._inBody && child.isNestedMapRoot && child.el.parentElement === layer);
+  let space = host.querySelector(':scope > .document-object-space');
+  if (!objects.length) {
+    space?.remove();
+    return;
+  }
+  const rect = host.getBoundingClientRect();
+  const scale = rect.width / host.offsetWidth;
+  if (!scale || !rect.height) return;
+  const preview = host.querySelector(':scope > .live-preview');
+  if (preview) {
+    preview.style.height = 'auto';
+    preview.style.overflow = 'visible';
+  }
+  const prose = (preview || host).querySelector(':scope > .ProseMirror') || preview || host;
+  const bottom = documentTextBottom(prose, rect.top - host.scrollTop * scale);
+  const boundary = Math.max(0, (bottom - rect.top) / scale + host.scrollTop);
+  const free = boundary > 0 ? Math.ceil(boundary + 6) : 0;
+  for (const object of objects) {
+    if (object.y < free) {
+      shiftSubtree(object, 0, free - object.y);
+      for (const item of collectSubtree(object)) setNodePos(item);
+    }
+  }
+  const visibleObjects = [...layer.querySelectorAll(':scope > .node')].map(element => nodes.find(node => node.el === element))
+    .filter(node => node && node.el.style.display !== 'none');
+  const last = visibleObjects.reduce((max, item) => Math.max(max, item.y + nodeH(item)), 0);
+  if (!space) {
+    space = document.createElement('div');
+    space.className = 'document-object-space';
+    space.setAttribute('aria-hidden', 'true');
+    host.appendChild(space);
+  }
+  space.style.height = Math.ceil(Math.max(0, last + 8 - space.offsetTop)) + 'px';
+  layer.style.overflow = 'visible';
+  layer.style.transform = `translateY(${-host.scrollTop}px)`;
 }
 function nodeContainer(node) {
   const owner = node._inBody && layoutRootFor(node)?.parent;
@@ -9834,6 +10131,7 @@ function showQueryScopeSelector(anchor, callback) {
   setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }), 10);
 }
 function exportToPdf(n) {
+  if (MindMap.isImageNode(n)) return MindMap.saveImageNodePdf(n);
   const w = window.open('', '_blank');
   if (w) { w.document.write('<html><body>' + (n.bodyHtml || '') + '</body></html>'); w.document.close(); }
 }
@@ -11212,7 +11510,14 @@ function createShadowNode(source, parent) {
   sh.el.style.borderColor = '#90CAF9';
   sh.text = source.text;
   sh.bodyHtml = source.bodyHtml;
-  if (source.attachment) sh.bodyType = 'attachment';
+  sh.bodyType = source.bodyType;
+  sh.pillShape = source.pillShape;
+  sh.el.classList.replace('shape-rectangle', 'shape-' + sh.pillShape);
+  sh.titleHidden = source.titleHidden;
+  sh.bodyW = source.bodyW;
+  sh.bodyH = source.bodyH;
+  sh._inBody = source._inBody;
+  sh.isNestedMapRoot = source.isNestedMapRoot;
   const bodyContent = sh.el.querySelector('.body-content');
   if (source.bodyHtml) bodyContent.innerHTML = source.bodyHtml;
   sh.folded = false;
@@ -11647,6 +11952,20 @@ function guardedObserver(name, callback, maxCalls = 50) {
     jmmInput.click();
   }
   window.loadJsonData = loadJsonData;
+  window.MindMap.copyNodeContent = (source, copy) => {
+    const { id, parentId, inBody, boardInk, ...fields } = sanitizeMapNode(source);
+    Object.assign(copy, fields);
+    copy.bodyW = source.bodyW;
+    copy.bodyH = source.bodyH;
+    copy.boardW = source.boardW;
+    copy.boardH = source.boardH;
+    copy.el.classList.replace('shape-rectangle', 'shape-' + copy.pillShape);
+    if (copy.type === 'board') { copy.el.classList.add('board'); addBoardHandle(copy); }
+    if (copy.background) applyBoardBackground(copy);
+    if (source.layer) restoreBoardInk(copy, boardInkFromNode(source));
+    updateCheckDisplay(copy);
+    updateNodeAppearance(copy);
+  };
   window.MindMap.prepareJmmSave = prepareJmmSave;
   let nativeExport = null;
   function stageNativeExport(file) {
@@ -11966,7 +12285,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   }
   function snapshotJmmMap() {
-    if (tiptapEditor && editingNode) closeTiptapEditor({ reflow: false });
+    if (editingNode && (tiptapEditor || imageAnnotationNode)) closeTiptapEditor({ reflow: false });
     const records = [];
     const pending = nodes.filter(n => !n.parent).reverse();
     const seen = new Set();
@@ -12271,8 +12590,327 @@ function guardedObserver(name, callback, maxCalls = 50) {
       add('Edit attachment', 'edit-attachment', MENU_ICONS.editFile);
     }
     add('Save attachment', 'save-attachment', MENU_ICONS.download);
+    if (popup && !inlineId && JMM_IMAGE_MIME.test(attachment.mimeType)) {
+      const crop = menuAction('Crop image', MENU_ICONS.crop);
+      wireToolbarButton(crop, () => { actions.remove(); showImageCrop(node); });
+      actions.appendChild(crop);
+      if (node.imageCrop) {
+        const save = menuAction('Save cropped image', MENU_ICONS.image);
+        wireToolbarButton(save, () => { actions.remove(); saveCroppedImage(node); });
+        actions.appendChild(save);
+      }
+    }
     return actions;
   }
+
+  const FULL_IMAGE_CROP = { left: 0, top: 0, right: 1, bottom: 1 };
+
+  function sanitizeImageCrop(raw) {
+    if (!isMapRecord(raw)) return undefined;
+    const { left, top, right, bottom } = raw;
+    if (![left, top, right, bottom].every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+        || right <= left || bottom <= top) return undefined;
+    if (left === 0 && top === 0 && right === 1 && bottom === 1) return undefined;
+    return { left, top, right, bottom };
+  }
+
+  function attachmentImage(file) {
+    const image = document.createElement('img');
+    image.src = `data:${file.mimeType};base64,${file.content}`;
+    image.alt = file.name;
+    return image;
+  }
+
+  function renderCroppedImage(image, crop) {
+    const width = image.naturalWidth;
+    const height = image.naturalHeight;
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.classList.add('attachment-crop-view');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', image.alt);
+    svg.setAttribute('viewBox', [
+      crop.left * width, crop.top * height,
+      (crop.right - crop.left) * width, (crop.bottom - crop.top) * height
+    ].join(' '));
+    const visual = document.createElementNS(SVG_NS, 'image');
+    visual.setAttribute('href', image.src);
+    visual.setAttribute('width', width);
+    visual.setAttribute('height', height);
+    svg.appendChild(visual);
+    return svg;
+  }
+
+  function showImageCrop(node) {
+    const owner = node._source || node;
+    const file = owner.attachment;
+    if (!JMM_IMAGE_MIME.test(file?.mimeType || '') || document.getElementById('imageCropEditor')) return;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'imageCropEditor';
+    dialog.setAttribute('aria-label', 'Crop image');
+    const form = document.createElement('form');
+    form.method = 'dialog';
+    const stage = document.createElement('div');
+    stage.className = 'crop-stage';
+    const image = attachmentImage(file);
+    const frame = document.createElement('div');
+    frame.className = 'crop-frame';
+    stage.append(image, frame);
+    form.appendChild(stage);
+    const actions = document.createElement('footer');
+    const button = (text, run) => {
+      const control = document.createElement('button');
+      control.type = 'button';
+      control.textContent = text;
+      control.onclick = run;
+      actions.appendChild(control);
+      return control;
+    };
+    let crop = { ...(owner.imageCrop || FULL_IMAGE_CROP) };
+    const update = () => Object.assign(frame.style, {
+      left: crop.left * 100 + '%', top: crop.top * 100 + '%',
+      right: (1 - crop.right) * 100 + '%', bottom: (1 - crop.bottom) * 100 + '%'
+    });
+    const resize = (xSide, ySide, x, y) => {
+      const minX = 1 / Math.max(1, image.naturalWidth);
+      const minY = 1 / Math.max(1, image.naturalHeight);
+      crop[xSide] = xSide === 'left' ? Math.max(0, Math.min(crop.right - minX, x)) : Math.min(1, Math.max(crop.left + minX, x));
+      crop[ySide] = ySide === 'top' ? Math.max(0, Math.min(crop.bottom - minY, y)) : Math.min(1, Math.max(crop.top + minY, y));
+      update();
+    };
+    for (const ySide of ['top', 'bottom']) {
+      for (const xSide of ['left', 'right']) {
+        const handle = document.createElement('button');
+        handle.type = 'button';
+        handle.className = `crop-corner ${ySide}-${xSide}`;
+        handle.setAttribute('aria-label', `Crop ${ySide} ${xSide}`);
+        let drag = null;
+        handle.onpointerdown = event => {
+          if (event.button !== 0 || !image.naturalWidth) return;
+          event.preventDefault();
+          handle.setPointerCapture(event.pointerId);
+          const rect = image.getBoundingClientRect();
+          drag = { id: event.pointerId, x: event.clientX, y: event.clientY, left: crop[xSide], top: crop[ySide], rect };
+        };
+        handle.onpointermove = event => {
+          if (!drag || drag.id !== event.pointerId) return;
+          resize(xSide, ySide, drag.left + (event.clientX - drag.x) / drag.rect.width,
+            drag.top + (event.clientY - drag.y) / drag.rect.height);
+        };
+        handle.onlostpointercapture = () => drag = null;
+        handle.onkeydown = event => {
+          const delta = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+          if (!delta || !image.naturalWidth) return;
+          event.preventDefault();
+          const step = event.shiftKey ? .05 : .01;
+          resize(xSide, ySide, crop[xSide] + delta[0] * step, crop[ySide] + delta[1] * step);
+        };
+        frame.appendChild(handle);
+      }
+    }
+    button('Reset crop', () => { crop = { ...FULL_IMAGE_CROP }; update(); });
+    button('Cancel', () => dialog.close());
+    const apply = button('Apply crop', () => {
+      owner.imageCrop = sanitizeImageCrop(crop);
+      for (const view of [owner, ...nodes.filter(n => n._source === owner)]) {
+        if (!view.rolledUp) renderAttachment(view, view.el.querySelector(':scope > .body > .body-content'));
+      }
+      dialog.close();
+    });
+    apply.disabled = true;
+    image.onload = () => { apply.disabled = false; };
+    form.appendChild(actions);
+    form.onsubmit = event => { event.preventDefault(); if (!apply.disabled) apply.click(); };
+    dialog.appendChild(form);
+    dialog.onclose = () => dialog.remove();
+    document.body.appendChild(dialog);
+    update();
+    dialog.showModal();
+  }
+
+  window.MindMap.showImageCrop = showImageCrop;
+  window.MindMap.isImageNode = node => JMM_IMAGE_MIME.test((node._source || node).attachment?.mimeType || '');
+  let pendingImageExport = null;
+  window.MindMap.prepareNativeImageExport = id => {
+    const staged = pendingImageExport;
+    pendingImageExport = null;
+    if (!staged || staged.id !== id) throw new Error('The image export is unavailable');
+    return stageNativeExport(staged.file);
+  };
+
+  async function saveDerivedImageFile(owner, filename, blob) {
+    if (useNativeJmmSave) {
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      pendingImageExport = { id: owner.id, file: { bytes, filename, mimeType: blob.type } };
+      location.href = `mindnote:save-image-export/${owner.id}`;
+    } else downloadBlob(blob, filename, blob.type);
+  }
+  async function saveCroppedImage(node) {
+    const owner = node._source || node;
+    const file = owner.attachment;
+    const crop = owner.imageCrop;
+    if (!file || !crop) return;
+    try {
+      const image = attachmentImage(file);
+      await image.decode();
+      const { x, y, width, height } = selectedImagePixels(image, crop);
+      const result = document.createElement('canvas');
+      result.width = width;
+      result.height = height;
+      const context = result.getContext('2d');
+      if (!context) throw new Error('Could not render image');
+      context.drawImage(image, x, y, width, height, 0, 0, width, height);
+      const blob = await new Promise(resolve => result.toBlob(resolve, 'image/png'));
+      if (!blob || blob.size > MAX_ASSET_BYTES) throw new Error('The cropped image exceeds the 32 MiB export limit');
+      const filename = file.name.replace(/\.[^.]+$/, '') + ' (cropped).png';
+      await saveDerivedImageFile(owner, filename, blob);
+    } catch (error) {
+      alert(error.message || 'Could not export the cropped image');
+    }
+  }
+
+  let pdfPreviewRequest = 0;
+  let pendingPdfPreview = null;
+  window.MindMap.finishPdfPreview = (request, jpeg) => {
+    if (pendingPdfPreview?.request !== request) return;
+    const { button, card, filename } = pendingPdfPreview;
+    pendingPdfPreview = null;
+    if (!card.isConnected) return;
+    if (!jpeg) {
+      button.disabled = false;
+      button.textContent = 'Retry PDF preview';
+      return;
+    }
+    const page = document.createElement('img');
+    page.src = 'data:image/jpeg;base64,' + jpeg;
+    page.alt = filename + ', first page';
+    card.replaceChildren(page);
+  };
+  function pdfPreviewCard(node, file) {
+    const card = document.createElement('div');
+    card.className = 'pdf-preview-card';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = 'Preview PDF';
+    wireToolbarButton(button, () => {
+      if (useNativeJmmSave) {
+        if (pendingPdfPreview) return;
+        const request = ++pdfPreviewRequest;
+        pendingPdfPreview = { request, card, button, filename: file.name };
+        button.disabled = true;
+        button.textContent = 'Loading PDF preview…';
+        location.href = `mindnote:preview-pdf/${node.id}/${request}`;
+        setTimeout(() => MindMap.finishPdfPreview(request, null), 30000);
+      } else {
+        const bytes = attachmentFile(file).bytes;
+        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+        const page = document.createElement('iframe');
+        page.title = file.name + ' preview';
+        page.src = url + '#toolbar=0&navpanes=0&view=FitH';
+        card.replaceChildren(page);
+        const observer = new MutationObserver(() => {
+          if (page.isConnected) return;
+          observer.disconnect();
+          URL.revokeObjectURL(url);
+        });
+        observer.observe(document.body, { subtree: true, childList: true });
+      }
+    });
+    card.appendChild(button);
+    return card;
+  }
+
+  function imageNodeInk(node) {
+    const template = document.createElement('template');
+    template.innerHTML = sanitizeNoteHtml(node.bodyHtml || '');
+    return template.content.querySelector('svg.body-ink');
+  }
+
+  function jpegImagePdf(bytes, width, height) {
+    const ascii = new TextEncoder();
+    const chunks = [ascii.encode('%PDF-1.4\n')];
+    let length = chunks[0].byteLength;
+    const offsets = [0];
+    const append = data => {
+      const chunk = typeof data === 'string' ? ascii.encode(data) : data;
+      chunks.push(chunk);
+      length += chunk.byteLength;
+    };
+    const object = (id, ...contents) => {
+      offsets.push(length);
+      append(`${id} 0 obj\n`);
+      contents.forEach(append);
+      append('\nendobj\n');
+    };
+    const scale = Math.min(1, 744 / Math.max(width, height));
+    const pageWidth = Math.max(1, Math.round(width * scale));
+    const pageHeight = Math.max(1, Math.round(height * scale));
+    const draw = `q ${pageWidth} 0 0 ${pageHeight} 0 0 cm /Image Do Q\n`;
+    object(1, '<< /Type /Catalog /Pages 2 0 R >>');
+    object(2, '<< /Type /Pages /Count 1 /Kids [3 0 R] >>');
+    object(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth} ${pageHeight}] /Resources << /XObject << /Image 4 0 R >> >> /Contents 5 0 R >>`);
+    object(4, `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${bytes.byteLength} >>\nstream\n`, bytes, '\nendstream');
+    object(5, `<< /Length ${draw.length} >>\nstream\n`, draw, 'endstream');
+    const xref = length;
+    append('xref\n0 6\n0000000000 65535 f \n');
+    offsets.slice(1).forEach(offset => append(String(offset).padStart(10, '0') + ' 00000 n \n'));
+    append(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+    return new Blob(chunks, { type: 'application/pdf' });
+  }
+
+  function selectedImagePixels(image, crop = FULL_IMAGE_CROP) {
+    const x = Math.floor(crop.left * image.naturalWidth);
+    const y = Math.floor(crop.top * image.naturalHeight);
+    return {
+      x, y, width: Math.max(1, Math.ceil(crop.right * image.naturalWidth) - x),
+      height: Math.max(1, Math.ceil(crop.bottom * image.naturalHeight) - y)
+    };
+  }
+
+  async function saveImageNodePdf(node) {
+    const owner = node._source || node;
+    if (!owner.attachment) return;
+    try {
+      const original = attachmentImage(owner.attachment);
+      await original.decode();
+      const region = selectedImagePixels(original, owner.imageCrop);
+      const ink = imageNodeInk(owner);
+      const refW = Number(ink?.getAttribute('width')) || region.width;
+      const refH = Number(ink?.getAttribute('height')) || region.height;
+      const zoom = Math.min(3, 1600 / Math.max(refW, refH));
+      const paper = document.createElement('canvas');
+      paper.width = Math.max(1, Math.round(refW * zoom));
+      paper.height = Math.max(1, Math.round(refH * zoom));
+      const ctx = paper.getContext('2d');
+      if (!ctx) throw new Error('Could not render the image');
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, paper.width, paper.height);
+      const fit = Math.min(paper.width / region.width, paper.height / region.height);
+      const width = region.width * fit, height = region.height * fit;
+      ctx.drawImage(original, region.x, region.y, region.width, region.height,
+        (paper.width - width) / 2, (paper.height - height) / 2, width, height);
+      if (ink) {
+        ink.setAttribute('viewBox', `0 0 ${refW} ${refH}`);
+        ink.setAttribute('width', paper.width);
+        ink.setAttribute('height', paper.height);
+        const markup = new XMLSerializer().serializeToString(ink);
+        const url = URL.createObjectURL(new Blob([markup], { type: 'image/svg+xml' }));
+        try {
+          const strokes = new Image();
+          strokes.src = url;
+          await strokes.decode();
+          ctx.drawImage(strokes, 0, 0, paper.width, paper.height);
+        } finally { URL.revokeObjectURL(url); }
+      }
+      const jpg = await new Promise(resolve => paper.toBlob(resolve, 'image/jpeg', .92));
+      if (!jpg) throw new Error('Could not prepare the PDF');
+      const pdf = jpegImagePdf(new Uint8Array(await jpg.arrayBuffer()), paper.width, paper.height);
+      const title = node.text.trim() || owner.attachment.name.replace(/\.[^.]+$/, '');
+      await saveDerivedImageFile(owner, attachmentName(title + '.pdf'), pdf);
+    } catch (error) {
+      alert(error.message || 'Could not export the image node');
+    }
+  }
+  window.MindMap.saveImageNodePdf = saveImageNodePdf;
 
   function renderAttachment(node, body) {
     const owner = node._source?.attachment ? node._source : node;
@@ -12281,9 +12919,12 @@ function guardedObserver(name, callback, maxCalls = 50) {
     section.className = 'note-attachment';
     if (JMM_IMAGE_MIME.test(file.mimeType)) {
       section.classList.add('note-attachment-image');
-      const image = document.createElement('img');
-      image.src = `data:${file.mimeType};base64,${file.content}`;
-      image.alt = file.name;
+      const image = attachmentImage(file);
+      if (owner.imageCrop) {
+        image.decode().then(() => {
+          if (image.isConnected && owner.imageCrop) image.replaceWith(renderCroppedImage(image, owner.imageCrop));
+        }).catch(() => {});
+      }
       const more = iconBtn('⋯', 'Attachment actions');
       more.className = 'attachment-more';
       more.setAttribute('aria-haspopup', 'true');
@@ -12293,8 +12934,20 @@ function guardedObserver(name, callback, maxCalls = 50) {
       const filename = document.createElement('p');
       filename.textContent = file.name;
       section.append(filename, attachmentActions(owner, file));
+      if (file.mimeType === 'application/pdf') section.appendChild(pdfPreviewCard(owner, file));
     }
     body.replaceChildren(section);
+    if (JMM_IMAGE_MIME.test(file.mimeType)) {
+      const ink = imageNodeInk(owner);
+      if (ink) {
+        ink.classList.add('attachment-ink');
+        const width = Number(ink.getAttribute('width'));
+        const height = Number(ink.getAttribute('height'));
+        if (width > 0 && height > 0) ink.setAttribute('viewBox', `0 0 ${width} ${height}`);
+        ink.setAttribute('preserveAspectRatio', 'none');
+        body.appendChild(ink);
+      }
+    }
   }
 
   function attachmentChip(doc, id, label) {
@@ -12432,7 +13085,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       'checkSummary', 'inBody', 'isNestedMapRoot', 'convertibleShadow', 'titleHidden', 'frameShadow']) {
       if (typeof raw[key] === 'boolean') node[key] = raw[key];
     }
-    for (const key of ['mapLink', 'shadowSourceId']) {
+    for (const key of ['mapLink', 'shadowSourceId', 'nodeLinkId']) {
       if (raw[key] != null) node[key] = mapNumber(raw[key]);
     }
     if (Number.isFinite(raw._progress ?? raw.progress)) node.progress = raw._progress ?? raw.progress;
@@ -12441,6 +13094,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (attachment) {
       node.attachment = attachment;
       node.bodyType = 'attachment';
+      const crop = JMM_IMAGE_MIME.test(attachment.mimeType) && sanitizeImageCrop(raw.imageCrop);
+      if (crop) node.imageCrop = crop;
     }
     if (Array.isArray(raw.inlineAttachments) && node.bodyHtml.includes('data-attachment-id')) {
       const body = document.createElement('template');
@@ -12530,6 +13185,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
         delete n.shadowSourceId;
         delete n.convertibleShadow;
       }
+      if (n.nodeLinkId != null && !byId.has(n.nodeLinkId)) delete n.nodeLinkId;
       if (n.bodyHtml.includes('data-attachment-id')) {
         const body = document.createElement('template');
         body.innerHTML = n.bodyHtml;
@@ -13218,6 +13874,7 @@ function saveSession() {
 }
 
 function restoreSession() {
+  if (editorMaximized || worldStack.length > 1) return;
   try {
     const raw = localStorage.getItem(SESSION_KEY);
     if (!raw) { ensureRootWorld(); renderBreadcrumbs(); return; }
@@ -13266,6 +13923,7 @@ function renderBreadcrumbs() {
     if (title.length > maxLen) title = title.slice(0, maxLen - 1) + '…';
     crumb.textContent = title;
     crumb.title = stripHtml(w.title) || 'Untitled';
+    crumb.dataset.nodeId = w.rootId;
     crumb.onclick = () => jumpToWorld(i);
     bar.appendChild(crumb);
   });

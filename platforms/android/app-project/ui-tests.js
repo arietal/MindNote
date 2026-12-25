@@ -238,9 +238,9 @@ async function run() {
         await mapPage.waitForFunction(() => selected && !selected._justSelected);
         await mapPage.locator('.node.selected .dots').click();
         await mapPage.locator(`#menu button[title="${title}"]`).click();
-        if (id !== 'bgMenu') {
+        {
           const aligned = await mapPage.locator(`#${id}`).evaluate(menu => {
-            const rows = [...menu.querySelectorAll('button')];
+            const rows = [...menu.querySelectorAll('button.menu-action')];
             const positions = rows.map(button => button.querySelector('span').getBoundingClientRect().left);
             return rows.every(button => button.querySelector('svg[aria-hidden]')) && new Set(positions).size === 1;
           });
@@ -1510,6 +1510,377 @@ async function run() {
       assert.deepEqual(await view(), before);
       assert.match(await preview.locator('.node').filter({ hasText: 'Owner' }).locator(':scope > .body > .body-content').textContent(), /Original text/);
       assert.equal(await image.getAttribute('src'), `data:image/png;base64,${png}`);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('reparent drops offer Move, Copy, Link and Shadow and keep both placement types in JMM', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 720 }, hasTouch: true });
+    preview.setDefaultTimeout(8000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Drop actions', nodes: [
+          { id: 7590, titleHtml: 'Root', x: 430, y: 360 },
+          { id: 7591, titleHtml: 'Branch', parentId: 7590, x: 770, y: 380, side: 'right' },
+          { id: 7592, titleHtml: 'Child', parentId: 7591, x: 980, y: 438, side: 'right',
+            bodyHtml: '<p><strong>Rich content</strong></p>' },
+          { id: 7593, titleHtml: 'Target', parentId: 7590, x: 180, y: 280, side: 'left', rolledUp: false,
+            bodyW: 240, bodyH: 230, bodyHtml: '<p>Drop below this line.</p>' },
+          { id: 7594, titleHtml: 'Original view', parentId: 7590, x: 180, y: 590, side: 'left', shadowSourceId: 7591 }
+        ] });
+        restoreJmmViewport({ zoom: .8, originX: 0, originY: 0, centerX: 610, centerY: 444 });
+      });
+      const title = name => preview.locator('.node .titlebar > .title').filter({ hasText: new RegExp('^' + name + '$') }).first();
+      const menu = preview.locator('#dropActionMenu');
+      const holdAndDrop = async (from, x, y) => {
+        await title(from).hover();
+        const rect = await title(from).boundingBox();
+        await preview.mouse.down();
+        await preview.waitForFunction(() => drag?.reparentMode).catch(async error => {
+          const state = await preview.evaluate(() => ({gesture, drag: drag?.n?.text, nodes: nodes.map(n => [n.id,n.text,n.x,n.y])}));
+          throw new Error('Hold ' + from + ' at ' + JSON.stringify(rect) + ' ' + JSON.stringify(state) + ' ' + error.message);
+        });
+        await preview.mouse.move(x, y, { steps: 12 });
+        const destination = await preview.evaluate(({x,y}) => {
+          const drop = dropDestination({ clientX: x, clientY: y }, drag.n);
+          return { drop: drop && [drop.type, drop.parent.id], hits: document.elementsFromPoint(x, y).slice(0,8).map(e => [e.id, e.getAttribute('class')]) };
+        }, {x,y});
+        await preview.mouse.up();
+        assert.equal(await menu.count(), 1, JSON.stringify({ from, x, y, destination }));
+      };
+      const targetBox = await title('Target').boundingBox();
+      const x = targetBox.x + targetBox.width / 2;
+      const y = targetBox.y + targetBox.height / 2;
+      const before = await preview.evaluate(() => nodes.map(n => [n.id, n.parent?.id, n.x, n.y]));
+      await holdAndDrop('Branch', x, y);
+      assert.deepEqual(await menu.getByRole('button').allTextContents(), ['Move', 'Copy', 'Link', 'Shadow']);
+      assert.deepEqual(await preview.evaluate(() => nodes.map(n => [n.id, n.parent?.id, n.x, n.y])), before);
+      await preview.keyboard.press('Escape');
+      assert.equal(await menu.count(), 0);
+
+      await holdAndDrop('Branch', x, y);
+      await menu.getByRole('button', { name: 'Copy' }).click();
+      assert.equal(await preview.evaluate(() => {
+        const branch = nodes.find(n => n.id === 7593).children.find(n => n.text === 'Branch');
+        return branch?.children[0]?.bodyHtml;
+      }), '<p><strong>Rich content</strong></p>');
+
+      const target = () => preview.evaluate(async () => {
+        await Promise.all(document.getElementById('content').getAnimations({subtree:true}).map(animation => animation.finished.catch(() => {})));
+        const rect = nodes.find(n => n.id === 7593).el.querySelector(':scope > .body').getBoundingClientRect();
+        return { x: rect.left + 55, y: rect.top + 120 };
+      });
+      let body = await target();
+      await holdAndDrop('Branch', body.x, body.y);
+      await menu.getByRole('button', { name: 'Link' }).click();
+      assert.equal(await preview.evaluate(() => nodes.filter(n => n._inBody && n.nodeLinkId === 7591).length), 1);
+
+      body = await target();
+      await holdAndDrop('Branch', body.x, body.y);
+      await menu.getByRole('button', { name: 'Shadow', exact: true }).click();
+      assert.equal(await preview.evaluate(() => nodes.filter(n => n._inBody && n._source?.id === 7591).length), 1);
+
+      body = await target();
+      await holdAndDrop('Original view', body.x, body.y);
+      assert.deepEqual(await menu.getByRole('button').allTextContents(), ['Move', 'Copy', 'Link']);
+      await menu.getByRole('button', { name: 'Move' }).click();
+      const stableStructure = () => preview.evaluate(() => nodes
+        .map(n => [n.id, n.parent?.id ?? null, !!n._inBody, n._source?.id ?? null, n.nodeLinkId ?? null])
+        .sort((a, b) => a[0] - b[0]));
+      const structure = await stableStructure();
+      assert.ok(structure.some(([id, parent, inBody]) => id === 7594 && parent === 7593 && inBody));
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.deepEqual(await stableStructure(), structure);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('full-screen title accepts a nested attachment drop as a branch child', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 650 } });
+    preview.setDefaultTimeout(8000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Full-screen drop', nodes: [
+          { id: 7600, titleHtml: 'Map'},
+          { id: 7601, parentId: 7600, titleHtml: 'Photo note', rolledUp: false, bodyW: 380, bodyH: 250 },
+          { id: 7602, parentId: 7601, titleHtml: 'Nested file', x: 100, y: 106, inBody: true, isNestedMapRoot: true,
+            attachment: { name: 'file.txt', mimeType: 'text/plain', content: btoa('Retained bytes') } }
+        ] });
+        select(nodes[1]);
+        setMaximized(true);
+      });
+      const title = preview.locator('#maxOverlay .body-canvas .title').filter({ hasText: 'Nested file' });
+      const drop = preview.locator('#breadcrumbBar button').filter({ hasText: 'Photo note' });
+      await title.hover();
+      await preview.mouse.down();
+      await preview.waitForFunction(() => drag?.reparentMode);
+      const target = await drop.boundingBox();
+      await preview.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
+      await preview.mouse.up();
+      await preview.locator('#dropActionMenu').getByRole('button', { name: 'Move' }).click();
+      assert.deepEqual(await preview.evaluate(() => {
+        const item = nodes.find(n => n.id === 7602);
+        return [item.parent.id, item._inBody, item.isNestedMapRoot, atob(item.attachment.content)];
+      }), [7601, false, false, 'Retained bytes']);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('objects in a flowing body leave later text visible and remain reachable by scrolling', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 660 }, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const metrics = await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Flowing body', nodes: [
+          { id: 7620, titleHtml: 'Text body', rolledUp: false, bodyW: 300, bodyH: 140,
+            bodyHtml: Array.from({length: 8}, (_, index) => '<p>Document paragraph ' + index + '</p>').join('') },
+          { id: 7621, parentId: 7620, titleHtml: 'Image object', inBody: true, isNestedMapRoot: true, x: 30, y: 40 }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        drawBodyEdges();
+        const host = nodes[0].el.querySelector(':scope > .body > .body-content');
+        const last = host.querySelector('p:last-of-type').getBoundingClientRect();
+        const initial = nodes[1].el.getBoundingClientRect();
+        host.scrollTop = host.scrollHeight;
+        return { lastBottom: last.bottom, initialTop: initial.top, scrolled: host.scrollTop };
+      });
+      assert.ok(metrics.initialTop > metrics.lastBottom, JSON.stringify(metrics));
+      assert.ok(metrics.scrolled > 60, JSON.stringify(metrics));
+      await preview.waitForFunction(() => {
+        const body = nodes[0].el.querySelector(':scope > .body').getBoundingClientRect();
+        const child = nodes[1].el.getBoundingClientRect();
+        return child.top >= body.top && child.bottom <= body.bottom + 4;
+      });
+      await preview.locator('.body-canvas .title').tap();
+      assert.equal(await preview.evaluate(() => selected?.id), 7621);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('image node crop keeps the original and saves only retained pixels', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 620 }, hasTouch: true, acceptDownloads: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const original = await preview.evaluate(async () => {
+        const image = document.createElement('canvas');
+        image.width = 320;
+        image.height = 180;
+        const draw = image.getContext('2d');
+        draw.fillStyle = '#fff000';
+        draw.fillRect(0, 0, 320, 180);
+        draw.fillStyle = '#852da1';
+        draw.fillRect(80, 35, 190, 130);
+        const bytes = image.toDataURL().split(',')[1];
+        loadJsonData({ schemaVersion: 2, name: 'Image crop', nodes: [
+          { id: 7570, titleHtml: 'Photograph', rolledUp: false, bodyW: 420, bodyH: 270,
+            attachment: { name: 'Photograph.png', mimeType: 'image/png', content: bytes } }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        return bytes;
+      });
+      await preview.waitForFunction(() => selected && !selected._justSelected);
+      await preview.locator('.node.selected > .titlebar > .dots').click();
+      await preview.locator('#menu').getByRole('button', { name: 'Crop image' }).click();
+      const crop = preview.getByRole('dialog', { name: 'Crop image' });
+      await preview.waitForFunction(() => document.querySelector('#imageCropEditor img')?.naturalWidth > 0);
+      const nw = await crop.getByRole('button', { name: 'Crop top left' }).boundingBox();
+      const touch = await preview.context().newCDPSession(preview);
+      const start = { x: nw.x + nw.width / 2, y: nw.y + nw.height / 2 };
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: start.x + 80, y: start.y + 36 }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const se = await crop.getByRole('button', { name: 'Crop bottom right' }).boundingBox();
+      await preview.mouse.move(se.x + 10, se.y + 10);
+      await preview.mouse.down();
+      await preview.mouse.move(se.x - 54, se.y - 26, { steps: 6 });
+      await preview.mouse.up();
+      await crop.getByRole('button', { name: 'Apply crop' }).click();
+      await preview.locator('.attachment-crop-view').waitFor();
+      const saved = await preview.evaluate(() => {
+        const selectedCrop = nodes[0].imageCrop;
+        const archive = MindMap.prepareJmmSave().content;
+        loadJsonData(JSON.parse(archive));
+        return { selectedCrop, reopened: nodes[0].imageCrop, original: nodes[0].attachment.content };
+      });
+      assert.ok(Math.abs(saved.selectedCrop.left - .25) < .02 && Math.abs(saved.selectedCrop.right - .8) < .02);
+      assert.deepEqual(saved.reopened, saved.selectedCrop);
+      assert.equal(saved.original, original);
+      await preview.locator('.attachment-more').click();
+      const download = preview.waitForEvent('download');
+      await preview.getByRole('button', { name: 'Save cropped image' }).click();
+      const result = await download;
+      assert.equal(result.suggestedFilename(), 'Photograph (cropped).png');
+      const data = require('node:fs').readFileSync(await result.path());
+      assert.ok(Math.abs(data.readUInt32BE(16) - 176) <= 2);
+      assert.ok(Math.abs(data.readUInt32BE(20) - 108) <= 2);
+      await preview.locator('.attachment-more').click();
+      await preview.locator('#attachmentMenu').getByRole('button', { name: 'Crop image' }).click();
+      await crop.getByRole('button', { name: 'Reset crop' }).click();
+      await crop.getByRole('button', { name: 'Cancel' }).click();
+      assert.deepEqual(await preview.evaluate(() => nodes[0].imageCrop), saved.selectedCrop);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Android crop save stages a PNG through the native export bridge', async () => {
+    const preview = await browser.newPage({ viewport: { width: 800, height: 600 }, hasTouch: true });
+    try {
+      await preview.route(MAP_URL, async route => {
+        const response = await route.fetch();
+        const html = (await response.text())
+          .replace("location.protocol === 'file:' && location.pathname === ANDROID_ASSET", 'true')
+          .replace('location.href = `mindnote:save-image-export/${owner.id}`;', 'window.cropExportId = owner.id;');
+        await route.fulfill({ response, body: html });
+      });
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        const image = document.createElement('canvas');
+        image.width = 90;
+        image.height = 60;
+        loadJsonData({ schemaVersion: 2, name: 'Crop export', nodes: [
+          { id: 7575, titleHtml: 'Photo', rolledUp: false, bodyW: 270, bodyH: 150,
+            attachment: { name: 'Photo.png', mimeType: 'image/png', content: image.toDataURL().split(',')[1] },
+            imageCrop: { left: .2, top: .1, right: .7, bottom: .9 } }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+      });
+      await preview.locator('.attachment-more').tap();
+      await preview.getByRole('button', { name: 'Save cropped image' }).tap();
+      await preview.waitForFunction(() => window.cropExportId === 7575);
+      const exportFile = await preview.evaluate(() => ({
+        metadata: MindMap.prepareNativeImageExport(window.cropExportId),
+        firstChunk: MindMap.readNativeExportChunk(0)
+      }));
+      assert.equal(exportFile.metadata.filename, 'Photo (cropped).png');
+      assert.equal(exportFile.metadata.mimeType, 'image/png');
+      const png = Buffer.from(exportFile.firstChunk, 'base64');
+      assert.equal(png.readUInt32BE(16), 45);
+      assert.equal(png.readUInt32BE(20), 48);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('annotated image node exports a composed PDF and keeps the original image intact', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 620 }, acceptDownloads: true });
+    preview.setDefaultTimeout(8000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const original = await preview.evaluate(() => {
+        const img = document.createElement('canvas');
+        img.width = 200;
+        img.height = 120;
+        const ctx = img.getContext('2d');
+        ctx.fillStyle = '#1b66ac';
+        ctx.fillRect(0, 0, 200, 120);
+        const bytes = img.toDataURL().split(',')[1];
+        loadJsonData({ schemaVersion: 2, name: 'Image with ink', nodes: [
+          { id: 7581, titleHtml: 'Diagram', rolledUp: false, bodyW: 380, bodyH: 230,
+            attachment: { name: 'Diagram.png', mimeType: 'image/png', content: bytes } }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        return bytes;
+      });
+      await preview.waitForFunction(() => selected && !selected._justSelected);
+      await preview.locator('.node.selected > .titlebar > .dots').click();
+      await preview.getByRole('button', { name: 'Annotate image' }).click();
+      const area = await preview.locator('#inkOverlay').boundingBox();
+      await preview.evaluate(() => { window._color = '#ff0000'; window._width = 10; });
+      await preview.mouse.move(area.x + 70, area.y + 70);
+      await preview.mouse.down();
+      await preview.mouse.move(area.x + 190, area.y + 100, { steps: 8 });
+      await preview.mouse.up();
+      await preview.locator('#imageInkDone').click();
+      await preview.locator('.note-attachment-image + .attachment-ink polyline').waitFor({ state: 'attached' });
+      const reopened = await preview.evaluate(() => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        return { ink: nodes[0].bodyHtml, original: nodes[0].attachment.content };
+      });
+      assert.match(reopened.ink, /<polyline/);
+      assert.equal(reopened.original, original);
+      await preview.waitForFunction(() => selected && !selected._justSelected);
+      await preview.locator('.node.selected > .titlebar > .dots').click();
+      await preview.locator('#menu').getByRole('button', { name: 'Share' }).click();
+      const download = preview.waitForEvent('download');
+      await preview.locator('#shareMenu').getByRole('button', { name: 'PDF', exact: true }).click();
+      const result = await download;
+      assert.equal(result.suggestedFilename(), 'Diagram.pdf');
+      const pdf = require('node:fs').readFileSync(await result.path());
+      assert.match(pdf.subarray(0, 8).toString(), /%PDF-1\.4/);
+      const jpegStart = pdf.indexOf(Buffer.from([255, 216, 255]));
+      const jpegEnd = pdf.indexOf(Buffer.from([255, 217]), jpegStart);
+      assert.ok(jpegStart > 0 && jpegEnd > jpegStart, 'PDF should contain a JPEG of the image and ink');
+      const colors = await preview.evaluate(async encoded => {
+        const image = new Image();
+        image.src = 'data:image/jpeg;base64,' + encoded;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0);
+        const bytes = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+        let red = 0, blue = 0;
+        for (let i = 0; i < bytes.length; i += 4) {
+          if (bytes[i] > 180 && bytes[i + 1] < 75 && bytes[i + 2] < 75) red++;
+          if (bytes[i + 2] > 120 && bytes[i] < 90) blue++;
+        }
+        return { red, blue };
+      }, pdf.subarray(jpegStart, jpegEnd + 2).toString('base64'));
+      assert.ok(colors.red > 30 && colors.blue > 1000, JSON.stringify(colors));
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('PDF attachment preview receives the first page from the Android bridge', async () => {
+    const preview = await browser.newPage({ viewport: { width: 880, height: 610 }, hasTouch: true });
+    try {
+      await preview.route(MAP_URL, async route => {
+        const response = await route.fetch();
+        const html = (await response.text())
+          .replace("location.protocol === 'file:' && location.pathname === ANDROID_ASSET", 'true')
+          .replace('location.href = `mindnote:preview-pdf/${node.id}/${request}`;', 'window.pdfPreview = [node.id, request];');
+        await route.fulfill({ response, body: html });
+      });
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'PDF preview', nodes: [
+          { id: 7582, titleHtml: 'Brief', rolledUp: false, bodyW: 310, bodyH: 230,
+            attachment: { name: 'Brief.pdf', mimeType: 'application/pdf', content: btoa('%PDF-1.4\\n%%EOF') } }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+      });
+      await preview.getByRole('button', { name: 'Preview PDF' }).tap();
+      await preview.waitForFunction(() => window.pdfPreview);
+      await preview.evaluate(() => {
+        const [node, request] = window.pdfPreview;
+        if (MindMap.prepareNativeAttachment(node).mimeType !== 'application/pdf') throw Error('Preview requires original PDF bytes');
+        const thumbnail = document.createElement('canvas').toDataURL('image/jpeg').split(',')[1];
+        MindMap.finishPdfPreview(request, thumbnail);
+      });
+      await preview.getByRole('img', { name: 'Brief.pdf, first page' }).waitFor();
     } finally {
       await preview.close();
     }

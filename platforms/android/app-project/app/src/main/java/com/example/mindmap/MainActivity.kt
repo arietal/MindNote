@@ -3,8 +3,12 @@ package com.example.mindmap
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.Base64
 import android.webkit.ConsoleMessage
@@ -22,12 +26,14 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
     private companion object {
@@ -45,7 +51,7 @@ class MainActivity : AppCompatActivity() {
         val DOCUMENT_UUID = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
     }
 
-    private enum class ExportDestination { SAVE, VIEW, EDIT }
+    private enum class ExportDestination { SAVE, VIEW, EDIT, PREVIEW }
 
     private data class AttachmentEdit(
         val file: File,
@@ -158,17 +164,29 @@ class MainActivity : AppCompatActivity() {
                         val parts = command.split('/', limit = 4)
                         val action = parts[0]
                         val destination = when (action) {
-                            "save-attachment" -> ExportDestination.SAVE
+                            "save-attachment", "save-image-export" -> ExportDestination.SAVE
                             "open-attachment" -> ExportDestination.VIEW
+                            "preview-pdf" -> ExportDestination.PREVIEW
                             "edit-attachment" -> ExportDestination.EDIT
                             else -> null
                         }
                         val id = parts.getOrNull(1)?.toLongOrNull()?.takeIf { it >= 0 }
                         val inlineId = parts.getOrNull(2)?.takeIf { DOCUMENT_UUID.matches(it) }
-                        if (id != null && destination != null && (parts.size == 2 || (parts.size == 3 && inlineId != null))) {
-                            val prepare = if (destination == ExportDestination.EDIT) "prepareNativeAttachmentEdit" else "prepareNativeAttachment"
+                        val previewRequest = parts.getOrNull(2)?.toLongOrNull()?.takeIf { it > 0 }
+                        val validTarget = when (action) {
+                            "preview-pdf" -> parts.size == 3 && previewRequest != null
+                            "save-image-export" -> parts.size == 2
+                            else -> parts.size == 2 || (parts.size == 3 && inlineId != null)
+                        }
+                        if (id != null && destination != null && validTarget) {
+                            val prepare = when (action) {
+                                "edit-attachment" -> "prepareNativeAttachmentEdit"
+                                "save-image-export" -> "prepareNativeImageExport"
+                                else -> "prepareNativeAttachment"
+                            }
                             val target = if (inlineId == null) "$id" else "$id, ${JSONObject.quote(inlineId)}"
-                            prepareExport(view, "window.MindMap.$prepare($target)", destination)
+                            prepareExport(view, "window.MindMap.$prepare($target)", destination,
+                                if (destination == ExportDestination.PREVIEW) previewRequest else null)
                         }
                     }
                 }
@@ -572,9 +590,47 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun prepareExport(view: WebView, script: String, destination: ExportDestination = ExportDestination.SAVE) {
-        if (preparingExport || pendingExport != null) return
-        if (pickingJmm || importingJmm || importingAttachment || fileCallback != null || attachmentEditInProgress()) return
+    private fun sendPdfPreview(view: WebView, request: Long, jpeg: String?) {
+        if (!isDestroyed && view.url?.substringBefore('#') == BUNDLED_URL) {
+            val result = jpeg?.let { JSONObject.quote(it) } ?: "null"
+            view.evaluateJavascript("window.MindMap.finishPdfPreview($request, $result)", null)
+        }
+    }
+
+    private fun pdfThumbnail(file: File): String {
+        val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val renderer = try {
+            PdfRenderer(descriptor)
+        } catch (e: Exception) {
+            descriptor.close()
+            throw e
+        }
+        renderer.use { pdf ->
+            if (pdf.pageCount < 1) throw IOException("The PDF has no pages")
+            pdf.openPage(0).use { page ->
+                val scale = 640.0 / maxOf(page.width, page.height)
+                val width = (page.width * scale).roundToInt().coerceAtLeast(1)
+                val height = (page.height * scale).roundToInt().coerceAtLeast(1)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                try {
+                    bitmap.eraseColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    val buffer = ByteArrayOutputStream()
+                    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 80, buffer)) throw IOException("Could not draw the PDF")
+                    return Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP)
+                } finally {
+                    bitmap.recycle()
+                }
+            }
+        }
+    }
+
+    private fun prepareExport(view: WebView, script: String, destination: ExportDestination = ExportDestination.SAVE, previewRequest: Long? = null) {
+        if (preparingExport || pendingExport != null || pickingJmm || importingJmm || importingAttachment ||
+                fileCallback != null || attachmentEditInProgress()) {
+            if (previewRequest != null) sendPdfPreview(view, previewRequest, null)
+            return
+        }
         preparingExport = true
         Thread {
             var snapshot: File? = null
@@ -582,6 +638,7 @@ class MainActivity : AppCompatActivity() {
                 val payload = JSONObject(evaluateBundledJavascript(view, script))
                 val filename = payload.getString("filename")
                 val mimeType = payload.getString("mimeType")
+                if (previewRequest != null && mimeType != "application/pdf") throw IOException("The attachment is not a PDF")
                 val size = payload.getLong("size")
                 if (size !in 0L..MAX_JMM_BYTES.toLong()) throw IOException("File exceeds the size limit")
                 val file = if (destination == ExportDestination.SAVE) File.createTempFile("mindnote-", ".part", cacheDir)
@@ -602,6 +659,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 evaluateBundledJavascript(view, "window.MindMap.clearNativeExport()")
                 val edit = if (destination == ExportDestination.EDIT) AttachmentEdit(file, filename, mimeType, attachmentDigest(file)) else null
+                val thumbnail = if (previewRequest != null) pdfThumbnail(file) else null
                 runOnUiThread {
                     preparingExport = false
                     if (isFinishing || isDestroyed || view.url?.substringBefore('#') != BUNDLED_URL) {
@@ -609,6 +667,10 @@ class MainActivity : AppCompatActivity() {
                         return@runOnUiThread
                     }
                     when {
+                        previewRequest != null -> {
+                            file.delete()
+                            sendPdfPreview(view, previewRequest, thumbnail)
+                        }
                         edit != null -> openAttachmentEditor(edit)
                         destination == ExportDestination.VIEW -> openAttachment(file, filename, mimeType)
                         else -> launchSaveExport(file, filename, mimeType)
@@ -623,7 +685,8 @@ class MainActivity : AppCompatActivity() {
                         if (destination == ExportDestination.EDIT) clearAttachmentEdit()
                     }
                     android.util.Log.w("MindNote", "Could not prepare export", e)
-                    showMapMessage(if (destination == ExportDestination.SAVE) "Could not prepare the file" else "Could not open the attachment")
+                    if (previewRequest != null) sendPdfPreview(view, previewRequest, null)
+                    else showMapMessage(if (destination == ExportDestination.SAVE) "Could not prepare the file" else "Could not open the attachment")
                 }
             }
         }.start()
