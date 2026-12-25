@@ -820,6 +820,39 @@ async function run() {
     }
   });
 
+  test('Today Description keeps its purple frame and bottom lip after rolling and deselecting', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const description = (await preview.evaluateHandle(() => {
+        const node = nodes.find(n => n.text === 'Today').children.find(n => n.text === 'Description');
+        panToNodeInstant(node);
+        return node.el.querySelector(':scope > .titlebar');
+      })).asElement();
+      const frame = () => description.evaluate(title => {
+        const style = getComputedStyle(title);
+        return [style.borderTopColor, style.borderBottomColor, style.borderBottomWidth];
+      });
+      const purpleLip = ['rgb(171, 71, 188)', 'rgb(171, 71, 188)', '8px'];
+      assert.deepEqual(await frame(), purpleLip);
+      const roll = await description.$('.rollup');
+      await roll.click();
+      await preview.waitForFunction(() => {
+        const body = selected?.el.querySelector(':scope > .body.open');
+        return body && !body.getAnimations().length;
+      });
+      await roll.click();
+      await preview.waitForFunction(() => selected?.el.classList.contains('rolled') && !selected.el.getAnimations().length);
+      assert.deepEqual(await frame(), ['rgb(255, 255, 255)', 'rgb(255, 255, 255)', '8px']);
+      await preview.locator('#content > .node > .titlebar > .title').getByText('Today', { exact: true }).click();
+      assert.equal(await preview.evaluate(() => selected?.text), 'Today');
+      assert.deepEqual(await frame(), purpleLip);
+    } finally {
+      await preview.close();
+    }
+  });
+
   // === Formulas ===
   test('formula SUM evaluates', async () => {
     const r = await page.evaluate(() => {
