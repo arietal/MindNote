@@ -791,6 +791,35 @@ async function run() {
     if (!roll) throw new Error('roll button missing');
   });
 
+  test('rolling a note restores its bottom lip before any reflow', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1000, height: 720 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Rolled notes', nodes: [
+          { id: 7760, titleHtml: 'Canvas host', bodyType: 'canvas', bodyW: 420, bodyH: 260, rolledUp: false },
+          { id: 7761, parentId: 7760, titleHtml: 'Nested note', bodyHtml: '<p>Text</p>',
+            inBody: true, isNestedMapRoot: true, x: 60, y: 60, bodyW: 180, bodyH: 100 }
+        ] });
+        select(nodes[1]);
+        panToNodeInstant(nodes[0]);
+      });
+      const title = preview.locator('.body-canvas > .node > .titlebar');
+      const lip = () => title.evaluate(element => getComputedStyle(element).borderBottomWidth);
+      const roll = title.locator('.rollup');
+      assert.equal(await lip(), '8px');
+      await roll.click();
+      assert.equal(await lip(), '3px');
+      await preview.waitForFunction(() => !nodes[1].el.querySelector('.body').getAnimations().length);
+      await roll.click();
+      await preview.waitForFunction(() => nodes[1].el.classList.contains('rolled'));
+      assert.equal(await lip(), '8px');
+    } finally {
+      await preview.close();
+    }
+  });
+
   // === Formulas ===
   test('formula SUM evaluates', async () => {
     const r = await page.evaluate(() => {
@@ -1785,6 +1814,197 @@ async function run() {
       }, created.shadowId);
       await preview.keyboard.press('ArrowRight');
       await expectReachable();
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('a held drag over the current body repositions the nested node without drop actions', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 760 } });
+    try {
+      await openBodyShadowFixture(preview);
+      const position = () => preview.evaluate(() => {
+        const node = nodes.find(item => item.id === 7704);
+        return [node.x, node.y, node.parent.id];
+      });
+      const before = await position();
+      const title = preview.locator('.body-canvas .title').getByText('Shadow', { exact: true });
+      await title.hover();
+      const box = await title.boundingBox();
+      await preview.mouse.down();
+      await preview.waitForFunction(() => drag?.reparentMode);
+      await preview.mouse.move(box.x + box.width / 2 + 24, box.y + box.height / 2 + 34, { steps: 6 });
+      assert.equal(await preview.locator('.drop-highlight').count(), 0);
+      await preview.mouse.up();
+      assert.equal(await preview.locator('#dropActionMenu').count(), 0);
+      assert.deepEqual(await position(), [before[0] + 24, before[1] + 34, before[2]]);
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.deepEqual(await position(), [before[0] + 24, before[1] + 34, before[2]]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('editing a title reflows its source and shadows on the map and in both body types', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Shared title', nodes: [
+          { id: 7710, titleHtml: 'Root' },
+          { id: 7711, parentId: 7710, titleHtml: 'Source', side: 'left' },
+          { id: 7712, parentId: 7711, titleHtml: 'Child', side: 'right' },
+          { id: 7721, parentId: 7710, titleHtml: 'Source', shadowSourceId: 7711 },
+          { id: 7722, parentId: 7721, titleHtml: 'Child', shadowSourceId: 7712 },
+          { id: 7730, parentId: 7710, titleHtml: 'Text host', bodyHtml: '<p>Host text</p>', bodyW: 410, bodyH: 170, rolledUp: false },
+          { id: 7731, parentId: 7730, titleHtml: 'Source', shadowSourceId: 7711, inBody: true, isNestedMapRoot: true, x: 28, y: 72 },
+          { id: 7732, parentId: 7731, titleHtml: 'Child', shadowSourceId: 7712, inBody: true },
+          { id: 7740, parentId: 7710, titleHtml: 'Canvas host', bodyType: 'canvas', bodyW: 400, bodyH: 150, rolledUp: false },
+          { id: 7741, parentId: 7740, titleHtml: 'Source', shadowSourceId: 7711, inBody: true, isNestedMapRoot: true, x: 30, y: 45 },
+          { id: 7742, parentId: 7741, titleHtml: 'Child', shadowSourceId: 7712, inBody: true }
+        ] });
+      });
+      const read = () => preview.evaluate(() => [7711, 7721, 7731, 7741].map(id => {
+        const node = nodes.find(item => item.id === id);
+        const title = node.el.querySelector(':scope > .titlebar > .title');
+        const width = parseFloat(node.el.style.width);
+        const child = node.children[0];
+        const path = document.querySelector(`[data-edge-key="tree-${id}-${child.id}"] path`);
+        return { label: title.textContent, width, gap: child.x - node.x - width, edgeOffset: path.getPointAtLength(0).x - node.x - width };
+      }));
+      const rename = async (id, text) => {
+        await preview.evaluate(id => {
+          const node = nodes.find(item => item.id === id);
+          select(node);
+          openTiptapEditor(node, 'title');
+          tiptapEditor.commands.focus();
+        }, id);
+        await preview.keyboard.press('Control+a');
+        await preview.keyboard.insertText(text);
+        await preview.locator('#tbDone').click();
+      };
+      const first = 'A substantially longer source title';
+      await rename(7711, first);
+      const expanded = await read();
+      assert.ok(expanded.every(view => view.label === first && view.width > 180 && view.gap === 40 && view.edgeOffset === 0), JSON.stringify(expanded));
+      await rename(7731, 'Short');
+      const contracted = await read();
+      assert.ok(contracted.every(view => view.label === 'Short' && view.width < 120 && view.gap === 40 && view.edgeOffset === 0), JSON.stringify(contracted));
+      await preview.evaluate(() => doUndo());
+      assert.deepEqual(await read(), expanded);
+      await preview.evaluate(() => doRedo());
+      assert.deepEqual(await read(), contracted);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  async function openScrollableBody(preview) {
+    await preview.goto(MAP_URL);
+    await preview.waitForFunction(() => initComplete);
+    await preview.addStyleTag({ content: '.body-content::-webkit-scrollbar { width: 16px; height: 16px; } .body-content::-webkit-scrollbar-thumb { background: #777; }' });
+    await preview.evaluate(() => {
+      loadJsonData({ schemaVersion: 2, name: 'Scrollport', nodes: [
+        { id: 7750, titleHtml: 'Host', bodyW: 246, bodyH: 142, rolledUp: false, bodyHtml: '<p>Host text.</p>' },
+        { id: 7751, parentId: 7750, titleHtml: 'Wide and tall nested note', bodyHtml: '<p>Nested body.</p>',
+          inBody: true, isNestedMapRoot: true, rolledUp: false, x: 105, y: 68, bodyW: 230, bodyH: 170 }
+      ] });
+      select(nodes[0]);
+      panToNodeInstant(nodes[0]);
+    });
+    return preview.locator('#content > .node > .body > .body-content');
+  }
+
+  test('body scrollbars remain clickable when nested nodes cross both gutters', async () => {
+    const scrollbarBrowser = await chromium.launch({ ignoreDefaultArgs: ['--hide-scrollbars'] });
+    try {
+      const preview = await scrollbarBrowser.newPage({ viewport: { width: 1000, height: 720 } });
+      const host = await openScrollableBody(preview);
+      const verify = () => host.evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        const right = rect.left + element.clientWidth;
+        const bottom = rect.top + element.clientHeight;
+        const child = nodes.find(item => item.id === 7751).el;
+        const childRect = child.getBoundingClientRect();
+        const x = (Math.max(childRect.left, rect.left) + right) / 2;
+        const y = (Math.max(childRect.top, rect.top) + bottom) / 2;
+        const gutterX = (right + rect.right) / 2;
+        const gutterY = (bottom + rect.bottom) / 2;
+        return {
+          gutters: [rect.right - right, rect.bottom - bottom],
+          crosses: childRect.right > gutterX && childRect.bottom > gutterY,
+          hits: [[x, y], [gutterX, y], [x, gutterY]].map(([px, py]) => child.contains(document.elementFromPoint(px, py)))
+        };
+      });
+      const initial = await verify();
+      assert.ok(initial.gutters.every(size => size === 16) && initial.crosses, JSON.stringify(initial));
+      assert.deepEqual(initial.hits, [true, false, false]);
+      const rect = await host.boundingBox();
+      const dragThumb = async (x, y, dx, dy) => {
+        await preview.mouse.move(x, y);
+        await preview.mouse.down();
+        await preview.mouse.move(x + dx, y + dy, { steps: 6 });
+        await preview.mouse.up();
+      };
+      await dragThumb(rect.x + rect.width - 8, rect.y + 26, 0, 50);
+      assert.ok(await host.evaluate(element => element.scrollTop > 0), 'Vertical thumb should scroll the note');
+      await dragThumb(rect.x + 34, rect.y + rect.height - 8, 52, 0);
+      assert.ok(await host.evaluate(element => element.scrollLeft > 0), 'Horizontal thumb should scroll the note');
+      await host.evaluate(element => element.scrollTo({ left: 30, top: 40, behavior: 'instant' }));
+      await preview.waitForFunction(() => nodes[0].el.querySelector('.body-canvas').style.transform === 'translate(-30px, -40px)');
+      const scrolled = await verify();
+      assert.ok(scrolled.crosses);
+      assert.deepEqual(scrolled.hits, [true, false, false]);
+    } finally {
+      await scrollbarBrowser.close();
+    }
+  });
+
+  test('dragging a scrollable note body pans the body with mouse and touch', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1000, height: 720 }, hasTouch: true });
+    try {
+      const host = await openScrollableBody(preview);
+      const state = () => host.evaluate(element => ({
+        inner: [element.scrollLeft, element.scrollTop],
+        outer: [canvas.scrollLeft, canvas.scrollTop, pinchScale],
+        node: [nodes[1].x, nodes[1].y]
+      }));
+      const initial = await state();
+      const box = await host.boundingBox();
+      const x = box.x + 85, y = box.y + 85;
+      await preview.mouse.move(x, y);
+      await preview.mouse.down();
+      await preview.mouse.move(x - 45, y - 55, { steps: 8 });
+      await preview.mouse.up();
+      const panned = await state();
+      assert.deepEqual(panned, { ...initial, inner: [45, 55] });
+      await host.evaluate(element => element.scrollTo(0, 0));
+      const touch = await preview.context().newCDPSession(preview);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      for (const distance of [20, 40, 60]) {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - distance }] });
+      }
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await preview.waitForFunction(() => nodes[0].el.querySelector('.body-content').scrollTop > 20);
+      const touched = await state();
+      assert.deepEqual(touched.outer, initial.outer);
+      assert.deepEqual(touched.node, initial.node);
+
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Reading a note', nodes: [
+          { id: 7752, titleHtml: 'Long note', bodyW: 260, bodyH: 160, rolledUp: false, bodyHtml: '<p>Paragraph</p>'.repeat(15) }
+        ] });
+        showCachedPreview(nodes[0]);
+        panToNodeInstant(nodes[0]);
+      });
+      const reading = host.locator('.live-preview');
+      const text = await reading.boundingBox();
+      await preview.mouse.move(text.x + 60, text.y + 90);
+      await preview.mouse.down();
+      await preview.mouse.move(text.x + 60, text.y + 40, { steps: 6 });
+      await preview.mouse.up();
+      assert.equal(await reading.evaluate(element => element.scrollTop), 50);
     } finally {
       await preview.close();
     }

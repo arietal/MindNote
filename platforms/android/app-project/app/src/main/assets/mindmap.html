@@ -60,7 +60,7 @@ SOFTWARE.
   .node.has-bg .body.open { background-size: cover; background-position: center; }
   .node.bg-transparent .body.open { background: transparent; }
   .node.focused .titlebar { border-color: #2196F3; }
-  .node.has-body .titlebar { border-bottom-width: 8px; }
+  .node.has-body > .titlebar { border-bottom-width: 8px; }
   .node.dragging { z-index: 8; }
   .drop-highlight { outline: 3px solid #e1a923; outline-offset: 2px; }
   .node .resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: se-resize; background: linear-gradient(135deg, transparent 50%, #aaa 50%); border-radius: 0 0 14px 0; z-index: 4; }
@@ -240,7 +240,7 @@ SOFTWARE.
   .node.shape-unframed .body.open { border-radius: 4px; margin-top: 4px; border-top: 2px solid #4CAF50; }
   .node.shape-unframed .titlebar { border-bottom: none; }
   /* Title separator when unrolled */
-  .node:not(.rolled) .titlebar { border-bottom-width: 3px; border-radius: 18px 18px 0 0; }
+  .node:not(.rolled) > .titlebar { border-bottom-width: 3px; border-radius: 18px 18px 0 0; }
   .body-canvas .node.rolled .titlebar { border-radius: 18px !important; }
   .canvas-viewport, .node > .body.open.canvas-viewport > .body-content { touch-action: none !important; }
   .node > .body.open.canvas-viewport > .body-content { overflow: hidden !important; }
@@ -1831,7 +1831,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   n.updatePillWidth = () => { if (n.rolledUp) applyWidth(calcPillWidth(n, title), true); };
   function setRolled(up, { animate = true } = {}) {
     n.rolledUp = up;
-    updateNodeAppearance(n);
+    updateRollButtons([n]);
     rollup.classList.toggle('icon-unroll', up);
     rollup.classList.toggle('icon-roll', !up);
     if (up) {
@@ -2154,14 +2154,21 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     if (ptrs.size > 1 || gesture === 'pinch' || resizing) return;
     e.stopPropagation();
     const startX = e.clientX, startY = e.clientY;
+    const pan = e.pointerType !== 'touch' && n.bodyType !== 'canvas' ? bodyDragScrollStart(e, body) : null;
+    if (pan) e.preventDefault();
     let moved = false;
     const onMove = (ev) => {
-      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 8) moved = true;
+      if (ev.pointerId !== e.pointerId) return;
+      const dx = ev.clientX - startX, dy = ev.clientY - startY;
+      if (Math.hypot(dx, dy) > 8) moved = true;
+      if (pan && moved) pan.host.scrollTo(pan.left - dx / pan.scale, pan.top - dy / pan.scale);
     };
-    const onUp = () => {
+    const finish = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
       document.removeEventListener('pointermove', onMove);
-      document.removeEventListener('pointerup', onUp);
-      if (!moved) {
+      document.removeEventListener('pointerup', finish);
+      document.removeEventListener('pointercancel', finish);
+      if (!moved && ev.type === 'pointerup') {
         clearAllFocus();
         setFocus(n, true);
         if (multi.size > 1) toggleMulti(n);
@@ -2169,7 +2176,8 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       }
     };
     document.addEventListener('pointermove', onMove);
-    document.addEventListener('pointerup', onUp);
+    document.addEventListener('pointerup', finish);
+    document.addEventListener('pointercancel', finish);
   };
   n.el = el;
   content.appendChild(el);
@@ -2204,8 +2212,8 @@ function bodyHasContent(n) {
   const hasInk = /<svg|class="[^"]*ink/i.test(n.bodyHtml || '');
   return hasText || hasInk;
 }
-function updateRollButtons() {
-  nodes.forEach(nd => {
+function updateRollButtons(targets = nodes) {
+  targets.forEach(nd => {
     if (!nd.el) return;
     updateNodeAppearance(nd);
     const btn = nd.el.querySelector('.rollup');
@@ -2250,6 +2258,12 @@ function fadeIn(n) {
   });
 }
 function nodeW(n) { return Math.max(parseInt(n.el.style.width) || 0, n.el.offsetWidth); }
+function layoutNodeWidth(n) {
+  if (!n.el) return 120;
+  // Use the width the pill is animating to for layout and edge attachment.
+  const width = !n.el.classList.contains('maximized') && parseFloat(n.el.style.width);
+  return width ? Math.max(MIN_PILL, Math.round(width)) : n.el.offsetWidth;
+}
 function nodeH(n) { return n.el.offsetHeight; }
 function shiftNode(n, dx, dy) {
   n.x += dx;
@@ -2528,7 +2542,8 @@ function mountBranchNode(node) {
 }
 
 function layoutAffectedBranches(branches) {
-  for (const root of new Set(branches.map(layoutRootFor))) layoutHierarchical(root);
+  const [root, ...relatedRoots] = new Set(branches.map(layoutRootFor));
+  layoutHierarchical(root, { relatedRoots });
 }
 
 function initAttachmentNode(node, attachment) {
@@ -4458,9 +4473,9 @@ function drawBodyEdges() {
       const pEl = p.el, cEl = n.el;
       if (!pEl || !cEl) return;
       const goLeft = n.side === 'left';
-      const x1 = goLeft ? p.x : p.x + pEl.offsetWidth;
+      const x1 = goLeft ? p.x : p.x + layoutNodeWidth(p);
       const y1 = p.y + pEl.offsetHeight / 2;
-      const x2 = goLeft ? n.x + cEl.offsetWidth : n.x;
+      const x2 = goLeft ? n.x + layoutNodeWidth(n) : n.x;
       const y2 = n.y + cEl.offsetHeight / 2;
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       path.setAttribute('d', `M ${x1} ${y1} C ${(x1+x2)/2} ${y1}, ${(x1+x2)/2} ${y2}, ${x2} ${y2}`);
@@ -4492,10 +4507,10 @@ function drawEdges() {
     const pBody = p.el.querySelector(':scope > .body');
     const pUnrolled = pBody && pBody.classList.contains('open');
     const pVisibleH = pUnrolled || p.titleHidden ? p.el.offsetHeight : (tb ? tb.offsetHeight : p.el.offsetHeight);
-    const pVisibleW = pUnrolled ? p.el.offsetWidth : nodeW(p);
+    const pVisibleW = pUnrolled ? p.el.offsetWidth : layoutNodeWidth(p);
     const x1 = goLeft ? p.x : p.x + pVisibleW;
     const y1 = p.y + pVisibleH / 2;
-    const x2 = goLeft ? n.x + nodeW(n) : n.x;
+    const x2 = goLeft ? n.x + layoutNodeWidth(n) : n.x;
     const y2 = n.y + (tb2 && !n.titleHidden ? tb2.offsetHeight / 2 : n.el.offsetHeight / 2);
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     const d = `M ${x1} ${y1} C ${(x1+x2)/2} ${y1}, ${(x1+x2)/2} ${y2}, ${x2} ${y2}`;
@@ -5246,10 +5261,13 @@ function endDrag(ev) {
   });
   d.n.el.classList.remove('dragging');
   drag = null;
+  const destination = d.reparentMode && ev?.type === 'pointerup' ? dropDestination(ev, d.n) : null;
   if (d.reparentMode) {
-    const destination = ev?.type === 'pointerup' ? dropDestination(ev, d.n) : null;
     clearDropHighlight();
     d.n.el.style.outline = '';
+  }
+  const reposition = destination?.type === 'reposition';
+  if (d.reparentMode && !reposition) {
     for (const original of d.group) {
       original.n.el.style.transition = 'none';
       original.n.x = original.ox;
@@ -5297,7 +5315,7 @@ function endDrag(ev) {
 function highlightDropTarget(event, dragged) {
   clearDropHighlight();
   const destination = dropDestination(event, dragged);
-  if (!destination || dependencyReaches(dragged, destination.parent)) return;
+  if (!destination || destination.type === 'reposition' || dependencyReaches(dragged, destination.parent)) return;
   if (destination.type === 'gap') {
     const line = document.getElementById('dropZone');
     line.style.display = 'block';
@@ -5371,6 +5389,7 @@ function dependencyReaches(source, target) {
 function dropDestination(event, dragged) {
   const point = { x: event.clientX, y: event.clientY };
   const allowed = node => node && node !== dragged && !isDescendant(dragged, node);
+  const currentBody = dragged._inBody ? dragged.el.parentElement?.parentElement : null;
   for (const element of document.elementsFromPoint(point.x, point.y)) {
     const crumb = element.closest('#breadcrumbBar button[data-node-id]');
     if (crumb && editorMaximized) {
@@ -5382,7 +5401,10 @@ function dropDestination(event, dragged) {
     const parent = nodes.find(n => n.el === item);
     if (!allowed(parent)) continue;
     const body = element.closest('.body');
-    if (body?.parentElement === item) return { type: 'body', parent, point, element: body };
+    if (body?.parentElement === item) {
+      if (body === currentBody) return { type: 'reposition' };
+      return { type: 'body', parent, point, element: body };
+    }
     const title = element.closest('.titlebar, .compact-note');
     if (title?.parentElement === item) return { type: 'title', parent, point, element: title };
   }
@@ -5655,12 +5677,7 @@ function layoutNodeGeometry(root, isNestedLayout) {
   const hGap = 40;
   const vGap = 24;
   function getH(n) { return n.el ? n.el.offsetHeight : 40; }
-  function getW(n) {
-    if (!n.el) return 120;
-    // Position siblings against the width they are animating to.
-    const width = !n.el.classList.contains('maximized') && parseFloat(n.el.style.width);
-    return width ? Math.max(100, Math.round(width)) : n.el.offsetWidth;
-  }
+  const getW = layoutNodeWidth;
   function childrenInLayout(n) {
     return (n.folded ? [] : n.children).filter(child =>
       child.type !== 'floating' && (isNestedLayout ? !child.isNestedMapRoot : !child._inBody)
@@ -5857,7 +5874,7 @@ function restoreMapGeometry(root, savedGeometry) {
   }
 }
 
-function layoutHierarchical(root, { savedGeometry, reflow = true, anchor } = {}) {
+function layoutHierarchical(root, { savedGeometry, reflow = true, anchor, relatedRoots = [] } = {}) {
   if (!root || layoutInProgress || (!savedGeometry && (drag || pinchActive))) return;
   layoutInProgress = true;
   try {
@@ -5872,10 +5889,9 @@ function layoutHierarchical(root, { savedGeometry, reflow = true, anchor } = {})
       return saved?.x == null || saved?.y == null;
     }))) {
       layoutNodeGeometry(root, isNestedLayout);
-      if (savedGeometry) {
-        for (const nested of nodes.filter(n => n._inBody && n.isNestedMapRoot)) {
-          layoutNodeGeometry(nested, true);
-        }
+      const otherRoots = savedGeometry ? nodes.filter(n => n._inBody && n.isNestedMapRoot) : relatedRoots;
+      for (const other of otherRoots) {
+        layoutNodeGeometry(other, !!(other._inBody || other.isNestedMapRoot));
       }
     }
     if (savedGeometry) restoreMapGeometry(root, savedGeometry);
@@ -7200,7 +7216,8 @@ function stampTableSizes(html, host) {
   return wrap.innerHTML;
 }
 function propagateToShadows(source, field, value) {
-  nodes.filter(n => n._isShadow && n._source === source).forEach(sh => {
+  const shadows = nodes.filter(n => n._isShadow && n._source === source);
+  shadows.forEach(sh => {
     if (field === 'body') {
       sh.bodyHtml = value;
       const body = sh.el.querySelector('.body-content');
@@ -7213,9 +7230,10 @@ function propagateToShadows(source, field, value) {
       if (title) title.innerHTML = value;
     }
   });
+  return shadows;
 }
 function propagateFromShadow(shadow, field, value) {
-  if (!shadow._source) return;
+  if (!shadow._source) return [];
   const src = shadow._source;
   if (field === 'body') {
     src.bodyHtml = value;
@@ -7228,7 +7246,12 @@ function propagateFromShadow(shadow, field, value) {
     const srcTitle = src.el.querySelector('.title');
     if (srcTitle) srcTitle.innerHTML = value;
   }
-  propagateToShadows(src, field, value);
+  return [src, ...propagateToShadows(src, field, value)];
+}
+function layoutEditedTitle(node) {
+  const projections = node._isShadow ? propagateFromShadow(node, 'title', node.titleHtml)
+    : propagateToShadows(node, 'title', node.titleHtml);
+  layoutAffectedBranches([node, ...projections]);
 }
 function closeTiptapEditor({ reflow = true } = {}) {
   if (imageAnnotationNode) setEditorAnnotate(false);
@@ -7362,8 +7385,6 @@ function closeTiptapEditor({ reflow = true } = {}) {
     node.titleHtml = ink + html;
     node.html = ink + html;
     node.text = text;
-    if (node._isShadow) propagateFromShadow(node, 'title', node.titleHtml);
-    else propagateToShadows(node, 'title', node.titleHtml);
   }
   node.el.classList.remove('editing');
   delete node.el.dataset.annotating;
@@ -7403,23 +7424,23 @@ function closeTiptapEditor({ reflow = true } = {}) {
   document.getElementById('editBar').style.display = 'none';
   updateRollButtons();
   if (field === 'body' && !isQuery && typeof showCachedPreview === 'function') showCachedPreview(node);
-  if (nodes[0]) layoutHierarchical(nodes[0], { reflow });
+  if (field === 'title' && node.titleHtml !== prev.titleHtml) layoutEditedTitle(node);
+  else if (nodes[0]) layoutHierarchical(nodes[0], { reflow });
   nodes.forEach(nd => { if (nd.el) nd.el.style.transition = ''; });
   if (node.updateFoldBtn) node.updateFoldBtn();
   if (isQuery) updateQueryNodes();
-  if (isFormula && node.updatePillWidth) {
-    node.updatePillWidth();
-    if (reflow && nodes[0]) layoutHierarchical(nodes[0]);
-  }
   const next = {
     titleHtml: node.titleHtml, bodyHtml: node.bodyHtml, html: node.html, text: node.text,
     tableSchema: node.tableSchema, tableRows: node.tableRows
   };
   if (prev.titleHtml !== next.titleHtml || prev.bodyHtml !== next.bodyHtml) {
-    pushHistory({
-      undo: () => { Object.assign(node, prev); const h = field === 'body' ? node.el.querySelector('.body-content') : node.el.querySelector('.title'); if (h) h.innerHTML = (field === 'body' ? node.bodyHtml : node.titleHtml) || ''; layoutHierarchical(nodes[0]); },
-      redo: () => { Object.assign(node, next); const h = field === 'body' ? node.el.querySelector('.body-content') : node.el.querySelector('.title'); if (h) h.innerHTML = (field === 'body' ? node.bodyHtml : node.titleHtml) || ''; layoutHierarchical(nodes[0]); }
-    });
+    const restore = snapshot => {
+      Object.assign(node, snapshot);
+      if (host) host.innerHTML = (field === 'body' ? node.bodyHtml : node.titleHtml) || '';
+      if (field === 'title') layoutEditedTitle(node);
+      else layoutHierarchical(nodes[0]);
+    };
+    pushHistory({ undo: () => restore(prev), redo: () => restore(next) });
   }
 }
 
@@ -8850,6 +8871,9 @@ function ensureBodyCanvas(bodyEl) {
     canvasLayer.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;pointer-events:none;z-index:1;';
     bodyEl.appendChild(canvasLayer);
     const host = bodyEl.querySelector(':scope > .body-content');
+    if (host) new ResizeObserver(() => {
+      if (!bodyEl.classList.contains('canvas-viewport')) positionDocumentBodyCanvas(canvasLayer, host);
+    }).observe(host);
     host?.addEventListener('scroll', () => {
       if (bodyEl.classList.contains('canvas-viewport')) return;
       positionDocumentBodyCanvas(canvasLayer, host);
@@ -8872,7 +8896,34 @@ function ensureBodyCanvas(bodyEl) {
   return canvasLayer;
 }
 function positionDocumentBodyCanvas(layer, host) {
-  layer.style.transform = `translate(${(layer._documentOriginX || 0) - host.scrollLeft}px, ${-host.scrollTop}px)`;
+  const dx = (layer._documentOriginX || 0) - host.scrollLeft;
+  const dy = -host.scrollTop;
+  const left = host.offsetLeft - layer.offsetLeft + host.clientLeft - dx;
+  const top = host.offsetTop - layer.offsetTop + host.clientTop - dy;
+  const right = layer.offsetWidth - left - host.clientWidth;
+  const bottom = layer.offsetHeight - top - host.clientHeight;
+  // Keep the clip fixed to the scrollport while the canvas moves beneath it.
+  layer.style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px)`;
+  layer.style.transform = `translate(${dx}px, ${dy}px)`;
+}
+
+function bodyDragScrollStart(event, body) {
+  if (event.target.closest('a, button, input, select, textarea, .note-attachment-chip, .content-element, [data-edge-key]')) return null;
+  for (let host = event.target; host && host !== body; host = host.parentElement) {
+    if (host.scrollWidth <= host.clientWidth && host.scrollHeight <= host.clientHeight) continue;
+    const { overflowX, overflowY } = getComputedStyle(host);
+    const scrollable = (host.scrollWidth > host.clientWidth && /^(auto|scroll)$/.test(overflowX))
+      || (host.scrollHeight > host.clientHeight && /^(auto|scroll)$/.test(overflowY));
+    if (!scrollable) continue;
+    const rect = host.getBoundingClientRect();
+    const scale = rect.width / host.offsetWidth || 1;
+    const x = (event.clientX - rect.left) / scale - host.clientLeft;
+    const y = (event.clientY - rect.top) / scale - host.clientTop;
+    // A press in a native scrollbar gutter belongs to the scrollbar.
+    if (x < 0 || x >= host.clientWidth || y < 0 || y >= host.clientHeight) return null;
+    return { host, scale, left: host.scrollLeft, top: host.scrollTop };
+  }
+  return null;
 }
 
 function revealBodyNode(node) {
@@ -8944,7 +8995,7 @@ function keepDocumentTextClear(layer) {
     const fold = item.el.querySelector(':scope > .fold');
     const hasFold = fold?.offsetWidth > 0;
     left = Math.min(left, item.x - (hasFold && item.side !== 'left' ? 22 : 0));
-    right = Math.max(right, item.x + nodeW(item) + (hasFold && item.side === 'left' ? 22 : 0));
+    right = Math.max(right, item.x + layoutNodeWidth(item) + (hasFold && item.side === 'left' ? 22 : 0));
     bottomOfObjects = Math.max(bottomOfObjects, item.y + nodeH(item));
   }
   if (!space) {
@@ -14036,6 +14087,7 @@ function enableBodyCanvas(node) {
   body.classList.add('canvas-viewport');
   const layer = ensureBodyCanvas(body);
   layer.style.overflow = 'visible';
+  layer.style.clipPath = '';
   layer.style.transformOrigin = '0 0';
   positionCanvasBodyViewport(node, layer);
 
