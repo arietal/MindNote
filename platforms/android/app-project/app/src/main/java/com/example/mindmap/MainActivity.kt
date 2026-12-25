@@ -1,26 +1,128 @@
 package com.example.mindmap
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.util.Base64
 import android.webkit.ConsoleMessage
+import android.webkit.MimeTypeMap
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import org.json.JSONObject
+import org.json.JSONTokener
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
+    private companion object {
+        const val BUNDLED_URL = "file:///android_asset/mindmap.html"
+        const val PENDING_EXPORT = "pendingExport"
+        const val PENDING_JMM = "pendingJmm"
+        const val PENDING_ATTACHMENT_EDIT = "pendingAttachmentEdit"
+        const val JMM_LAYOUT_PREFS = "jmm_layout"
+        const val MAX_JMM_BYTES = 64 * 1024 * 1024
+        const val MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
+        const val TRANSFER_CHUNK_BYTES = 256 * 1024
+        const val ATTACHMENT_PREVIEW_CACHE = "attachment-previews"
+        const val ATTACHMENT_EDIT_CACHE = "attachment-edits"
+        const val EDIT_GRANTS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        val DOCUMENT_UUID = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+    }
+
+    private enum class ExportDestination { SAVE, VIEW, EDIT }
+
+    private data class AttachmentEdit(
+        val file: File,
+        val filename: String,
+        val mimeType: String,
+        val originalDigest: ByteArray
+    )
+
     private lateinit var webView: WebView
-    private val PICK_FILE = 1001
-    private val PERM_REQ = 1002
+    private var pendingExport: File? = null
+    private var pendingJmm: Uri? = null
+    private var preparingExport = false
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var pickingJmm = false
+    private var importingJmm = false
+    private var importingAttachment = false
+    private var bundledPageReady = false
+    private var attachmentEdit: AttachmentEdit? = null
+    private var attachmentEditorClosed = false
+    private var applyingAttachmentEdit = false
+
+    private val createExport = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val snapshot = pendingExport ?: return@registerForActivityResult
+        pendingExport = null
+        val uri = result.data?.data?.takeIf { result.resultCode == RESULT_OK }
+        if (uri == null) {
+            snapshot.delete()
+            return@registerForActivityResult
+        }
+        Thread {
+            val result = runCatching {
+                val output = contentResolver.openOutputStream(uri, "wt")
+                    ?: throw IOException("Could not open destination")
+                output.use { out -> snapshot.inputStream().use { it.copyTo(out) } }
+            }
+            snapshot.delete()
+            if (result.isFailure) showMapMessage("Could not save the file")
+        }.start()
+    }
+
+    private val openDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        completeFileOpen(uri)
+    }
+
+    private val openJmmDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        pickingJmm = false
+        pendingJmm = uri
+        importPendingJmm()
+    }
+
+    private val openAttachmentDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (importingAttachment) {
+            if (uri == null) finishAttachmentImport() else importAttachment(uri)
+        }
+    }
+
+    private val attachmentEditor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        // Editors can write back to the granted URI and still return RESULT_CANCELED.
+        attachmentEditorClosed = true
+        applyAttachmentEdit()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingExport = savedInstanceState?.getString(PENDING_EXPORT)?.let { File(cacheDir, it) }
+        pendingJmm = savedInstanceState?.getString(PENDING_JMM)?.let(Uri::parse)
+        savedInstanceState?.getBundle(PENDING_ATTACHMENT_EDIT)?.let { state ->
+            val file = File(File(cacheDir, ATTACHMENT_EDIT_CACHE), state.getString("file").orEmpty())
+            val filename = state.getString("filename")
+            val mimeType = state.getString("mimeType")
+            val digest = state.getByteArray("digest")
+            if (file.isFile && filename != null && mimeType != null && digest != null) {
+                attachmentEdit = AttachmentEdit(file, filename, mimeType, digest)
+                attachmentEditorClosed = state.getBoolean("editorClosed")
+            }
+        }
         setContentView(R.layout.activity_main)
-        requestStoragePermission()
 
         webView = findViewById(R.id.webView)
         webView.settings.javaScriptEnabled = true
@@ -33,8 +135,64 @@ class MainActivity : AppCompatActivity() {
         webView.overScrollMode = android.view.View.OVER_SCROLL_NEVER
         webView.isVerticalScrollBarEnabled = false
         webView.isHorizontalScrollBarEnabled = false
-        webView.webViewClient = WebViewClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String) {
+                bundledPageReady = url.substringBefore('#') == BUNDLED_URL
+                applyAttachmentEdit()
+                importPendingJmm()
+            }
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (request.url.scheme != "mindnote") return false
+                if (request.isForMainFrame && view.url?.substringBefore('#') == BUNDLED_URL) {
+                    val command = request.url.schemeSpecificPart
+                    if (command == "open-jmm") {
+                        pickJmm(view)
+                    } else if (command == "save-jmm") {
+                        prepareExport(view, "window.MindMap.prepareNativeJmm()")
+                    } else if (command == "pick-attachment" || command == "pick-pdf-attachment") {
+                        pickAttachment(if (command == "pick-pdf-attachment") "application/pdf" else "*/*")
+                    } else if (command == "pick-image-attachment") {
+                        pickAttachment("image/*")
+                    } else if (command != null) {
+                        val parts = command.split('/', limit = 4)
+                        val action = parts[0]
+                        val destination = when (action) {
+                            "save-attachment" -> ExportDestination.SAVE
+                            "open-attachment" -> ExportDestination.VIEW
+                            "edit-attachment" -> ExportDestination.EDIT
+                            else -> null
+                        }
+                        val id = parts.getOrNull(1)?.toLongOrNull()?.takeIf { it >= 0 }
+                        val inlineId = parts.getOrNull(2)?.takeIf { DOCUMENT_UUID.matches(it) }
+                        if (id != null && destination != null && (parts.size == 2 || (parts.size == 3 && inlineId != null))) {
+                            val prepare = if (destination == ExportDestination.EDIT) "prepareNativeAttachmentEdit" else "prepareNativeAttachment"
+                            val target = if (inlineId == null) "$id" else "$id, ${JSONObject.quote(inlineId)}"
+                            prepareExport(view, "window.MindMap.$prepare($target)", destination)
+                        }
+                    }
+                }
+                return true
+            }
+        }
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(
+                view: WebView,
+                filePathCallback: ValueCallback<Array<Uri>>,
+                fileChooserParams: FileChooserParams
+            ): Boolean {
+                if (view.url?.substringBefore('#') != BUNDLED_URL) return false
+                val types = fileChooserParams.acceptTypes.flatMap { it.split(',') }.map { it.trim().lowercase() }
+                if (fileCallback != null || pickingJmm || importingJmm || importingAttachment || preparingExport || attachmentEdit != null) {
+                    filePathCallback.onReceiveValue(null)
+                    return true
+                }
+                fileCallback = filePathCallback
+                val acceptedMimeTypes = types.filter { '/' in it }.distinct().ifEmpty { listOf("*/*") }
+                pickFile(acceptedMimeTypes.toTypedArray())
+                return true
+            }
+
             override fun onConsoleMessage(msg: ConsoleMessage): Boolean {
                 android.util.Log.d("WebView", "${msg.messageLevel()} ${msg.sourceId()}:${msg.lineNumber()} ${msg.message()}")
                 return true
@@ -44,80 +202,442 @@ class MainActivity : AppCompatActivity() {
         webView.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
         webView.clearCache(true)
         getSharedPreferences("mindmap", MODE_PRIVATE).edit().remove("activeUri").apply()
-        loadBundled()
-    }
-
-    private fun requestStoragePermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), PERM_REQ)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (bundledPageReady && webView.url?.substringBefore('#') == BUNDLED_URL) {
+                    webView.evaluateJavascript("document.getElementById('tbBack').click()", null)
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
             }
-        }
+        })
+        loadBundled()
     }
 
     private fun loadBundled() {
-        webView.loadUrl("file:///android_asset/mindmap.html")
+        webView.loadUrl(BUNDLED_URL)
     }
 
-    private fun loadMindmapHtml() {
-        // Kept for permission callback: always return to the bundled app.
-        loadBundled()
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingExport?.let { outState.putString(PENDING_EXPORT, it.name) }
+        pendingJmm?.let { outState.putString(PENDING_JMM, it.toString()) }
+        attachmentEdit?.let { draft ->
+            outState.putBundle(PENDING_ATTACHMENT_EDIT, Bundle().apply {
+                putString("file", draft.file.name)
+                putString("filename", draft.filename)
+                putString("mimeType", draft.mimeType)
+                putByteArray("digest", draft.originalDigest)
+                putBoolean("editorClosed", attachmentEditorClosed)
+            })
+        }
     }
 
-    private fun findNewestMindmapUri(): android.net.Uri? {
-        val downloads = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
-        if (!downloads.exists()) return null
-        val files = downloads.listFiles { f -> f.name.startsWith("mindmap") && f.name.endsWith(".html") } ?: return null
-        val newest = files.maxByOrNull { it.lastModified() } ?: return null
-        return android.net.Uri.fromFile(newest)
+    override fun onPause() {
+        if (::webView.isInitialized) saveJmmLayout(webView)
+        super.onPause()
     }
 
-    private fun saveActiveUri(uri: android.net.Uri) {
-        getSharedPreferences("mindmap", MODE_PRIVATE).edit().putString("activeUri", uri.toString()).apply()
+    private fun documentId(value: String): String? =
+        value.takeIf(DOCUMENT_UUID::matches)?.lowercase()
+
+    private fun saveJmmLayout(view: WebView, finished: () -> Unit = {}) {
+        if (view.url?.substringBefore('#') != BUNDLED_URL) {
+            finished()
+            return
+        }
+        view.evaluateJavascript("window.MindMap?.rememberJmmLayout?.()") { result ->
+            runCatching {
+                if (result == null || result == "null") return@runCatching
+                val snapshot = JSONObject(result)
+                val id = documentId(snapshot.getString("documentId")) ?: return@runCatching
+                val layout = snapshot.getJSONObject("layout")
+                getSharedPreferences(JMM_LAYOUT_PREFS, MODE_PRIVATE).edit()
+                    .putString(id, layout.toString()).apply()
+            }.onFailure { android.util.Log.w("MindNote", "Could not store JMM layout", it) }
+            finished()
+        }
     }
 
-    private fun loadActiveUri(): android.net.Uri? {
-        val s = getSharedPreferences("mindmap", MODE_PRIVATE).getString("activeUri", null) ?: return null
-        return android.net.Uri.parse(s)
+    private fun pickJmm(view: WebView) {
+        if (pickingJmm || importingJmm || importingAttachment || fileCallback != null) return
+        if (preparingExport || attachmentEditInProgress()) return
+        pickingJmm = true
+        saveJmmLayout(view) {
+            if (!isFinishing && !isDestroyed) {
+                try {
+                    // Providers may use a generic, ZIP or vendor MIME type for the same file.
+                    // MindNote checks the contents after selection.
+                    openJmmDocument.launch(arrayOf("*/*"))
+                } catch (e: ActivityNotFoundException) {
+                    pickingJmm = false
+                    showMapMessage("No document picker is available")
+                }
+            }
+        }
     }
 
-    private fun loadFromUri(uri: android.net.Uri) {
+    private fun pickFile(types: Array<String>) {
         try {
-            contentResolver.openInputStream(uri)?.use { stream ->
-                val html = stream.bufferedReader().readText()
-                webView.loadDataWithBaseURL("file:///android_asset/", html, "text/html", "UTF-8", null)
+            openDocument.launch(types)
+        } catch (e: ActivityNotFoundException) {
+            completeFileOpen(null)
+            showMapMessage("No document picker is available")
+        }
+    }
+
+    private fun completeFileOpen(uri: Uri?) {
+        val callback = fileCallback ?: return
+        fileCallback = null
+        val canOpen = !isFinishing && !isDestroyed && webView.url?.substringBefore('#') == BUNDLED_URL
+        callback.onReceiveValue(if (canOpen && uri != null) arrayOf(uri) else null)
+    }
+
+    private fun displayName(uri: Uri): String? = contentResolver.query(
+        uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+    )?.use { cursor ->
+        if (cursor.moveToFirst()) cursor.getString(0) else null
+    }
+
+    private fun pickAttachment(mimeType: String) {
+        if (importingAttachment) return
+        if (preparingExport || attachmentEdit != null || pickingJmm || importingJmm || fileCallback != null) {
+            finishAttachmentImport("Wait for the current file operation to finish")
+            return
+        }
+        importingAttachment = true
+        try {
+            openAttachmentDocument.launch(arrayOf(mimeType))
+        } catch (e: ActivityNotFoundException) {
+            finishAttachmentImport("No document picker is available")
+        }
+    }
+
+    private fun finishAttachmentImport(message: String? = null) {
+        importingAttachment = false
+        if (!isDestroyed && webView.url?.substringBefore('#') == BUNDLED_URL) {
+            webView.evaluateJavascript("window.MindMap.clearNativeAttachment()", null)
+            message?.let(::showMapMessage)
+        }
+    }
+
+    private fun importAttachment(uri: Uri) {
+        val view = webView
+        Thread {
+            try {
+                val filename = runCatching { displayName(uri) }.getOrNull() ?: "Attachment"
+                val providerType = runCatching { contentResolver.getType(uri) }.getOrNull()
+                val extension = filename.substringAfterLast('.', "").lowercase()
+                val mimeType = providerType?.takeUnless { it == "application/octet-stream" || '*' in it }
+                    ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                    ?: "application/octet-stream"
+                transferPickedFile(view, uri, MAX_ATTACHMENT_BYTES, "Attachments can be up to 32 MiB", "appendNativeAttachmentChunk")
+                val result = JSONObject(evaluateBundledJavascript(view,
+                    "window.MindMap.finishNativeAttachment(${JSONObject.quote(filename)}, ${JSONObject.quote(mimeType)})"))
+                if (!result.optBoolean("attached")) throw IOException(result.optString("error", "Could not add the attachment"))
+                runOnUiThread { finishAttachmentImport() }
+            } catch (e: Exception) {
+                android.util.Log.w("MindNote", "Could not attach the selected file", e)
+                val message = if (e is IOException) e.message else null
+                runOnUiThread { finishAttachmentImport("Could not attach file: ${message ?: "Could not read the selected document"}") }
             }
-        } catch (e: Exception) {
-            android.util.Log.e("MindMap", "Failed to load from URI: ${e.message}")
-            webView.loadUrl("file:///android_asset/mindmap.html")
-        }
+        }.start()
     }
 
-    override fun onBackPressed() {
-        openFilePicker()
+    private fun transferPickedFile(view: WebView, uri: Uri, maxBytes: Int, sizeError: String, appendChunk: String) {
+        val input = contentResolver.openInputStream(uri) ?: throw IOException("Could not read the file")
+        transferToEditor(view, input, maxBytes, sizeError, appendChunk)
     }
 
-    private fun openFilePicker() {
-        val intent = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(android.content.Intent.CATEGORY_OPENABLE)
-            type = "text/html"
-        }
-        startActivityForResult(intent, PICK_FILE)
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == PICK_FILE && resultCode == RESULT_OK) {
-            data?.data?.let { uri ->
-                contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                loadFromUri(uri)
+    private fun transferToEditor(view: WebView, input: InputStream, maxBytes: Int, sizeError: String, appendChunk: String) {
+        input.buffered().use { stream ->
+            val buffer = ByteArray(TRANSFER_CHUNK_BYTES)
+            var size = 0L
+            var count = stream.read(buffer)
+            while (count != -1) {
+                size += count
+                if (size > maxBytes) throw IOException(sizeError)
+                val encoded = Base64.encodeToString(buffer, 0, count, Base64.NO_WRAP)
+                val received = evaluateBundledJavascript(view, "window.MindMap.$appendChunk(${JSONObject.quote(encoded)})")
+                if (received.toLongOrNull() != size) throw IOException("Incomplete file data")
+                count = stream.read(buffer)
             }
         }
     }
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == PERM_REQ && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-            loadMindmapHtml()
+
+    private fun importPendingJmm() {
+        val uri = pendingJmm ?: return
+        if (!bundledPageReady || importingJmm || isFinishing || isDestroyed) return
+        importingJmm = true
+        val view = webView
+        Thread {
+            try {
+                val filename = runCatching { displayName(uri) }.getOrNull() ?: "Untitled.jmm"
+                evaluateBundledJavascript(view, "window.MindMap.beginNativeJmm()")
+                transferPickedFile(view, uri, MAX_JMM_BYTES, "JMM file exceeds the size limit", "appendNativeJmmChunk")
+                val metadata = JSONObject(evaluateBundledJavascript(view,
+                    "window.MindMap.stageNativeJmm(${JSONObject.quote(filename)})"))
+                if (metadata.has("error")) throw IOException(metadata.getString("error"))
+                val id = documentId(metadata.optString("documentId"))
+                val savedLayout = id?.let { getSharedPreferences(JMM_LAYOUT_PREFS, MODE_PRIVATE).getString(it, null) }
+                val layout = if (savedLayout != null) "JSON.parse(${JSONObject.quote(savedLayout)})" else "null"
+                val result = JSONObject(evaluateBundledJavascript(view, "window.MindMap.openNativeJmm($layout)"))
+                if (!result.optBoolean("opened")) throw IOException(result.optString("error", "Could not load the map"))
+            } catch (e: Exception) {
+                runOnUiThread {
+                    if (!isDestroyed && view.url?.substringBefore('#') == BUNDLED_URL) {
+                        view.evaluateJavascript("window.MindMap.clearNativeJmm()", null)
+                        showMapMessage("Could not open JMM: ${e.message ?: "Unknown error"}")
+                    }
+                }
+            } finally {
+                runOnUiThread {
+                    importingJmm = false
+                    if (pendingJmm == uri) pendingJmm = null
+                }
+            }
+        }.start()
+    }
+
+    private fun evaluateBundledJavascript(view: WebView, script: String): String {
+        val result = CompletableFuture<String>()
+        runOnUiThread {
+            if (isFinishing || isDestroyed || view.url?.substringBefore('#') != BUNDLED_URL) {
+                result.completeExceptionally(IOException("The editor is unavailable"))
+            } else {
+                view.evaluateJavascript(script) { result.complete(it) }
+            }
+        }
+        return result.get(30, TimeUnit.SECONDS)
+    }
+
+    private fun newAttachmentCopy(filename: String, destination: ExportDestination): File {
+        val directory = File(cacheDir, if (destination == ExportDestination.EDIT) ATTACHMENT_EDIT_CACHE else ATTACHMENT_PREVIEW_CACHE)
+        if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Could not prepare the attachment cache")
+        val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)
+        directory.listFiles()?.forEach { copy ->
+            if (copy.isFile && copy.lastModified() < cutoff) copy.delete()
+        }
+        val extension = filename.substringAfterLast('.', "").lowercase()
+        val suffix = if (extension.matches(Regex("[a-z0-9]{1,10}"))) ".$extension" else ".bin"
+        return File.createTempFile("attachment-", suffix, directory)
+    }
+
+    private fun attachmentUri(file: File, filename: String): Uri =
+        FileProvider.getUriForFile(this, "$packageName.attachments", file, filename)
+
+    private fun attachmentIntent(action: String, uri: Uri, filename: String, mimeType: String, grants: Int): Intent =
+        Intent(action).apply {
+            setDataAndType(uri, if (mimeType == "application/octet-stream") contentResolver.getType(uri) ?: mimeType else mimeType)
+            clipData = ClipData.newRawUri(filename, uri)
+            addFlags(grants)
+        }
+
+    private fun openAttachment(file: File, filename: String, mimeType: String) {
+        try {
+            val uri = attachmentUri(file, filename)
+            startActivity(attachmentIntent(Intent.ACTION_VIEW, uri, filename, mimeType, Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        } catch (e: ActivityNotFoundException) {
+            file.delete()
+            showMapMessage("No app can open this attachment. You can still save it.")
+        } catch (e: RuntimeException) {
+            file.delete()
+            android.util.Log.w("MindNote", "Could not hand the attachment to a viewer", e)
+            showMapMessage("Could not open the attachment")
         }
     }
+
+    private fun attachmentEditInProgress(): Boolean {
+        if (attachmentEdit == null) return false
+        showMapMessage(if (attachmentEditorClosed) "MindNote is applying the edited attachment" else "Close the attachment in your editor to return its edits to MindNote")
+        return true
+    }
+
+    private fun attachmentDigest(file: File): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(TRANSFER_CHUNK_BYTES)
+            var remaining = MAX_ATTACHMENT_BYTES
+            while (true) {
+                val count = input.read(buffer)
+                if (count == -1) break
+                remaining -= count
+                if (remaining < 0) throw IOException("Attachments can be up to 32 MiB")
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest()
+    }
+
+    private fun clearAttachmentEdit() {
+        attachmentEdit = null
+        attachmentEditorClosed = false
+        applyingAttachmentEdit = false
+        if (!isDestroyed && webView.url?.substringBefore('#') == BUNDLED_URL) {
+            webView.evaluateJavascript("window.MindMap.clearNativeAttachmentEdit()", null)
+        }
+    }
+
+    private fun openAttachmentEditor(edit: AttachmentEdit) {
+        attachmentEdit = edit
+        attachmentEditorClosed = false
+        try {
+            val uri = attachmentUri(edit.file, edit.filename)
+            attachmentEditor.launch(attachmentIntent(Intent.ACTION_EDIT, uri, edit.filename, edit.mimeType, EDIT_GRANTS))
+        } catch (e: RuntimeException) {
+            clearAttachmentEdit()
+            edit.file.delete()
+            if (e !is ActivityNotFoundException) android.util.Log.w("MindNote", "Could not launch the attachment editor", e)
+            showMapMessage(if (e is ActivityNotFoundException) "No installed app can edit this attachment" else "Could not open the attachment for editing")
+        }
+    }
+
+    private fun applyAttachmentEdit() {
+        val edit = attachmentEdit ?: return
+        if (!attachmentEditorClosed || !bundledPageReady || applyingAttachmentEdit || isFinishing || isDestroyed) return
+        applyingAttachmentEdit = true
+        Thread {
+            try {
+                val uri = attachmentUri(edit.file, edit.filename)
+                revokeUriPermission(uri, EDIT_GRANTS)
+                val changed = !attachmentDigest(edit.file).contentEquals(edit.originalDigest)
+                if (changed) {
+                    transferToEditor(webView, edit.file.inputStream(), MAX_ATTACHMENT_BYTES,
+                        "Attachments can be up to 32 MiB", "appendNativeAttachmentEditChunk")
+                    val result = JSONObject(evaluateBundledJavascript(webView, "window.MindMap.finishNativeAttachmentEdit()"))
+                    if (result.has("error")) throw IOException(result.getString("error"))
+                    if (!result.optBoolean("updated")) throw IOException("The attachment could not be updated")
+                }
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    clearAttachmentEdit()
+                    edit.file.delete()
+                    showMapMessage(if (changed) "Attachment updated. Save the JMM to keep the changes." else "No changes were saved to the attachment")
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MindNote", "Could not apply the edited attachment", e)
+                runOnUiThread {
+                    if (isDestroyed) return@runOnUiThread
+                    clearAttachmentEdit()
+                    if (edit.file.isFile) offerEditedCopy(edit)
+                    else showMapMessage("The edited attachment is unavailable")
+                }
+            }
+        }.start()
+    }
+
+    private fun offerEditedCopy(edit: AttachmentEdit) {
+        if (isFinishing) return
+        AlertDialog.Builder(this)
+            .setTitle("Could not update the map attachment")
+            .setMessage("Save a separate copy to keep your edits.")
+            .setPositiveButton("Save a copy") { _, _ ->
+                if (preparingExport || pendingExport != null) return@setPositiveButton
+                preparingExport = true
+                Thread {
+                    var snapshot: File? = null
+                    val copy = runCatching {
+                        File.createTempFile("mindnote-", ".part", cacheDir).also { file ->
+                            snapshot = file
+                            edit.file.copyTo(file, overwrite = true)
+                        }
+                    }
+                    if (copy.isFailure) snapshot?.delete()
+                    runOnUiThread {
+                        preparingExport = false
+                        copy.onSuccess { file ->
+                            if (isFinishing || isDestroyed) file.delete() else launchSaveExport(file, edit.filename, edit.mimeType)
+                        }.onFailure { showMapMessage("Could not prepare the edited copy") }
+                    }
+                }.start()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun launchSaveExport(file: File, filename: String, mimeType: String) {
+        pendingExport = file
+        try {
+            createExport.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = mimeType
+                putExtra(Intent.EXTRA_TITLE, filename)
+            })
+        } catch (e: ActivityNotFoundException) {
+            pendingExport = null
+            file.delete()
+            showMapMessage("No document picker is available")
+        }
+    }
+
+    private fun prepareExport(view: WebView, script: String, destination: ExportDestination = ExportDestination.SAVE) {
+        if (preparingExport || pendingExport != null) return
+        if (pickingJmm || importingJmm || importingAttachment || fileCallback != null || attachmentEditInProgress()) return
+        preparingExport = true
+        Thread {
+            var snapshot: File? = null
+            try {
+                val payload = JSONObject(evaluateBundledJavascript(view, script))
+                val filename = payload.getString("filename")
+                val mimeType = payload.getString("mimeType")
+                val size = payload.getLong("size")
+                if (size !in 0L..MAX_JMM_BYTES.toLong()) throw IOException("File exceeds the size limit")
+                val file = if (destination == ExportDestination.SAVE) File.createTempFile("mindnote-", ".part", cacheDir)
+                    else newAttachmentCopy(filename, destination)
+                snapshot = file
+                file.outputStream().buffered().use { output ->
+                    var offset = 0L
+                    while (offset < size) {
+                        val result = evaluateBundledJavascript(view, "window.MindMap.readNativeExportChunk($offset)")
+                        val encoded = JSONTokener(result).nextValue() as? String ?: throw IOException("Missing file data")
+                        val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+                        if (bytes.size.toLong() != minOf(TRANSFER_CHUNK_BYTES.toLong(), size - offset)) {
+                            throw IOException("Incomplete file data")
+                        }
+                        output.write(bytes)
+                        offset += bytes.size
+                    }
+                }
+                evaluateBundledJavascript(view, "window.MindMap.clearNativeExport()")
+                val edit = if (destination == ExportDestination.EDIT) AttachmentEdit(file, filename, mimeType, attachmentDigest(file)) else null
+                runOnUiThread {
+                    preparingExport = false
+                    if (isFinishing || isDestroyed || view.url?.substringBefore('#') != BUNDLED_URL) {
+                        file.delete()
+                        return@runOnUiThread
+                    }
+                    when {
+                        edit != null -> openAttachmentEditor(edit)
+                        destination == ExportDestination.VIEW -> openAttachment(file, filename, mimeType)
+                        else -> launchSaveExport(file, filename, mimeType)
+                    }
+                }
+            } catch (e: Exception) {
+                snapshot?.delete()
+                runOnUiThread {
+                    preparingExport = false
+                    if (!isDestroyed && view.url?.substringBefore('#') == BUNDLED_URL) {
+                        view.evaluateJavascript("window.MindMap.clearNativeExport()", null)
+                        if (destination == ExportDestination.EDIT) clearAttachmentEdit()
+                    }
+                    android.util.Log.w("MindNote", "Could not prepare export", e)
+                    showMapMessage(if (destination == ExportDestination.SAVE) "Could not prepare the file" else "Could not open the attachment")
+                }
+            }
+        }.start()
+    }
+
+    override fun onDestroy() {
+        completeFileOpen(null)
+        super.onDestroy()
+    }
+
+    private fun showMapMessage(message: String) {
+        runOnUiThread {
+            if (!isDestroyed) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        }
+    }
+
 }

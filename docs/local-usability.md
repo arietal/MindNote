@@ -1,0 +1,47 @@
+# Local usability backlog
+
+The current priority is making the local editor dependable for daily use. Shared storage and collaboration can follow once that workflow is solid.
+
+## Editing and layout
+
+- [x] Keep existing and new ink visible over custom node-body backgrounds in the regular editor. Verify that ink also appears after leaving annotation mode and reopening a JMM.
+- [x] Keep the node menu's Pill shape, Share, and Background submenus above their parent, including near viewport edges.
+- [x] Pan the map while resizing an unrolled body near the bottom or right viewport edge. Keep the resize handle accessible as the body grows.
+- [x] Right-align newly inserted checked siblings on the left after the first layout pass, including when the second sibling has a different title width.
+- [x] Open the floating-node menu with a long press or right-click on empty canvas space or below the text in the body editor. Open the child and sibling menus with either gesture on `+` and `*`.
+
+## Formulas
+
+- [x] Show contextual help while typing or reopening a `FORMAT` formula. Explain supported format strings and show useful examples where the user is editing.
+- [x] Show the source formula when the user hovers over its evaluated value with a mouse or a hover-capable stylus.
+- [x] Make suggestions work for both function names and variables. Up and Down select a suggestion, and Enter accepts it while the list is active. Keep the existing Enter behavior within formulas and after a completed formula when the list is closed.
+
+## Attachments and document nodes
+
+- [x] Offer attachment nodes in the map's child, sibling, and floating-node menus. In the body editor, the toolbar uses the saved caret and the long-press menu uses the saved press location. Both create floating attachment nodes. Keep existing attachment chips readable and save embedded files in the JMM archive.
+- [x] Create image nodes from the map and body creation menus. Show a raster image preview in the node and use the usual node controls for selection, movement, resizing, naming, and shape. Existing inline images remain usable.
+- [ ] Add document previews for PDFs and other types that have a renderer. Document attachments can already be placed as a floating node or at the editor caret, with file actions available from MindNote.
+- [ ] Add **Crop image** to the image node's three-dot menu. Show the full original with four corner handles around the retained area and a translucent white wash over the excluded area. Keep the original file available and offer export of the cropped result.
+- [ ] Keep node ink out of image-only exports. Include the displayed image and its annotations in a PDF export of the node.
+- [ ] Show a **Move**, **Copy**, **Link**, or **Shadow** menu after a reparenting drop for all node types, including images, documents, and branches with descendants. Offer it at each drop zone. A title drop, including the visible full-screen title, puts the result in the note's branch. A sibling gap specifies the order. A body drop puts it on the body's canvas. Dismissing the menu leaves the source in place.
+- [ ] Make **Move** relocate the original, **Copy** create an independent node, **Link** create a reference that opens the source, and **Shadow** show a live view with the existing shadow border and its own local position and size.
+- [x] Put **Go to source** in existing shadow node menus and prevent direct shadow chains, including cycles in imported shadow references.
+- [ ] Offer **Move**, **Copy**, and **Link** when dropping a shadow. Keep live shadow references pointing directly to an original node and check for loops when placing nodes in a branch or body.
+- [ ] Decide how text flows around floating document nodes and how deliberate annotation overlays interact with text. Ordinary text must stay readable when objects are moved or resized.
+
+Attachments use the existing JMM asset storage and Android document picker. The map buttons add attachment nodes to the hierarchy. The body editor adds floating attachment nodes inside the note. Text flow around those nodes remains a design decision.
+
+## Canvas bodies and node appearance
+
+- [x] Give Canvas bodies an independent viewport. Drag blank space to pan and use the wheel to zoom. Keep the inner viewport in the local layout for that map.
+- [x] Add a **Text label** floating node with a hidden title. The rolled state shows roughly a line and a half of the body, and the node menu can show or edit its title later.
+- [x] Keep the existing frame shapes and offer an optional frame shadow. Save appearance in the map.
+- [x] Use aligned icons and labels in the node menu, its shape and share submenus, creation and insertion menus, attachment action popup, and the table cell menu.
+
+## Edges
+
+- [ ] Give connections and their labels a selectable, touch-friendly hit area. Store edge labels and appearance in the map.
+- [ ] Offer solid, dashed, dotted, and dash-dot strokes, with adjustable color, width, and taper.
+- [ ] Offer separately sized start and end markers, including open arrows, hollow triangles, hollow or filled diamonds, and circles.
+- [ ] Offer straight, automatic, and manually routed paths. Manual routes can be angular or use draggable spline points. Right-click or long-press the edge or a point to manage points.
+- [ ] Keep manual points relative to the endpoint nodes during reflow. Route automatic edges around unrelated nodes where possible, allowing crossings between edges.

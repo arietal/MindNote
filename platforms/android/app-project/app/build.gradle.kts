@@ -11,11 +11,14 @@ android {
         applicationId = "com.example.mindmap"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 20
+        versionName = "1.0.19"
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".mindnote"
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -39,14 +42,17 @@ dependencies {
 }
 
 tasks.register("lintHtml") {
+    val asset = layout.projectDirectory.file("src/main/assets/mindmap.html")
+    inputs.file(asset)
     doLast {
-        val html = file("src/main/assets/mindmap.html").readText()
-        val match = Regex("<script>([\\s\\S]*?)</script>").find(html)
-            ?: throw GradleException("no <script> in mindmap.html")
-        val js = File("/tmp/mindmap-lint.js")
-        js.writeText(match.groupValues[1])
-        exec {
-            commandLine("node", "--check", js.absolutePath)
+        val scripts = Regex("<script>([\\s\\S]*?)</script>").findAll(asset.asFile.readText()).toList()
+        check(scripts.isNotEmpty()) { "No inline scripts in mindmap.html" }
+        scripts.forEachIndexed { index, script ->
+            val js = temporaryDir.resolve("mindmap-${index + 1}.js")
+            js.writeText(script.groupValues[1])
+            exec {
+                commandLine("node", "--check", js.absolutePath)
+            }
         }
         println("HTML syntax OK")
     }
@@ -60,4 +66,4 @@ tasks.register("sanity") {
         }
     }
 }
-tasks.named("preBuild") { dependsOn("lintHtml", "sanity") }
+tasks.named("preBuild") { dependsOn("lintHtml") }

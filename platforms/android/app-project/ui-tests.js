@@ -1,14 +1,17 @@
 const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const { readFile } = require('node:fs/promises');
 const path = require('path');
+const { pathToFileURL } = require('url');
 
-const HTML = path.resolve('/tmp/mindmap-app/app/src/main/assets/mindmap.html');
+const MAP_URL = pathToFileURL(path.join(__dirname, 'app/src/main/assets/mindmap.html')).href;
 
 async function run() {
   const browser = await chromium.launch();
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  await page.goto('file://' + HTML);
+  await page.goto(MAP_URL);
   await page.waitForTimeout(500);
 
   const tests = [];
@@ -25,7 +28,676 @@ async function run() {
     if (!await page.$('.node .title')) throw new Error('no title');
   });
 
+  test('layout only animates notes whose positions change', async () => {
+    const layoutPage = await browser.newPage({ viewport: { width: 393, height: 873 }, isMobile: true, hasTouch: true });
+    try {
+      await layoutPage.goto(MAP_URL);
+      await layoutPage.evaluate(() => {
+        loadJsonData({
+          schemaVersion: 2,
+          name: 'Open note layout',
+          nodes: [
+            { id: 4000, titleHtml: 'Layout test', x: 200, y: 250 },
+            ...[1, 2, 3].map(i => ({
+              id: 4000 + i, parentId: 4000, titleHtml: 'Open note ' + i,
+              bodyHtml: '<p>A note with an open body.</p>', rolledUp: false,
+              x: 400, y: 250 + 150 * i, bodyW: 180, bodyH: 96, side: 'right'
+            }))
+          ]
+        });
+      });
+      await layoutPage.waitForTimeout(550);
+      await layoutPage.evaluate(() => layoutHierarchical(nodes[0]));
+      await layoutPage.waitForTimeout(350);
+      const positions = () => layoutPage.evaluate(() => nodes.map(n => {
+        const rect = n.el.getBoundingClientRect();
+        return [n.id, n.x, n.y, rect.left, rect.top];
+      }));
+      const before = await positions();
+      await layoutPage.evaluate(() => {
+        window.movingNotes = new Set();
+        content.addEventListener('transitionrun', event => {
+          if (!['transform', 'left', 'top'].includes(event.propertyName)) return;
+          const node = nodes.find(n => n.el === event.target);
+          if (node) window.movingNotes.add(node.id);
+        });
+        layoutHierarchical(nodes[0]);
+      });
+      assert.deepEqual(await positions(), before);
+      await layoutPage.waitForTimeout(350);
+      assert.deepEqual(await layoutPage.evaluate(() => [...window.movingNotes]), []);
+
+      await layoutPage.evaluate(() => {
+        const root = nodes[0];
+        const [, second, third] = root.children;
+        root.children.splice(1, 2, third, second);
+        layoutHierarchical(root);
+      });
+      await layoutPage.waitForTimeout(350);
+      const after = await positions();
+      assert.deepEqual(after.slice(0, 2), before.slice(0, 2));
+      assert.equal(after[2][2], before[3][2]);
+      assert.equal(after[3][2], before[2][2]);
+      assert.deepEqual(await layoutPage.evaluate(() => [...window.movingNotes].sort()), [4002, 4003]);
+    } finally {
+      await layoutPage.close();
+    }
+  });
+
   // === Selection & Buttons ===
+  test('selection preserves default and manually resized note bodies', async () => {
+    const mapPage = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    mapPage.setDefaultTimeout(6000);
+    try {
+      await mapPage.goto(MAP_URL);
+      await mapPage.waitForFunction(() => worldStack.length === 1);
+      await mapPage.evaluate(() => {
+        loadJsonData({
+          schemaVersion: 2,
+          name: 'Note sizes',
+          nodes: [
+            { id: 4010, titleHtml: 'Unrolled note', bodyHtml: '<p>A note with a default body size.</p>', rolledUp: false },
+            { id: 4011, parentId: 4010, titleHtml: 'Other note', side: 'right' }
+          ]
+        });
+        panToNodeInstant(nodes[0]);
+        canvas.scrollBy(80, 60);
+      });
+      const note = mapPage.locator('.node').filter({ hasText: 'Unrolled note' });
+      const title = note.locator('.title');
+      const otherTitle = mapPage.locator('.title').getByText('Other note', { exact: true });
+      const measureBody = () => note.locator('.body.open').evaluate(el => [el.offsetWidth, el.offsetHeight]);
+      const canvasView = () => mapPage.evaluate(() => [canvas.scrollLeft, canvas.scrollTop, pinchScale]);
+      const defaultSize = await measureBody();
+      const initialView = await canvasView();
+      await title.click();
+      await mapPage.waitForTimeout(400);
+      assert.deepEqual(await measureBody(), defaultSize);
+      assert.deepEqual(await canvasView(), initialView);
+
+      const handle = await note.locator('.resize').boundingBox();
+      const x = handle.x + handle.width / 2;
+      const y = handle.y + handle.height / 2;
+      await mapPage.mouse.move(x, y);
+      await mapPage.mouse.down();
+      await mapPage.mouse.move(x + 40, y + 35);
+      await mapPage.mouse.up();
+      const manualSize = [defaultSize[0] + 40, defaultSize[1] + 35];
+      assert.deepEqual(await measureBody(), manualSize);
+
+      await otherTitle.click();
+      await mapPage.waitForTimeout(400);
+      assert.deepEqual(await measureBody(), manualSize);
+      await title.click();
+      await mapPage.waitForTimeout(400);
+      assert.deepEqual(await measureBody(), manualSize);
+
+      const rollup = note.locator('.rollup');
+      await rollup.click();
+      await note.locator('.body.open').waitFor({ state: 'hidden' });
+      await rollup.click();
+      await mapPage.waitForFunction(() => {
+        const node = nodes.find(n => n.id === 4010);
+        const body = node.el.querySelector('.body.open');
+        return body && parseFloat(getComputedStyle(body).height) === node.bodyH;
+      });
+      assert.deepEqual(await measureBody(), manualSize);
+
+      await mapPage.evaluate(() => {
+        const { content } = MindMap.prepareJmmSave();
+        loadJsonData(JSON.parse(content));
+      });
+      assert.deepEqual(await measureBody(), manualSize);
+    } finally {
+      await mapPage.close();
+    }
+  });
+
+  test('keyboard navigation and node creation pan clipped selections into view', async () => {
+    const mapPage = await browser.newPage({ viewport: { width: 360, height: 320 } });
+    mapPage.setDefaultTimeout(5000);
+    try {
+      await mapPage.goto(MAP_URL);
+      await mapPage.waitForFunction(() => worldStack.length === 1);
+      await mapPage.evaluate(() => {
+        loadJsonData({
+          schemaVersion: 2,
+          name: 'Pan to selection',
+          nodes: [
+            { id: 4020, titleHtml: 'Root', x: 200, y: 200 },
+            { id: 4021, parentId: 4020, titleHtml: 'Right', side: 'right', x: 800, y: 200 },
+            { id: 4022, parentId: 4020, titleHtml: 'Nearby', side: 'right', x: 770, y: 260 },
+            { id: 4023, parentId: 4020, titleHtml: 'Below', side: 'right', x: 800, y: 900 }
+          ]
+        });
+        restoreJmmViewport({ zoom: 1.25, originX: 250, originY: 240, centerX: 250, centerY: 240 });
+      });
+      const view = () => mapPage.evaluate(() => [canvas.scrollLeft, canvas.scrollTop, pinchScale]);
+      const waitForVisibleSelection = id => mapPage.waitForFunction(id => {
+        if (!selected || selected.id !== id) return false;
+        const elements = [selected.el.querySelector('.titlebar'), document.getElementById('btnAddChild'),
+          document.getElementById('btnAddSibling')];
+        const viewport = canvas.getBoundingClientRect();
+        return elements.map(el => el.getBoundingClientRect()).filter(rect => rect.width && rect.height)
+          .every(rect => rect.left >= viewport.left && rect.right <= viewport.left + canvas.clientWidth
+            && rect.top >= viewport.top && rect.bottom <= viewport.top + canvas.clientHeight);
+      }, id);
+      await mapPage.keyboard.press('ArrowRight');
+      await waitForVisibleSelection(4020);
+      const before = await view();
+      await mapPage.keyboard.press('ArrowRight');
+      await waitForVisibleSelection(4021);
+      const right = await view();
+      assert.ok(right[0] > before[0]);
+      await mapPage.keyboard.press('ArrowDown');
+      await waitForVisibleSelection(4022);
+      assert.deepEqual(await view(), right);
+      await mapPage.keyboard.press('ArrowDown');
+      await waitForVisibleSelection(4023);
+      const below = await view();
+      assert.ok(below[1] > right[1]);
+      await mapPage.keyboard.press('ArrowLeft');
+      await waitForVisibleSelection(4020);
+      assert.equal((await view())[2], before[2]);
+
+      await mapPage.evaluate(() => {
+        loadJsonData({
+          schemaVersion: 2,
+          name: 'Node creation',
+          nodes: [{ id: 4030, titleHtml: 'A long root title for a narrow canvas' }]
+        });
+      });
+      await mapPage.keyboard.press('ArrowRight');
+      await waitForVisibleSelection(4030);
+      const beforeChild = await view();
+      await mapPage.keyboard.press('Tab');
+      const child = await mapPage.evaluate(() => selected.id);
+      assert.notEqual(child, 4030);
+      await waitForVisibleSelection(child);
+      const afterChild = await view();
+      assert.ok(afterChild[0] > beforeChild[0]);
+      for (let i = 0; i < 8; i++) await mapPage.keyboard.press('Enter');
+      const sibling = await mapPage.evaluate(() => selected.id);
+      assert.notEqual(sibling, child);
+      await waitForVisibleSelection(sibling);
+      const afterSibling = await view();
+      assert.ok(afterSibling[1] > afterChild[1]);
+      assert.equal(afterSibling[2], beforeChild[2]);
+    } finally {
+      await mapPage.close();
+    }
+  });
+
+  test('node submenus stack above their parent and close with it', async () => {
+    const mapPage = await browser.newPage({ viewport: { width: 470, height: 460 } });
+    try {
+      await mapPage.goto(MAP_URL);
+      await mapPage.waitForFunction(() => initComplete);
+      for (const [title, id] of [['Pill shape', 'shapeMenu'], ['Share', 'shareMenu'], ['Background', 'bgMenu']]) {
+        await mapPage.evaluate(() => { select(nodes[0]); panToNodeInstant(nodes[0]); });
+        await mapPage.waitForFunction(() => selected && !selected._justSelected);
+        await mapPage.locator('.node.selected .dots').click();
+        await mapPage.locator(`#menu button[title="${title}"]`).click();
+        if (id !== 'bgMenu') {
+          const aligned = await mapPage.locator(`#${id}`).evaluate(menu => {
+            const rows = [...menu.querySelectorAll('button')];
+            const positions = rows.map(button => button.querySelector('span').getBoundingClientRect().left);
+            return rows.every(button => button.querySelector('svg[aria-hidden]')) && new Set(positions).size === 1;
+          });
+          assert.ok(aligned, 'Menu icons and labels should align');
+        }
+        const state = await mapPage.locator(`#${id}`).evaluate(menu => {
+          const rect = menu.getBoundingClientRect();
+          return {
+            count: document.querySelectorAll('[data-node-submenu]').length,
+            inFront: Number(getComputedStyle(menu).zIndex) > Number(getComputedStyle(document.getElementById('menu')).zIndex),
+            fits: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+          };
+        });
+        assert.deepEqual(state, { count: 1, inFront: true, fits: true });
+        if (id === 'shapeMenu') {
+          await mapPage.locator('#shapeMenu').getByRole('button', { name: 'Ellipse' }).click();
+          assert.equal(await mapPage.evaluate(() => selected.pillShape), 'ellipse');
+        }
+        if (id === 'bgMenu') {
+          await mapPage.locator('#bgMenu button').first().click();
+          assert.equal(await mapPage.evaluate(() => selected.background.color), '#ffffff');
+        }
+        await mapPage.mouse.click(5, 410);
+        assert.equal(await mapPage.locator('#menu').isVisible(), false);
+        assert.equal(await mapPage.locator('[data-node-submenu]').count(), 0);
+      }
+    } finally {
+      await mapPage.close();
+    }
+  });
+
+  test('ink stays visible over a styled note while editing at map zoom and after JMM reopen', async () => {
+    const mapPage = await browser.newPage({ viewport: { width: 880, height: 640 } });
+    try {
+      await mapPage.goto(MAP_URL);
+      await mapPage.waitForFunction(() => initComplete);
+      await mapPage.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Ink', nodes: [
+          { id: 4150, titleHtml: 'Ink note', bodyHtml: '<p>Note text</p>', rolledUp: false, bodyW: 340, bodyH: 210, x: 400, y: 400 }
+        ] });
+        const note = nodes[0];
+        setBoardBackground(note, 'color', '#e3f2fd');
+        restoreJmmViewport({ zoom: 1.4, originX: 400, originY: 400, centerX: 570, centerY: 495 });
+        select(note);
+        openTiptapEditor(note, 'body');
+      });
+      await mapPage.locator('#editAnnotate').click();
+      await mapPage.waitForFunction(() => editorAnnotating && !editorMaximized && pinchScale === 1.4);
+      const layer = mapPage.locator('#inkOverlay');
+      const box = await layer.boundingBox();
+      const x = box.x + 50;
+      const y = box.y + 80;
+      assert.equal(await mapPage.evaluate(({ x, y }) => document.elementFromPoint(x, y).id, { x, y }), 'inkOverlay');
+      await mapPage.mouse.move(x, y);
+      await mapPage.mouse.down();
+      await mapPage.mouse.move(x + 95, y + 14, { steps: 10 });
+      await mapPage.mouse.up();
+      const painted = await mapPage.evaluate(() => {
+        const { x, y } = inkOverlay.pen.getBoundingClientRect();
+        const host = inkHost().getBoundingClientRect();
+        const stroke = inkOverlay.strokes[0];
+        return { painted: inkOverlay.penCtx.getImageData(0, 0, 180, 120).data.some((value, i) => i % 4 === 3 && value > 0),
+          x: stroke.pts[0][0], aligned: Math.abs(x - host.x) < 1 && Math.abs(y - host.y) < 1 };
+      });
+      assert.equal(painted.painted && painted.aligned, true);
+      assert.ok(Math.abs(painted.x - 50 / 1.4) < 2);
+      await mapPage.locator('#annText').click();
+      await mapPage.locator('#tbDone').click();
+      await mapPage.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.equal(await mapPage.locator('.node .body.open').evaluate(body => getComputedStyle(body).backgroundColor), 'rgb(227, 242, 253)');
+      assert.equal(await mapPage.locator('svg.body-ink polyline').count(), 1);
+      assert.equal(await mapPage.locator('svg.body-ink').isVisible(), true);
+    } finally {
+      await mapPage.close();
+    }
+  });
+
+  test('resizing a note at the bottom keeps panning while the handle stays in view', async () => {
+    const mapPage = await browser.newPage({ viewport: { width: 750, height: 470 } });
+    try {
+      await mapPage.goto(MAP_URL);
+      await mapPage.waitForFunction(() => initComplete);
+      await mapPage.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Resize at edge', nodes: [
+          { id: 4140, titleHtml: 'Root', x: 300, y: 200 },
+          { id: 4141, parentId: 4140, titleHtml: 'Resize note', x: 680, y: 690, bodyHtml: '<p>Resizable</p>',
+            rolledUp: false, bodyW: 220, bodyH: 140 }
+        ] });
+        const note = nodes[1];
+        select(note);
+        panToNodeInstant(note);
+        const rect = note.el.querySelector('.resize').getBoundingClientRect();
+        const bottom = canvas.getBoundingClientRect().top + canvas.clientHeight;
+        canvas.scrollTop -= bottom - rect.bottom - 42;
+      });
+      const handle = mapPage.locator('.node.selected .resize');
+      const box = await handle.boundingBox();
+      const before = await mapPage.evaluate(() => [canvas.scrollTop, selected.bodyH]);
+      const x = box.x + 12;
+      await mapPage.mouse.move(x, box.y + 12);
+      await mapPage.mouse.down();
+      await mapPage.mouse.move(x, 467, { steps: 4 });
+      await mapPage.waitForFunction(top => canvas.scrollTop > top + 45, before[0], { timeout: 5000 });
+      await mapPage.mouse.up();
+      const after = await mapPage.evaluate(() => [canvas.scrollTop, selected.bodyH]);
+      assert.ok(after[0] > before[0] + 45 && after[1] > before[1] + 65);
+      const resized = await handle.boundingBox();
+      assert.ok(resized.y >= 40 && resized.y + resized.height <= 472);
+    } finally {
+      await mapPage.close();
+    }
+  });
+
+  test('checked left siblings align as their pill widths grow', async () => {
+    const mapPage = await browser.newPage({ viewport: { width: 880, height: 640 } });
+    try {
+      await mapPage.goto(MAP_URL);
+      await mapPage.waitForFunction(() => initComplete);
+      await mapPage.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Left siblings', nodes: [
+          { id: 4130, titleHtml: 'Root' },
+          { id: 4131, parentId: 4130, side: 'left', titleHtml: 'Initial task', checkEnabled: true }
+        ] });
+        select(nodes[1]);
+        addSiblingOfType('normal');
+      });
+      await mapPage.waitForFunction(() => selected && !selected._justSelected);
+      await mapPage.locator('.node.selected .dots').click();
+      await mapPage.locator('#menu button[title="Enable checkbox"]').click();
+      await mapPage.waitForFunction(() => {
+        const { el } = selected;
+        return el.offsetWidth === parseInt(el.style.width) && !el.getAnimations().some(a => a.playState === 'running');
+      });
+      const edges = await mapPage.evaluate(() => nodes[0].children.map(n => n.el.getBoundingClientRect().right));
+      assert.ok(Math.abs(edges[0] - edges[1]) < 1, `Different right edges: ${edges.join(', ')}`);
+    } finally {
+      await mapPage.close();
+    }
+  });
+
+  test('dragging empty canvas pans with mouse and touch', async () => {
+    for (const touch of [false, true]) {
+      const mapPage = await browser.newPage({ viewport: { width: 720, height: 520 }, isMobile: touch, hasTouch: touch });
+      try {
+        await mapPage.goto(MAP_URL);
+        await mapPage.waitForFunction(() => initComplete);
+        await mapPage.evaluate(() => {
+          loadJsonData({
+            schemaVersion: 2,
+            name: 'Canvas drag',
+            nodes: [
+              { id: 4160, titleHtml: 'Root', x: 400, y: 400 },
+              { id: 4161, titleHtml: 'Floating note', x: 850, y: 780, isFloatingRoot: true },
+              { id: 4162, titleHtml: 'Distant note', x: 1700, y: 1300, isFloatingRoot: true }
+            ]
+          });
+          restoreJmmViewport({ zoom: 1.4, originX: 400, originY: 400, centerX: 850, centerY: 650 });
+          select(nodes[0]);
+        });
+        const read = () => mapPage.evaluate(() => ({
+          left: canvas.scrollLeft, top: canvas.scrollTop, zoom: pinchScale, selection: selected?.id ?? null,
+          positions: nodes.map(n => [n.x, n.y])
+        }));
+        const point = { x: 210, y: 320 };
+        const isBlank = () => mapPage.evaluate(({ x, y }) => [canvas, content].includes(document.elementFromPoint(x, y)), point);
+        assert.ok(await isBlank());
+        const before = await read();
+        const end = { x: point.x - 80, y: point.y - 60 };
+        if (touch) {
+          const session = await mapPage.context().newCDPSession(mapPage);
+          await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+          await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [end] });
+          await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } else {
+          await mapPage.mouse.move(point.x, point.y);
+          await mapPage.mouse.down();
+          await mapPage.mouse.move(end.x, end.y, { steps: 4 });
+          await mapPage.mouse.up();
+        }
+        assert.deepEqual(await read(), { ...before, left: before.left + 80, top: before.top + 60 });
+        assert.ok(await isBlank());
+        if (touch) await mapPage.touchscreen.tap(point.x, point.y);
+        else await mapPage.mouse.click(point.x, point.y);
+        assert.equal((await read()).selection, null);
+
+        if (!touch) {
+          await mapPage.evaluate(() => panToNodeInstant(nodes.find(n => n.id === 4161)));
+          const title = mapPage.locator('.title').filter({ hasText: 'Floating note' });
+          const box = await title.boundingBox();
+          const beforeNodeDrag = await read();
+          await mapPage.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await mapPage.mouse.down();
+          await mapPage.mouse.move(box.x + box.width / 2 + 42, box.y + box.height / 2 + 28, { steps: 4 });
+          await mapPage.mouse.up();
+          const afterNodeDrag = await read();
+          assert.equal(afterNodeDrag.left, beforeNodeDrag.left);
+          assert.equal(afterNodeDrag.top, beforeNodeDrag.top);
+          assert.deepEqual(afterNodeDrag.positions[1], [beforeNodeDrag.positions[1][0] + 30, beforeNodeDrag.positions[1][1] + 20]);
+        }
+      } finally {
+        await mapPage.close();
+      }
+    }
+  });
+
+  test('dragging the main root moves its branch with mouse and touch while the canvas stays put', async () => {
+    for (const touch of [false, true]) {
+      const mapPage = await browser.newPage({ viewport: { width: 820, height: 620 }, isMobile: touch, hasTouch: touch });
+      try {
+        await mapPage.goto(MAP_URL);
+        await mapPage.waitForFunction(() => initComplete);
+        await mapPage.evaluate(() => {
+          loadJsonData({ schemaVersion: 2, name: 'Drag main branch', nodes: [
+            { id: 4190, titleHtml: 'Main root', x: 400, y: 400, rolledUp: false, bodyW: 240, bodyH: 145, bodyHtml: '<p>Root note</p>' },
+            { id: 4191, parentId: 4190, titleHtml: 'Branch child', x: 680, y: 425 },
+            { id: 4192, parentId: 4190, titleHtml: 'Nested box', x: 20, y: 60, inBody: true, isNestedMapRoot: true },
+            { id: 4193, titleHtml: 'Independent root', x: 1200, y: 950 }
+          ] });
+          restoreJmmViewport({ zoom: 1.4, originX: 400, originY: 400, centerX: 580, centerY: 480 });
+          select(nodes[0]);
+        });
+        const read = () => mapPage.evaluate(() => ({
+          scroll: [canvas.scrollLeft, canvas.scrollTop], zoom: pinchScale, positions: nodes.map(n => [n.x, n.y])
+        }));
+        const title = mapPage.locator('.title').getByText('Main root', { exact: true });
+        const box = await title.boundingBox();
+        const start = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+        const end = { x: start.x - 56, y: start.y - 42 };
+        const before = await read();
+        if (touch) {
+          const session = await mapPage.context().newCDPSession(mapPage);
+          await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+          await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [end] });
+          await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } else {
+          await mapPage.mouse.move(start.x, start.y);
+          await mapPage.mouse.down();
+          await mapPage.mouse.move(end.x, end.y, { steps: 4 });
+          await mapPage.mouse.up();
+        }
+        const after = await read();
+        assert.deepEqual(after.scroll, before.scroll);
+        assert.equal(after.zoom, before.zoom);
+        assert.deepEqual(after.positions, before.positions.map(([x, y], i) => i < 2 ? [x - 40, y - 30] : [x, y]));
+
+        await mapPage.evaluate(() => layoutHierarchical(nodes[0]));
+        const reflowed = await read();
+        assert.deepEqual(reflowed.positions[0], after.positions[0]);
+        assert.deepEqual(reflowed.positions.slice(2), after.positions.slice(2));
+      } finally {
+        await mapPage.close();
+      }
+    }
+  });
+
+  test('scroll wheel zooms at the pointer and scrollable notes still scroll', async () => {
+    const mapPage = await browser.newPage({ viewport: { width: 720, height: 520 } });
+    try {
+      await mapPage.goto(MAP_URL);
+      await mapPage.waitForFunction(() => initComplete);
+      await mapPage.evaluate(() => {
+        loadJsonData({
+          schemaVersion: 2,
+          name: 'Wheel zoom',
+          nodes: [
+            { id: 4170, titleHtml: 'Root', x: 400, y: 400 },
+            { id: 4171, parentId: 4170, titleHtml: 'Scroll note', x: 600, y: 400, rolledUp: false,
+              bodyW: 220, bodyH: 110, bodyHtml: '<p>Scrollable note content</p>'.repeat(25) },
+            { id: 4172, parentId: 4170, titleHtml: 'Distant note', x: 1500, y: 1200 }
+          ]
+        });
+        select(nodes[0]);
+      });
+      const pointer = { x: 245, y: 270 };
+      const read = () => mapPage.evaluate(({ x, y }) => {
+        const rect = content.getBoundingClientRect();
+        return { zoom: pinchScale, selection: selected?.id, x: (x - rect.left) / pinchScale,
+          y: (y - rect.top) / pinchScale };
+      }, pointer);
+      const before = await read();
+      await mapPage.mouse.move(pointer.x, pointer.y);
+      await mapPage.mouse.wheel(0, -100);
+      await mapPage.waitForFunction(zoom => pinchScale > zoom, before.zoom);
+      const zoomedIn = await read();
+      assert.equal(zoomedIn.selection, before.selection);
+      assert.ok(Math.abs(zoomedIn.x - before.x) < 1 && Math.abs(zoomedIn.y - before.y) < 1);
+      await mapPage.mouse.wheel(0, 200);
+      await mapPage.waitForFunction(zoom => pinchScale < zoom, before.zoom);
+      const zoomedOut = await read();
+      assert.ok(Math.abs(zoomedOut.x - before.x) < 2 && Math.abs(zoomedOut.y - before.y) < 2);
+
+      const savedView = await mapPage.evaluate(() => readJmmViewport());
+      await mapPage.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.equal((await read()).zoom, savedView.zoom);
+
+      await mapPage.evaluate(() => {
+        const note = nodes.find(n => n.id === 4171);
+        select(note);
+        panToNodeInstant(note);
+      });
+      const preview = mapPage.locator('.node').filter({ hasText: 'Scroll note' }).locator('.live-preview');
+      const box = await preview.boundingBox();
+      await mapPage.mouse.move(box.x + 20, box.y + 20);
+      await mapPage.mouse.wheel(0, 60);
+      await mapPage.waitForFunction(() => nodes.find(n => n.id === 4171).el.querySelector('.live-preview').scrollTop > 0, null, { timeout: 5000 });
+      assert.equal((await read()).zoom, savedView.zoom);
+    } finally {
+      await mapPage.close();
+    }
+  });
+
+  test('Tab selects the new child in the current shadow branch at zoom', async () => {
+    const mapPage = await browser.newPage({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true });
+    try {
+      await mapPage.goto(MAP_URL);
+      await mapPage.waitForFunction(() => initComplete);
+      const shadowParentId = await mapPage.evaluate(() => {
+        loadJsonData({
+          schemaVersion: 2,
+          name: 'Query shadows',
+          nodes: [
+            { id: 4050, titleHtml: 'Root' },
+            { id: 4051, parentId: 4050, titleHtml: 'Review report', context: 'work' },
+            { id: 4052, parentId: 4051, titleHtml: 'Description' },
+            { id: 4053, parentId: 4050, titleHtml: 'Query: work tasks', side: 'left', query: 'context:work', shadowView: true }
+          ]
+        });
+        const parent = nodes.find(n => n._isShadow && n._sourceId === 4052);
+        restoreJmmViewport({
+          zoom: 1.5, originX: parent.x, originY: parent.y,
+          centerX: parent.x + nodeW(parent) / 2, centerY: parent.y + nodeH(parent) / 2
+        });
+        selectAndPan(parent);
+        return parent.id;
+      });
+      await mapPage.keyboard.press('Tab');
+      const inserted = await mapPage.evaluate(() => ({
+        id: selected.id, parent: selected.parent?.id, source: selected._source?.id,
+        sourceParent: selected._source?.parent?.id, side: selected.side
+      }));
+      assert.equal(inserted.parent, shadowParentId);
+      assert.equal(inserted.sourceParent, 4052);
+      assert.equal(inserted.side, 'left');
+      await mapPage.waitForFunction(id => {
+        if (selected?.id !== id) return false;
+        const elements = [selected.el.querySelector('.titlebar'), document.getElementById('btnAddChild'),
+          document.getElementById('btnAddSibling')];
+        const viewport = canvas.getBoundingClientRect();
+        return elements.map(el => el.getBoundingClientRect()).every(rect => rect.width && rect.height
+          && rect.left >= viewport.left && rect.right <= viewport.left + canvas.clientWidth
+          && rect.top >= viewport.top && rect.bottom <= viewport.top + canvas.clientHeight);
+      }, inserted.id);
+      assert.equal(await mapPage.evaluate(() => pinchScale), 1.5);
+      await mapPage.keyboard.press('Control+z');
+      assert.equal(await mapPage.evaluate(() => selected.id), shadowParentId);
+      assert.equal(await mapPage.evaluate(ids => nodes.some(n => ids.includes(n.id)), [inserted.id, inserted.source]), false);
+      await mapPage.keyboard.press('Control+Shift+z');
+      assert.equal(await mapPage.evaluate(() => selected.id), inserted.id);
+      await mapPage.keyboard.press('Tab');
+      assert.equal(await mapPage.evaluate(() => selected.parent?.id), inserted.id);
+    } finally {
+      await mapPage.close();
+    }
+  });
+
+  test('Enter selects the new sibling in the source or the current shadow view', async () => {
+    const mapPage = await browser.newPage({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true });
+    const selectNode = id => mapPage.evaluate(id => selectAndPan(nodes.find(n => n.id === id)), id);
+    try {
+      await mapPage.goto(MAP_URL);
+      await mapPage.waitForFunction(() => initComplete);
+      const views = await mapPage.evaluate(() => {
+        loadJsonData({
+          schemaVersion: 2,
+          name: 'Sibling selection in query views',
+          nodes: [
+            { id: 4060, titleHtml: 'Root' },
+            { id: 4061, parentId: 4060, titleHtml: 'Review report', context: 'work' },
+            { id: 4062, parentId: 4061, titleHtml: 'Description' },
+            { id: 4063, parentId: 4061, titleHtml: 'Details' },
+            { id: 4064, parentId: 4060, titleHtml: 'Today', side: 'left' },
+            { id: 4065, parentId: 4060, titleHtml: 'Left work view', side: 'left', query: 'context:work', shadowView: true },
+            { id: 4066, parentId: 4060, titleHtml: 'Right work view', query: 'context:work', shadowView: true },
+            { id: 4067, parentId: 4060, titleHtml: 'Sibling template' },
+            { id: 4068, parentId: 4060, titleHtml: 'Sibling results', side: 'left', query: 'title:sibling', shadowView: true }
+          ]
+        });
+        return {
+          description: nodes.find(n => n._sourceId === 4062 && n.side === 'left').id,
+          report: nodes.find(n => n._sourceId === 4061 && n.side === 'left').id,
+          template: nodes.find(n => n._sourceId === 4067 && n.parent.id === 4068).id
+        };
+      });
+      await selectNode(4064);
+      await mapPage.keyboard.press('Enter');
+      assert.deepEqual(await mapPage.evaluate(() => [
+        selected.side, selected.parent.children[selected.parent.children.indexOf(selected) - 1].id
+      ]), ['left', 4064]);
+
+      await selectNode(views.description);
+      await mapPage.evaluate(() => {
+        restoreJmmViewport({
+          zoom: 1.5, originX: selected.x, originY: selected.y,
+          centerX: selected.x + nodeW(selected) / 2, centerY: selected.y + nodeH(selected) / 2
+        });
+      });
+      await mapPage.keyboard.press('Enter');
+      const inserted = await mapPage.evaluate(() => {
+        const source = selected._source;
+        return {
+          id: selected.id, sourceId: source.id, side: selected.side,
+          sourceOrder: source.parent.children.map(n => n.id),
+          mirroredOrders: nodes.filter(n => n._source === source.parent).map(n => ({
+            side: n.side, order: n.children.map(child => child._sourceId)
+          }))
+        };
+      });
+      assert.equal(inserted.side, 'left');
+      assert.deepEqual(inserted.sourceOrder, [4062, inserted.sourceId, 4063]);
+      assert.deepEqual(inserted.mirroredOrders, ['left', 'right'].map(side => ({
+        side, order: [4062, inserted.sourceId, 4063]
+      })));
+      await mapPage.waitForFunction(id => {
+        if (selected?.id !== id) return false;
+        const title = selected.el.querySelector('.titlebar').getBoundingClientRect();
+        const viewport = canvas.getBoundingClientRect();
+        return title.left >= viewport.left && title.right <= viewport.left + canvas.clientWidth
+          && title.top >= viewport.top && title.bottom <= viewport.top + canvas.clientHeight;
+      }, inserted.id);
+      assert.equal(await mapPage.evaluate(() => pinchScale), 1.5);
+      await mapPage.keyboard.press('Control+z');
+      assert.equal(await mapPage.evaluate(id => nodes.some(n => n.id === id || n._sourceId === id), inserted.sourceId), false);
+      await mapPage.keyboard.press('Control+Shift+z');
+      assert.equal(await mapPage.evaluate(() => selected.id), inserted.id);
+
+      await selectNode(views.report);
+      await mapPage.keyboard.press('Enter');
+      assert.deepEqual(await mapPage.evaluate(() => [
+        !!selected._isShadow, selected.parent.id, selected.parent.children[selected.parent.children.indexOf(selected) - 1].id
+      ]), [false, 4060, 4061]);
+
+      await selectNode(views.template);
+      await mapPage.keyboard.press('Enter');
+      const projected = await mapPage.evaluate(() => ({
+        view: selected.parent.id, source: selected._source?.id
+      }));
+      assert.equal(projected.view, 4068);
+      assert.ok(projected.source);
+      await mapPage.keyboard.press('Control+z');
+      assert.equal(await mapPage.evaluate(() => selected.id), 4068);
+      await mapPage.keyboard.press('Control+Shift+z');
+      assert.equal(await mapPage.evaluate(() => selected._source?.id), projected.source);
+    } finally {
+      await mapPage.close();
+    }
+  });
+
   test('select shows add buttons', async () => {
     await page.click('.node');
     await page.waitForTimeout(200);
@@ -207,6 +879,149 @@ async function run() {
   });
 
   // === Table Formulas ===
+  test('table cell menu edits rows, columns, and background on touch', async () => {
+    const tablePage = await browser.newPage({ viewport: { width: 393, height: 873 }, isMobile: true, hasTouch: true });
+    tablePage.setDefaultTimeout(6000);
+    try {
+      await tablePage.goto(MAP_URL);
+      for (const typed of [false, true]) {
+        await tablePage.evaluate(typed => {
+          const node = {
+            id: 700, titleHtml: 'Budget table', rolledUp: false, bodyW: 345, bodyH: 210,
+            bodyHtml: '<p>Budget detail</p><table><thead><tr><th>Task</th><th>Qty</th><th>Owner</th></tr></thead>'
+              + '<tbody><tr><td>Alpha</td><td data-formula="=SUM(3,5)">8</td><td>Dev</td></tr>'
+              + '<tr><td>Beta</td><td>4</td><td>QA</td></tr></tbody></table>'
+          };
+          if (typed) {
+            node.tableSchema = [{ name: 'Task', type: 'text' }, { name: 'Qty', type: 'number' }, { name: 'Owner', type: 'text' }];
+            node.tableRows = [{ Task: 'Alpha', Qty: 8, Owner: 'Dev' }, { Task: 'Beta', Qty: 4, Owner: 'QA' }];
+          }
+          loadJsonData({ schemaVersion: 2, name: 'Table cell test', nodes: [node] });
+          select(nodes[0]);
+          openTiptapEditor(nodes[0], 'body');
+        }, typed);
+        if (typed) await tablePage.getByRole('button', { name: 'Maximize', exact: true }).tap();
+        const editor = tablePage.locator('.ProseMirror[contenteditable="true"]');
+        const table = editor.locator('table');
+        const cell = label => table.getByText(label, { exact: true });
+        const contents = () => table.evaluate(el => [...el.rows].map(row => [...row.cells].map(td => td.textContent.trim())));
+        const action = async (target, label) => {
+          await cell(target).tap({ position: { x: 8, y: 14 } });
+          await tablePage.getByRole('button', { name: 'Table cell actions' }).tap();
+          await tablePage.getByRole('menuitem', { name: label, exact: true }).tap();
+        };
+
+        await action('Alpha', 'Change cell background color');
+        await tablePage.locator('#colorPickerMenu [data-color="#43a047"]').tap();
+        assert.equal(await cell('Alpha').evaluate(el => el.style.backgroundColor), 'rgb(67, 160, 71)');
+        assert.equal(await cell('Beta').evaluate(el => el.style.backgroundColor), '');
+        await action('Alpha', 'Insert column after');
+        const inserted = await contents();
+        assert.equal(inserted[1].length, 4);
+        assert.deepEqual(inserted[1], ['Alpha', '', '8', 'Dev']);
+        await action('Owner', 'Delete column');
+        assert.deepEqual((await contents())[1], ['Alpha', '', '8']);
+        await action('Alpha', 'Insert row before');
+        assert.ok((await contents())[1].every(value => value === ''));
+        assert.equal((await contents())[2][0], 'Alpha');
+        await action('Alpha', 'Insert row after');
+        assert.ok((await contents())[3].every(value => value === ''));
+        assert.equal((await contents())[4][0], 'Beta');
+        await action('Beta', 'Delete row');
+        assert.equal((await contents()).length, 4);
+        assert.equal(await cell('Beta').count(), 0);
+        assert.equal(await table.getByText('8', { exact: true }).evaluate(el => el.closest('td').dataset.formula), '=SUM(3,5)');
+
+        await tablePage.getByRole('button', { name: 'Done', exact: true }).tap();
+        const saved = await tablePage.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+        assert.doesNotMatch(saved.nodes[0].bodyHtml, /tableCellActions|tableCellMenu/);
+        assert.match(saved.nodes[0].bodyHtml, /background-color: rgb\(67, 160, 71\)/);
+        if (typed) {
+          assert.equal(saved.nodes[0].tableSchema.length, 3);
+          assert.equal(saved.nodes[0].tableSchema[1].name, 'Column 4');
+          assert.equal(saved.nodes[0].tableRows.length, 3);
+          assert.equal(saved.nodes[0].tableRows[1].Qty, 8);
+        }
+        await tablePage.evaluate(data => loadJsonData(data), saved);
+        assert.equal(await tablePage.locator('.node .body-content table').getByText('Alpha', { exact: true })
+          .evaluate(el => el.closest('td').style.backgroundColor), 'rgb(67, 160, 71)');
+        assert.equal(await tablePage.getByRole('button', { name: 'Table cell actions' }).count(), 0);
+      }
+    } finally {
+      await tablePage.close();
+    }
+  });
+
+  test('columns inserted before and after stay usable on narrow touch screens', async () => {
+    const tablePage = await browser.newPage({ viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true });
+    tablePage.setDefaultTimeout(6000);
+    try {
+      await tablePage.goto(MAP_URL);
+      await tablePage.evaluate(() => {
+        loadJsonData({
+          schemaVersion: 2,
+          nodes: [{
+            id: 700, titleHtml: 'Compact table', rolledUp: false, bodyW: 200, bodyH: 155,
+            bodyHtml: '<table style="table-layout:fixed;width:170px"><colgroup>'
+              + '<col style="width:85px"><col style="width:85px"></colgroup>'
+              + '<tbody><tr><td>First</td><td>Second</td></tr><tr><td>A</td><td>B</td></tr></tbody></table>'
+          }]
+        });
+        select(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      const editor = tablePage.locator('.ProseMirror[contenteditable="true"]');
+      const table = editor.locator('table');
+      const widths = () => table.evaluate(el => [...el.rows[0].cells].map(cell => cell.offsetWidth));
+      const insert = async (side, text) => {
+        await table.getByText('Second', { exact: true }).tap({ position: { x: 8, y: 14 } });
+        await tablePage.getByRole('button', { name: 'Table cell actions' }).tap();
+        await tablePage.getByRole('menuitem', { name: 'Insert column ' + side, exact: true }).tap();
+        await tablePage.keyboard.type(text);
+      };
+      const originalWidths = await widths();
+      await insert('after', 'column3');
+      const third = table.getByText('column3', { exact: true });
+      const details = await third.evaluate(cell => {
+        const scroller = cell.closest('.body-content');
+        const range = document.createRange();
+        range.selectNodeContents(cell.firstChild);
+        const lines = new Set([...range.getClientRects()].map(rect => rect.top));
+        return {
+          width: cell.offsetWidth,
+          index: cell.cellIndex,
+          lines: lines.size,
+          border: getComputedStyle(cell).borderRightStyle,
+          visible: cell.getBoundingClientRect().right <= scroller.getBoundingClientRect().right
+        };
+      });
+      assert.equal(details.index, 2);
+      assert.ok(details.width >= 80);
+      assert.equal(details.lines, 1);
+      assert.equal(details.border, 'solid');
+      assert.ok(details.visible);
+      assert.deepEqual((await widths()).slice(0, 2), originalWidths);
+
+      await insert('before', 'new');
+      assert.deepEqual(await table.evaluate(el => [...el.rows].map(row => [...row.cells].map(cell => cell.textContent))), [
+        ['First', 'new', 'Second', 'column3'],
+        ['A', '', 'B', '']
+      ]);
+      assert.ok((await widths())[1] >= 80);
+      await tablePage.getByRole('button', { name: 'Done', exact: true }).tap();
+      const saved = await tablePage.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+      await tablePage.evaluate(data => loadJsonData(data), saved);
+      const restored = tablePage.locator('.body-content table');
+      assert.deepEqual(await restored.evaluate(el => [...el.rows[0].cells].map(cell => cell.textContent)), [
+        'First', 'new', 'Second', 'column3'
+      ]);
+      assert.ok(await restored.getByText('column3', { exact: true }).evaluate(cell => cell.offsetWidth) >= 80);
+      assert.equal(await tablePage.locator('.node').evaluate(el => el.offsetWidth), 200);
+    } finally {
+      await tablePage.close();
+    }
+  });
+
   test('table formula restores on edit', async () => {
     const r = await page.evaluate(() => {
       const n = nodes[0];
@@ -242,7 +1057,1304 @@ async function run() {
     if (!r || !r.includes('SUM')) throw new Error('formula not stored');
   });
 
+  // === JMM Import ===
+  test('toolbar Left arrow opens the JMM picker from the main map on touch', async () => {
+    const mapPage = await browser.newPage({
+      viewport: { width: 412, height: 915 },
+      isMobile: true,
+      hasTouch: true
+    });
+    mapPage.setDefaultTimeout(5000);
+    try {
+      await mapPage.goto(MAP_URL);
+      await mapPage.evaluate(() => loadJsonData({
+        schemaVersion: 2,
+        name: 'Picker check',
+        nodes: [{ id: 4100, titleHtml: 'Picker check', bodyHtml: '<p>Tap this preview</p>', rolledUp: false }]
+      }));
+      const back = mapPage.locator('#tbBack');
+      const preview = mapPage.locator('.live-preview .ProseMirror');
+      await preview.tap();
+      assert.equal(await preview.getAttribute('contenteditable'), 'false');
+
+      const chooseJmm = async () => {
+        const chooser = mapPage.waitForEvent('filechooser');
+        await back.tap();
+        const opened = await chooser;
+        assert.match(await opened.element().getAttribute('accept'), /\.jmm/);
+        await opened.setFiles([]);
+      };
+      await chooseJmm();
+
+      let unexpectedPicker = false;
+      const recordPicker = () => { unexpectedPicker = true; };
+      mapPage.on('filechooser', recordPicker);
+      await mapPage.evaluate(() => openTiptapEditor(nodes[0], 'body'));
+      await back.tap();
+      await mapPage.waitForFunction(() => !tiptapEditor && !editingNode);
+      assert.equal(unexpectedPicker, false);
+
+      await mapPage.evaluate(() => select(nodes[0]));
+      await mapPage.getByRole('button', { name: 'Maximize', exact: true }).tap();
+      await mapPage.locator('#maxOverlay.open').waitFor();
+      await back.tap();
+      await mapPage.waitForFunction(() => !editorMaximized && !editingNode);
+      assert.equal(unexpectedPicker, false);
+
+      await mapPage.evaluate(() => MindMap.setMode('annotate'));
+      await back.tap();
+      await mapPage.waitForFunction(() => mode === 'select');
+      assert.equal(unexpectedPicker, false);
+      mapPage.off('filechooser', recordPicker);
+      await chooseJmm();
+    } finally {
+      await mapPage.close();
+    }
+  });
+
+  test('JMM import keeps rich text, formulas and ink while removing active markup', async () => {
+    const imported = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+    imported.setDefaultTimeout(5000);
+    try {
+      await imported.goto(MAP_URL);
+      const data = {
+        name: 'Imported notes',
+        mapInk: [{ points: [{ x: 10, y: 12 }, { x: 20, y: 22 }], style: { color: '#333' } }],
+        nodes: [
+          {
+            id: 101, name: 'base', titleHtml: '<strong onclick="discard">Imported root</strong>',
+            rolledUp: false,
+            bodyHtml: '<svg class="body-ink" width="100" height="90"><polyline points="10,10 20,20" stroke="#123456" stroke-width="3" stroke-opacity="0.4" data-tool="hi"/><foreignObject>Discard</foreignObject></svg>'
+              + '<p style="color:red;position:fixed"><em>Styled note</em> <a href="https://example.com">Public link</a> <a href="data:text/plain,discard">Unsupported link</a> [[base|Map link]]</p>'
+              + '<p><span class="formula-value" data-formula="=SUM(1,3)" data-formula-value="99">99</span></p>'
+              + '<table><tr><td data-formula="=SUM(2,3)" style="width:120px">5</td></tr></table>'
+          },
+          { id: 102, parentId: 101, text: '=IF(SUM(1,3)>3, "yes", "no")' }
+        ]
+      };
+      const picker = imported.waitForEvent('filechooser');
+      await imported.locator('#tbBack').click();
+      await (await picker).setFiles({
+        name: 'notes.jmm', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data))
+      });
+      const root = imported.locator('.node').filter({ hasText: 'Imported root' });
+      const title = root.locator('.title strong');
+      await title.waitFor();
+      if (await title.getAttribute('onclick') !== null) throw new Error('import kept an event handler');
+      const body = root.locator('.body-content');
+      if (await body.locator('em').innerText() !== 'Styled note') throw new Error('formatting was lost');
+      const styled = await body.locator('p').first().evaluate(p => [p.style.color, p.style.position]);
+      if (styled[0] !== 'red' || styled[1]) throw new Error('unexpected imported style: ' + styled.join(','));
+      const link = body.getByRole('link', { name: 'Public link' });
+      if (await link.getAttribute('href') !== 'https://example.com') throw new Error('safe link was lost');
+      if (await body.getByText('Unsupported link').getAttribute('href') !== null) throw new Error('unsupported URL was kept');
+      if (await body.locator('foreignObject').count()) throw new Error('non-ink SVG content was kept');
+      if (await body.locator('.wiki-link').innerText() !== 'Map link') throw new Error('wiki link was lost');
+      if (await body.locator('.formula-value').first().innerText() !== '4') throw new Error('stale formula value was kept');
+      if (await body.locator('td').getAttribute('data-formula') !== '=SUM(2,3)') throw new Error('table formula was lost');
+      if (await imported.locator('.node .title').nth(1).innerText() !== 'yes') throw new Error('title formula was lost');
+      if (await imported.locator('#mapInkLayer polyline').count() !== 1) throw new Error('map ink was lost');
+
+      const strokes = await imported.evaluate(() => {
+        const n = nodes[0];
+        openTiptapEditor(n, 'body');
+        const ink = loadInk(n);
+        closeTiptapEditor();
+        const saved = document.createElement('template');
+        saved.innerHTML = n.bodyHtml;
+        return { before: ink[0]?.pts, saved: saved.content.querySelectorAll('svg.body-ink polyline').length };
+      });
+      if (String(strokes.before) !== '10,10,20,20' || strokes.saved !== 1) throw new Error('ink changed during editing');
+    } finally {
+      await imported.close();
+    }
+  });
+
+  test('invalid JMM leaves the open map intact', async () => {
+    const imported = await browser.newPage();
+    try {
+      await imported.goto(MAP_URL);
+      const result = await imported.evaluate(() => {
+        const before = nodes.slice();
+        let rejected = false;
+        try {
+          loadJsonData({ schemaVersion: 2, nodes: [{ id: 1, parent: 2 }, { id: 2, parent: 1 }] });
+        } catch {
+          rejected = true;
+        }
+        return rejected && before.length === nodes.length && before.every((node, i) => node === nodes[i]);
+      });
+      if (!result) throw new Error('rejected import changed the open map');
+    } finally {
+      await imported.close();
+    }
+  });
+
+  test('Save JMM shares content and restores per-client layout by document UUID', async () => {
+    const localClient = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+    const source = await localClient.newPage();
+    const reopened = await localClient.newPage();
+    const otherClient = await browser.newPage({ viewport: { width: 393, height: 873 }, isMobile: true, hasTouch: true });
+    source.setDefaultTimeout(5000);
+    reopened.setDefaultTimeout(5000);
+    otherClient.setDefaultTimeout(5000);
+    try {
+      await source.goto(MAP_URL);
+      const outline = await source.evaluate(() => {
+        loadJsonData({
+          schemaVersion: 2,
+          name: 'Research notes',
+          background: { color: '#e0f2f1', pattern: 'radial-gradient(circle, #ccc 1px, transparent 1px)' },
+          nodes: [
+            {
+              id: 301, titleHtml: '<strong>Research</strong>', type: 'board',
+              x: 0, y: 0, boardW: 185.5, boardH: 92
+            },
+            { id: 740, parentId: 301, titleHtml: '=SUM(2,3)', x: 386.25, y: 227 },
+            {
+              id: 510, parentId: 301, titleHtml: '<strong>Notebook</strong>', rolledUp: false,
+              x: 245, y: 380.5, bodyW: 254, bodyH: 120,
+              background: { type: 'both', color: '#e3f2fd', pattern: 'linear-gradient(90deg, #ccc, transparent)' },
+              bodyHtml: '<svg class="body-ink" width="100" height="90"><polyline points="10,10 20,20" stroke="#123456" stroke-width="3" stroke-opacity="0.4" data-tool="hi"/></svg><p><em>Existing note</em></p>'
+            },
+            { id: 990, parentId: 510, titleHtml: 'Nested canvas', x: 22.5, y: 48, bodyType: 'canvas', inBody: true, isNestedMapRoot: true }
+          ]
+        });
+        const board = nodes.find(n => n.id === 301);
+        const stroke = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+        stroke._pts = [[10, 1], [20, 5], [30, 6]];
+        stroke._widths = [0.2, 0.8, 0.4];
+        stroke.dataset.anchor = board.id;
+        stroke.dataset.color = '#663399';
+        stroke.dataset.baseWidth = 4;
+        stroke.setAttribute('stroke-opacity', '0.4');
+        ensureLayer(board).appendChild(stroke);
+        updateStroke(stroke);
+        MindMap.addMapStroke([{ x: 4, y: 6 }, { x: 9, y: 11 }], { color: '#123456', width: 2, opacity: 0.5 });
+
+        openTiptapEditor(nodes.find(n => n.id === 510), 'body');
+        tiptapEditor.commands.insertContent('<p><strong>Pending edit</strong> <span class="formula-editing" data-formula="=SUM(1,1)">=SUM(2,3)</span></p>');
+        return stroke.getAttribute('points');
+      });
+
+      const downloading = source.waitForEvent('download');
+      await source.getByRole('button', { name: 'Save JMM' }).click();
+      const download = await downloading;
+      assert.equal(download.suggestedFilename(), 'Research notes.jmm');
+      const bytes = await readFile(await download.path());
+      assert.deepEqual([...bytes.subarray(0, 4)], [0x50, 0x4b, 3, 4]);
+      const saved = await source.evaluate(bytes => {
+        const entries = fflate.unzipSync(Uint8Array.from(bytes));
+        return JSON.parse(fflate.strFromU8(entries['map.json']));
+      }, [...bytes]);
+      const idAndParent = [[301, null], [740, 301], [510, 301], [990, 510]];
+      const positions = [[0, 0], [386.25, 227], [245, 380.5], [22.5, 48]];
+      const boardSize = [185.5, 92];
+      assert.deepEqual(saved.nodes.map(n => [n.id, n.parentId]), idAndParent);
+      assert.match(saved.documentId, /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+      for (const node of saved.nodes) {
+        for (const key of ['x', 'y', 'rolledUp', 'folded', 'side', 'layoutMode', 'bodyW', 'bodyH', 'boardW', 'boardH', 'currentPage']) {
+          assert.ok(!(key in node), `shared node ${node.id} includes local layout key ${key}`);
+        }
+      }
+      assert.equal(saved.background.color, '#e0f2f1');
+      assert.equal(saved.nodes[2].background.color, '#e3f2fd');
+      assert.equal(saved.nodes[2].bodyHtml.match(/class="body-ink"/g).length, 1);
+      assert.match(saved.nodes[2].bodyHtml, /<strong>Pending edit<\/strong>/);
+      assert.match(saved.nodes[2].bodyHtml, /data-formula="=SUM\(2,3\)"/);
+      assert.deepEqual(saved.nodes[0].boardInk[0].pressure, [0.2, 0.8, 0.4]);
+
+      await reopened.goto(MAP_URL);
+      const picker = reopened.waitForEvent('filechooser');
+      await reopened.locator('#tbBack').click();
+      await (await picker).setFiles({
+        name: download.suggestedFilename(),
+        mimeType: 'application/vnd.mindmap.jmm',
+        buffer: bytes
+      });
+      await reopened.locator('.node .title').getByText('Notebook', { exact: true }).waitFor();
+      const restored = await reopened.evaluate(() => {
+        const board = nodes.find(n => n.id === 301);
+        const formula = nodes.find(n => n.id === 740);
+        const note = nodes.find(n => n.id === 510);
+        const nested = nodes.find(n => n.id === 990);
+        return {
+          idAndParent: nodes.map(n => [n.id, n.parent?.id ?? null]),
+          positions: nodes.map(n => [n.x, n.y]),
+          boardSize: [board.boardW, board.boardH],
+          noteLayout: [note.rolledUp, note.bodyW, note.bodyH],
+          titleFormula: formula.titleHtml,
+          titleValue: formula.el.querySelector('.title').textContent,
+          richTitle: note.el.querySelector('.title strong').textContent,
+          richBody: note.el.querySelector('.body-content strong').textContent,
+          inlineValue: note.el.querySelector('.formula-value').textContent,
+          noteInk: note.el.querySelector('svg.body-ink polyline').getAttribute('points'),
+          boardOutline: board.layer.querySelector('polyline').getAttribute('points'),
+          mapInk: document.querySelector('#mapInkLayer polyline').getAttribute('points'),
+          nested: nested.el.closest('.body-canvas')?.closest('.node') === note.el,
+          nextId: createNode('Fresh node', 100, 100, board).id
+        };
+      });
+      assert.deepEqual(restored.idAndParent, idAndParent);
+      assert.deepEqual(restored.positions, positions);
+      assert.deepEqual(restored.boardSize, boardSize);
+      assert.deepEqual(restored.noteLayout, [false, 254, 120]);
+      assert.equal(restored.richTitle, 'Notebook');
+      assert.equal(restored.richBody, 'Pending edit');
+      assert.equal(restored.titleFormula, '=SUM(2,3)');
+      assert.equal(restored.titleValue, '5');
+      assert.equal(restored.inlineValue, '5');
+      assert.equal(restored.noteInk, '10,10 20,20');
+      assert.equal(restored.boardOutline, outline);
+      assert.equal(restored.mapInk, '4,6 9,11');
+      assert.equal(restored.nested, true);
+      assert.ok(restored.nextId > 990);
+
+      await otherClient.goto(MAP_URL);
+      const otherPicker = otherClient.waitForEvent('filechooser');
+      await otherClient.locator('#tbBack').tap();
+      await (await otherPicker).setFiles({
+        name: 'Shared research.jmm', mimeType: 'application/vnd.mindmap.jmm', buffer: bytes
+      });
+      await otherClient.locator('.node .title').getByText('Notebook', { exact: true }).waitFor();
+      const otherView = await otherClient.evaluate(() => ({
+        positions: nodes.map(n => [n.x, n.y]),
+        rolledUp: nodes.find(n => n.id === 510).rolledUp,
+        mapBackground: canvas.style.backgroundImage,
+        mapBackgroundAttachment: getComputedStyle(canvas).backgroundAttachment,
+        bodyBackground: nodes.find(n => n.id === 510).el.querySelector('.body').style.backgroundImage
+      }));
+      assert.notDeepEqual(otherView.positions, positions);
+      assert.equal(otherView.rolledUp, true);
+      assert.match(otherView.mapBackground, /radial-gradient/);
+      assert.equal(otherView.mapBackgroundAttachment, 'local');
+      assert.match(otherView.bodyBackground, /linear-gradient/);
+      assert.equal(JSON.parse(await otherClient.evaluate(() => MindMap.prepareJmmSave().content)).documentId, saved.documentId);
+
+      saved.nodes[2].titleHtml = 'Notebook revised elsewhere';
+      saved.nodes = saved.nodes.filter(n => n.id !== 740);
+      saved.nodes.push({ id: 1020, parentId: 301, titleHtml: 'Added on another client' });
+      const remotePicker = reopened.waitForEvent('filechooser');
+      await reopened.locator('#tbBack').click();
+      await (await remotePicker).setFiles({
+        name: 'Synced copy.jmm', mimeType: 'application/vnd.mindmap.jmm', buffer: Buffer.from(JSON.stringify(saved))
+      });
+      await reopened.locator('.node .title').getByText('Notebook revised elsewhere', { exact: true }).waitFor();
+      const reconciled = await reopened.evaluate(documentId => {
+        const board = nodes.find(n => n.id === 301);
+        const note = nodes.find(n => n.id === 510);
+        const added = nodes.find(n => n.id === 1020);
+        const layout = JSON.parse(localStorage.getItem('mindnote-layout-v1:' + documentId)).nodes;
+        return {
+          board: [board.x, board.y, board.boardW, board.boardH],
+          note: [note.x, note.y, note.rolledUp, note.bodyW, note.bodyH],
+          added: [added.parent.id, added.x, added.y],
+          deleted: Object.hasOwn(layout, '740')
+        };
+      }, saved.documentId);
+      assert.deepEqual(reconciled.board, [0, 0, 185.5, 92]);
+      assert.deepEqual(reconciled.note, [245, 380.5, false, 254, 120]);
+      assert.equal(reconciled.added[0], 301);
+      assert.ok(reconciled.added.slice(1).every(Number.isFinite));
+      assert.equal(reconciled.deleted, false);
+    } finally {
+      await localClient.close();
+      await otherClient.close();
+    }
+  });
+
+  test('JMM archive embeds image bytes and document attachments and reopens from the picker', async () => {
+    const preview = await browser.newPage();
+    preview.setDefaultTimeout(7000);
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGO0WNzOwMAAAAapAWQdNkvYAAAAAElFTkSuQmCC';
+    const image = `data:image/png;base64,${png}`;
+    const documentBytes = Buffer.from('Meeting notes\n'.repeat(24000));
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => worldStack.length === 1);
+      await preview.evaluate(src => {
+        loadJsonData({ schemaVersion: 2, name: 'Archive example', nodes: [{
+          id: 790, titleHtml: 'Archive details', rolledUp: false, bodyW: 300, bodyH: 200,
+          background: { type: 'image', image: src },
+          bodyHtml: '<table><tbody><tr><td style="background-color:#43a047">Coffee</td><td>4.50</td></tr></tbody></table>'
+            + `<p><span class="note-image-clip" style="width:120px;height:58px"><img src="${src}" width="152" height="76"></span></p>`
+        }] });
+        select(nodes[0]);
+      }, image);
+      await preview.locator('#btnAddChild').click({ button: 'right' });
+      const filePicker = preview.waitForEvent('filechooser');
+      await preview.getByRole('button', { name: 'Attachment child', exact: true }).click();
+      await (await filePicker).setFiles({ name: 'Meeting notes.txt', mimeType: 'text/plain', buffer: documentBytes });
+      const attachment = preview.locator('.node').filter({ hasText: 'Meeting notes.txt' });
+      await attachment.getByRole('button', { name: 'Save attachment' }).waitFor();
+      const mapDownload = preview.waitForEvent('download');
+      await preview.getByRole('button', { name: 'Save JMM' }).click();
+      const bytes = await readFile(await (await mapDownload).path());
+      const archive = await preview.evaluate(bytes => {
+        const entries = fflate.unzipSync(Uint8Array.from(bytes));
+        const map = JSON.parse(fflate.strFromU8(entries['map.json']));
+        const attachment = map.nodes[1].attachment;
+        return { keys: Object.keys(entries), map, image: [...entries[map.nodes[0].background.image]],
+          documentLength: entries[attachment.content].length };
+      }, [...bytes]);
+      assert.equal(archive.map.archiveVersion, 1);
+      assert.deepEqual(archive.keys, ['map.json', 'assets/1.png', 'assets/2.txt']);
+      assert.equal(archive.map.assets['assets/1.png'], 'image/png');
+      assert.equal(archive.map.assets['assets/2.txt'], 'text/plain');
+      assert.deepEqual(archive.image, [...Buffer.from(png, 'base64')]);
+      assert.equal(archive.documentLength, documentBytes.length);
+      assert.match(archive.map.nodes[0].bodyHtml, /src="assets\/1\.png"/);
+      assert.doesNotMatch(JSON.stringify(archive.map), /data:image/);
+
+      const nativeExport = await preview.evaluate(() => {
+        const metadata = MindMap.prepareNativeJmm();
+        const bytes = new Uint8Array(metadata.size);
+        for (let offset = 0; offset < metadata.size; offset += 256 * 1024) {
+          bytes.set(Uint8Array.from(atob(MindMap.readNativeExportChunk(offset)), ch => ch.charCodeAt(0)), offset);
+        }
+        MindMap.clearNativeExport();
+        const entries = fflate.unzipSync(bytes);
+        return { mimeType: metadata.mimeType, length: metadata.size, documentLength: entries['assets/2.txt'].length };
+      });
+      assert.equal(nativeExport.mimeType, 'application/vnd.mindmap.jmm');
+      assert.ok(nativeExport.length > 256 * 1024);
+      assert.equal(nativeExport.documentLength, documentBytes.length);
+
+      await preview.reload();
+      await preview.waitForFunction(() => worldStack.length === 1);
+      const nativeImport = await preview.evaluate(bytes => {
+        MindMap.beginNativeJmm();
+        const binary = Uint8Array.from(bytes);
+        for (let start = 0; start < binary.length; start += 16384) {
+          MindMap.appendNativeJmmChunk(btoa(String.fromCharCode(...binary.subarray(start, start + 16384))));
+        }
+        const metadata = MindMap.stageNativeJmm('Archive example.jmm');
+        const result = MindMap.openNativeJmm(null);
+        return { metadata, result, attachments: nodes.filter(n => n.attachment).map(n => n.attachment.name) };
+      }, [...bytes]);
+      assert.equal(nativeImport.metadata.documentId, archive.map.documentId);
+      assert.equal(nativeImport.result.opened, true);
+      assert.deepEqual(nativeImport.attachments, ['Meeting notes.txt']);
+
+      await preview.reload();
+      await preview.waitForFunction(() => worldStack.length === 1);
+      const openPicker = preview.waitForEvent('filechooser');
+      await preview.locator('#tbBack').click();
+      await (await openPicker).setFiles({ name: 'Archive example.jmm', mimeType: 'application/zip', buffer: bytes });
+      const note = preview.locator('.node').filter({ hasText: 'Archive details' });
+      const restored = note.locator('.note-image-clip img');
+      await restored.waitFor();
+      assert.equal(await restored.getAttribute('src'), image);
+      assert.deepEqual(await restored.evaluate(el => [el.offsetWidth, el.offsetHeight, el.parentElement.offsetWidth, el.parentElement.offsetHeight]), [152, 76, 120, 58]);
+      assert.deepEqual(await note.locator('table td').allTextContents(), ['Coffee', '4.50']);
+      const savingFile = preview.waitForEvent('download');
+      await attachment.getByRole('button', { name: 'Save attachment' }).click();
+      const savedFile = await savingFile;
+      assert.equal(savedFile.suggestedFilename(), 'Meeting notes.txt');
+      assert.deepEqual(await readFile(await savedFile.path()), documentBytes);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('map and body creation menus offer floating node types on right-click and long press', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 620 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(8000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Free placement', nodes: [
+          { id: 7170, titleHtml: 'Owner', bodyHtml: '<p>Original text</p>', rolledUp: false, bodyW: 310, bodyH: 245 }
+        ] });
+        select(nodes[0]);
+      });
+      const menu = preview.locator('.type-menu');
+      await preview.mouse.dblclick(640, 310);
+      assert.equal(await preview.evaluate(() => nodes.length), 1);
+      await preview.mouse.click(640, 310, { button: 'right' });
+      await menu.getByRole('button', { name: /Query/ }).click();
+      assert.deepEqual(await preview.evaluate(() => [selected.bodyType, selected.isFloatingRoot, selected.parent]), ['query', true, null]);
+      const touch = await preview.context().newCDPSession(preview);
+      const beforeHold = await preview.evaluate(() => [canvas.scrollLeft, canvas.scrollTop]);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 650, y: 460 }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 656, y: 468 }] });
+      await menu.waitFor();
+      assert.deepEqual(await preview.evaluate(() => [canvas.scrollLeft, canvas.scrollTop]), beforeHold);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await menu.getByRole('button', { name: /Document/ }).tap();
+      assert.deepEqual(await preview.evaluate(() => [selected.bodyType, selected.isFloatingRoot, selected.parent]), ['document', true, null]);
+
+      await preview.mouse.click(580, 120, { button: 'right' });
+      const imagePicker = preview.waitForEvent('filechooser');
+      await menu.getByRole('button', { name: 'Image', exact: true }).click();
+      const png = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGO0WNzOwMAAAAapAWQdNkvYAAAAAElFTkSuQmCC';
+      await (await imagePicker).setFiles({ name: 'Canvas image.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+      const image = preview.locator('.node .note-attachment-image img[alt="Canvas image.png"]');
+      await image.waitFor();
+      assert.deepEqual(await preview.evaluate(() => [selected.isFloatingRoot, selected.attachment.mimeType]), [true, 'image/png']);
+
+      await preview.evaluate(() => { select(nodes[0]); panToNodeInstant(nodes[0]); openTiptapEditor(nodes[0], 'body'); });
+      const box = await preview.locator('.node.editing .body-content').boundingBox();
+      await preview.mouse.click(box.x + 40, box.y + 110, { button: 'right' });
+      await menu.getByRole('button', { name: /Canvas/ }).click();
+      assert.deepEqual(await preview.evaluate(() => [selected.bodyType, selected._inBody, selected.parent.id]), ['canvas', true, 7170]);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 145, y: box.y + 170 }] });
+      await menu.waitFor();
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await menu.getByRole('button', { name: /Document/ }).tap();
+      const view = () => preview.evaluate(() => nodes.map(n => [n.id, n.parent?.id, n.bodyType, !!n._inBody, n.x, n.y]).sort((a, b) => a[0] - b[0]));
+      const before = await view();
+      assert.equal(before.filter(node => node[1] === 7170 && node[3]).length, 2);
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.deepEqual(await view(), before);
+      assert.match(await preview.locator('.node').filter({ hasText: 'Owner' }).locator(':scope > .body > .body-content').textContent(), /Original text/);
+      assert.equal(await image.getAttribute('src'), `data:image/png;base64,${png}`);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Canvas body pans independently and restores its local viewport after reopening', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 620 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Canvas view', nodes: [
+          { id: 7260, titleHtml: 'Sandbox', bodyType: 'canvas', rolledUp: false, bodyW: 420, bodyH: 270 },
+          { id: 7261, titleHtml: 'Island', parentId: 7260, inBody: true, isNestedMapRoot: true, x: 70, y: 60 }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+      });
+      const body = preview.locator('.canvas-viewport');
+      await preview.waitForFunction(() => nodes[0].el.querySelector('.body').getBoundingClientRect().height >= 270);
+      const state = () => preview.evaluate(() => ({
+        outer: [canvas.scrollLeft, canvas.scrollTop, pinchScale],
+        inner: [nodes[0].innerPanX ?? 0, nodes[0].innerPanY ?? 0, nodes[0].innerZoom ?? 1],
+        island: [nodes[1].x, nodes[1].y]
+      }));
+      const before = await state();
+      const box = await body.boundingBox();
+      await preview.mouse.move(box.x + 300, box.y + 143);
+      await preview.mouse.down();
+      await preview.mouse.move(box.x + 246, box.y + 190, { steps: 6 });
+      await preview.mouse.up();
+      const panned = await state();
+      assert.deepEqual(panned.outer, before.outer);
+      assert.deepEqual(panned.island, before.island);
+      assert.ok(Math.abs(panned.inner[0] + 54) < 1 && Math.abs(panned.inner[1] - 47) < 1, JSON.stringify(panned));
+      const island = preview.locator('.body-canvas .titlebar');
+      const position = await island.boundingBox();
+      await preview.mouse.move(position.x + 40, position.y + 14);
+      await preview.mouse.down();
+      await preview.mouse.move(position.x + 87, position.y + 45, { steps: 7 });
+      await preview.mouse.up();
+      const moved = await state();
+      assert.deepEqual(moved.inner, panned.inner);
+      assert.ok(moved.island[0] > panned.island[0] + 30, JSON.stringify(moved));
+
+      await preview.evaluate(() => { select(nodes[0]); setMaximized(true); });
+      const max = await body.boundingBox();
+      const touch = await preview.context().newCDPSession(preview);
+      const origin = { x: max.x + 360, y: max.y + 168 };
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [origin] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: origin.x + 58, y: origin.y + 30 }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const fullscreen = await state();
+      assert.ok(fullscreen.inner[0] > moved.inner[0] + 45, JSON.stringify(fullscreen));
+      await preview.mouse.move(origin.x, origin.y);
+      await preview.mouse.wheel(0, -120);
+      await preview.waitForFunction(() => nodes[0].innerZoom > 1);
+      await preview.evaluate(() => setMaximized(false));
+      const finalView = (await state()).inner;
+      await preview.evaluate(() => {
+        const map = JSON.parse(MindMap.prepareJmmSave().content);
+        if ('innerPanX' in map.nodes[0] || 'innerZoom' in map.nodes[0]) throw new Error('Inner viewport exported');
+        loadJsonData(map);
+      });
+      assert.deepEqual((await state()).inner, finalView);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('floating text labels retain title visibility, compact preview, and frame shadow', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 620 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.mouse.click(700, 390, { button: 'right' });
+      await preview.locator('.type-menu').getByRole('button', { name: 'Text label' }).click();
+      const noteId = await preview.evaluate(() => {
+        if (!selected.isFloatingRoot || !selected.titleHidden || selected.rolledUp) throw new Error('Expected open floating label');
+        selected.bodyHtml = '<p>First line of a compact preview with enough text to wrap and clip at one and a half lines.</p>';
+        selected.setRolled(true);
+        return selected.id;
+      });
+      await preview.waitForFunction(() => selected.el.classList.contains('rolled'));
+      const label = preview.locator('.node.title-hidden.selected');
+      await label.locator(':scope > .titlebar > .dots').click();
+      await preview.locator('#menu').getByRole('button', { name: 'Add frame shadow' }).click();
+      assert.match(await label.locator('.compact-note').textContent(), /^First line of a compact preview/);
+      const previewHeight = await label.locator('.compact-note > span').evaluate(el =>
+        el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
+      assert.ok(previewHeight > 1.3 && previewHeight < 1.7, previewHeight);
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.deepEqual(await preview.evaluate(id => {
+        const note = nodes.find(n => n.id === id);
+        return [note.titleHidden, note.frameShadow, note.pillShape, note.rolledUp];
+      }, noteId), [true, true, 'unframed', true]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('shadow menus reveal their original and imported shadow loops are detached', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 620 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Shadow navigation', nodes: [
+          { id: 7290, titleHtml: 'Root' },
+          { id: 7291, titleHtml: 'Folder', parentId: 7290, folded: true },
+          { id: 7292, titleHtml: 'Original', parentId: 7291 },
+          { id: 7293, titleHtml: 'Shadow', parentId: 7290, shadowSourceId: 7292 },
+          { id: 7294, titleHtml: 'Cycle one', parentId: 7290, shadowSourceId: 7295 },
+          { id: 7295, titleHtml: 'Cycle two', parentId: 7290, shadowSourceId: 7294 }
+        ] });
+        if (nodes[4]._isShadow || nodes[5]._isShadow) throw new Error('Circular shadows imported');
+        if (createShadowNode(nodes[3], nodes[0])) throw new Error('Shadow of a shadow created');
+        select(nodes[3]);
+        panToNodeInstant(selected);
+      });
+      await preview.waitForFunction(() => selected && !selected._justSelected);
+      await preview.locator('.node.selected > .titlebar > .dots').click();
+      await preview.locator('#menu').getByRole('button', { name: 'Go to source' }).click();
+      assert.deepEqual(await preview.evaluate(() => [selected.id, selected.el.isConnected, nodes[1].folded]), [7292, true, false]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('attachment sibling and caret-placed floating attachment survive reopening and native edit', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1000, height: 690 } });
+    preview.setDefaultTimeout(8000);
+    const siblingBytes = Buffer.from('Sibling content');
+    const bodyBytes = Buffer.from('Body attachment content');
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Attachment placement', nodes: [
+          { id: 7180, titleHtml: 'Root' },
+          { id: 7181, parentId: 7180, titleHtml: 'Project', side: 'left', rolledUp: false, bodyW: 360, bodyH: 225,
+            bodyHtml: '<p>Before after</p>' },
+          { id: 7182, parentId: 7180, titleHtml: 'Next project', side: 'left' }
+        ] });
+        select(nodes[1]);
+        panToNodeInstant(selected);
+      });
+      await preview.locator('#btnAddSibling').click({ delay: 520 });
+      const siblingPicker = preview.waitForEvent('filechooser');
+      await preview.getByRole('button', { name: 'Attachment sibling' }).click();
+      await (await siblingPicker).setFiles({ name: 'Sibling.txt', mimeType: 'text/plain', buffer: siblingBytes });
+      await preview.waitForFunction(() => selected?.attachment?.name === 'Sibling.txt');
+      assert.deepEqual(await preview.evaluate(() => nodes[0].children.map(n => [n.titleHtml, n.side])),
+        [['Project', 'left'], ['Sibling.txt', 'left'], ['Next project', 'left']]);
+
+      await preview.evaluate(() => {
+        const note = nodes.find(n => n.id === 7181);
+        select(note);
+        panToNodeInstant(note);
+        openTiptapEditor(note, 'body');
+      });
+      const paragraph = preview.locator('.node.editing .ProseMirror p').first();
+      const caretX = await paragraph.evaluate(p => {
+        p.parentElement.focus();
+        window.getSelection().collapse(p.firstChild, 7);
+        const caret = window.getSelection().getRangeAt(0).getBoundingClientRect();
+        return caret.left - p.closest('.body').getBoundingClientRect().left;
+      });
+      await preview.locator('#editPlus').click();
+      await preview.evaluate(() => window.getSelection().removeAllRanges());
+      const bodyPicker = preview.waitForEvent('filechooser');
+      await preview.getByRole('button', { name: 'Attachment', exact: true }).click();
+      await (await bodyPicker).setFiles({ name: 'Body.txt', mimeType: 'text/plain', buffer: bodyBytes });
+      await preview.waitForFunction(() => nodes.some(n => n.attachment?.name === 'Body.txt'));
+      const placement = () => preview.evaluate(() => {
+        const child = nodes.find(n => n.attachment?.name === 'Body.txt');
+        return [child.id, child.parent.id, child._inBody, child.isNestedMapRoot, child.x, child.y];
+      });
+      const inserted = await placement();
+      assert.deepEqual(inserted.slice(1, 4), [7181, true, true]);
+      assert.ok(Math.abs(inserted[4] - caretX) <= 2);
+      assert.equal(await paragraph.textContent(), 'Before after');
+
+      const save = preview.waitForEvent('download');
+      await preview.getByRole('button', { name: 'Save JMM' }).click();
+      const archive = await readFile(await (await save).path());
+      const open = preview.waitForEvent('filechooser');
+      await preview.locator('#tbBack').click();
+      await (await open).setFiles({ name: 'Attachment placement.jmm', mimeType: 'application/zip', buffer: archive });
+      await preview.waitForFunction(() => nodes.some(n => n.attachment?.name === 'Body.txt'));
+      assert.deepEqual(await placement(), inserted);
+      assert.equal(await preview.evaluate(() => nodes[0].children[1].attachment.name), 'Sibling.txt');
+
+      await preview.evaluate(id => {
+        panToNodeInstant(nodes.find(n => n.id === 7181));
+        select(nodes.find(n => n.id === id));
+      }, inserted[0]);
+      await preview.waitForFunction(() => selected && !selected._justSelected);
+      const bodyNode = preview.locator('.title').getByText('Body.txt', { exact: true }).locator('xpath=../..');
+      await bodyNode.locator(':scope > .titlebar > .dots').click();
+      await preview.locator('#menu button[title="Attachment actions"]').click();
+      const bodyDownload = preview.waitForEvent('download');
+      await preview.locator('#attachmentMenu').getByRole('button', { name: 'Save attachment' }).click();
+      assert.deepEqual(await readFile(await (await bodyDownload).path()), bodyBytes);
+      const native = await preview.evaluate(id => {
+        const metadata = MindMap.prepareNativeAttachmentEdit(id);
+        const original = atob(MindMap.readNativeExportChunk(0));
+        MindMap.clearNativeExport();
+        MindMap.appendNativeAttachmentEditChunk(btoa('Updated body content'));
+        const result = MindMap.finishNativeAttachmentEdit();
+        const updated = JSON.parse(MindMap.prepareJmmSave().content).nodes.find(n => n.id === id).attachment.content;
+        return { metadata, original, result, updated: atob(updated) };
+      }, inserted[0]);
+      assert.deepEqual(native, { metadata: { filename: 'Body.txt', mimeType: 'text/plain', size: bodyBytes.length },
+        original: bodyBytes.toString(), result: { updated: true }, updated: 'Updated body content' });
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('native attachment results create body nodes at saved positions and Done restores the map', async () => {
+    const preview = await browser.newPage({ viewport: { width: 820, height: 650 }, isMobile: true, hasTouch: true });
+    const errors = [];
+    preview.on('pageerror', error => errors.push(error.message));
+    preview.setDefaultTimeout(8000);
+    try {
+      await preview.route(MAP_URL, async route => {
+        const response = await route.fetch();
+        const html = (await response.text())
+          .replace("location.protocol === 'file:' && location.pathname === ANDROID_ASSET", 'true')
+          .replace('location.href = `mindnote:${command}`;', 'window.attachmentPickerCommand = command;');
+        await route.fulfill({ response, body: html });
+      });
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Native picker', nodes: [
+          { id: 7280, titleHtml: 'Root', x: 400, y: 375 },
+          { id: 7281, parentId: 7280, titleHtml: 'Owner', x: 660, y: 570, bodyHtml: '<p>Text stays</p>', rolledUp: false, bodyW: 360, bodyH: 255 }
+        ] });
+        layoutHierarchical(nodes[0]);
+        select(nodes[1]);
+        panToNodeInstant(selected);
+        openTiptapEditor(selected, 'body');
+        setMaximized(true);
+      });
+      await preview.waitForFunction(() => document.getElementById('btnAddChild').parentNode === document.body);
+      await preview.evaluate(() => setMaximized(false));
+      const original = await preview.evaluate(() => ({ view: readJmmViewport(), size: [editingNode.el.offsetWidth, editingNode.el.querySelector('.body').offsetHeight], next: editingNode.el.nextSibling?.id }));
+      assert.equal(original.next, 'btnAddChild');
+      await preview.evaluate(() => setMaximized(true));
+      await preview.waitForFunction(() => document.getElementById('btnAddChild').parentNode === document.body);
+
+      const paragraph = preview.locator('#maxOverlay .node.editing .ProseMirror p').first();
+      const caretX = await paragraph.evaluate(p => {
+        p.parentElement.focus();
+        window.getSelection().collapse(p.firstChild, 3);
+        return window.getSelection().getRangeAt(0).getBoundingClientRect().left - p.closest('.body').getBoundingClientRect().left;
+      });
+      const returnPickerFile = name => preview.evaluate(filename => {
+        window.getSelection().removeAllRanges();
+        document.activeElement?.blur();
+        const size = MindMap.appendNativeAttachmentChunk(btoa('file bytes'));
+        const result = MindMap.finishNativeAttachment(filename, 'text/plain');
+        MindMap.clearNativeAttachment();
+        return { size, result };
+      }, name);
+      await preview.locator('#editPlus').tap();
+      await preview.evaluate(() => window.getSelection().removeAllRanges());
+      await preview.locator('#plusMenu').getByRole('button', { name: 'Attachment', exact: true }).tap();
+      assert.equal(await preview.evaluate(() => window.attachmentPickerCommand), 'pick-attachment');
+      assert.deepEqual(await returnPickerFile('Caret.txt'), { size: 10, result: { attached: true } });
+      const caretNode = await preview.evaluate(() => [selected.x, selected._inBody, selected.parent.id]);
+      assert.ok(Math.abs(caretNode[0] - caretX) <= 2);
+      assert.deepEqual(caretNode.slice(1), [true, 7281]);
+
+      const body = await preview.locator('#maxOverlay > .node.editing > .body > .body-content').boundingBox();
+      const point = { x: Math.round(body.x + 225), y: Math.round(body.y + 145) };
+      const touch = await preview.context().newCDPSession(preview);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      const option = preview.locator('.type-menu').getByRole('button', { name: 'Attachment', exact: true });
+      await option.waitFor();
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await option.tap();
+      assert.deepEqual(await returnPickerFile('Pressed.txt'), { size: 10, result: { attached: true } });
+      const pressedNode = await preview.evaluate(() => [selected.x, selected.y, selected._inBody, selected.parent.id]);
+      assert.ok(Math.abs(pressedNode[0] - 225) <= 2 && Math.abs(pressedNode[1] - 145) <= 2);
+      assert.deepEqual(pressedNode.slice(2), [true, 7281]);
+      assert.equal(await paragraph.textContent(), 'Text stays');
+
+      await preview.locator('#tbDone').tap();
+      assert.equal(await preview.locator('#maxOverlay').isVisible(), false);
+      const after = await preview.evaluate(() => {
+        const owner = nodes.find(node => node.id === 7281);
+        return { view: readJmmViewport(), size: [owner.el.offsetWidth, owner.el.querySelector('.body').offsetHeight],
+          parent: owner.el.parentElement.id, attachments: owner.children.filter(n => n._inBody).map(n => n.attachment.name) };
+      });
+      assert.equal(after.parent, 'content');
+      assert.deepEqual(after.size, original.size);
+      assert.equal(after.view.zoom, original.view.zoom);
+      assert.ok(Math.abs(after.view.centerX - original.view.centerX) <= 1 && Math.abs(after.view.centerY - original.view.centerY) <= 1);
+      assert.deepEqual(after.attachments, ['Caret.txt', 'Pressed.txt']);
+      assert.deepEqual(errors, []);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('JMM restores the canvas and node settings from the Android layout snapshot', async () => {
+    const device = { viewport: { width: 393, height: 873 }, isMobile: true, hasTouch: true };
+    const before = await browser.newPage(device);
+    const after = await browser.newPage(device);
+    try {
+      for (const client of [before, after]) {
+        await client.addInitScript(() => {
+          const getItem = Storage.prototype.getItem;
+          const setItem = Storage.prototype.setItem;
+          Storage.prototype.getItem = function(key) {
+            if (key.startsWith('mindnote-layout-v1:')) throw new Error('Layout storage unavailable');
+            return getItem.call(this, key);
+          };
+          Storage.prototype.setItem = function(key, value) {
+            if (key.startsWith('mindnote-layout-v1:')) throw new Error('Layout storage unavailable');
+            return setItem.call(this, key, value);
+          };
+        });
+        await client.goto(MAP_URL);
+      }
+      const documentId = 'bbf70100-293c-4c71-812a-49cda268ee24';
+      const source = {
+        schemaVersion: 2, documentId, name: 'Viewport test',
+        nodes: [
+          { id: 10, titleHtml: 'Root', x: 0, y: 0 },
+          {
+            id: 20, parentId: 10, titleHtml: 'Task', x: 460, y: 530,
+            bodyHtml: '<p>Draft</p>', rolledUp: false, folded: true, bodyW: 225, bodyH: 170
+          },
+          { id: 21, parentId: 20, titleHtml: 'Subtask', x: 660, y: 600 }
+        ]
+      };
+      const snapshot = await before.evaluate(data => {
+        loadJsonData(data);
+        pinchScale = 1.2;
+        content.style.transform = 'scale(1.2)';
+        content.style.transformOrigin = '48px 70px';
+        sizeContent();
+        canvas.scrollTo(210, 140);
+        return MindMap.rememberJmmLayout();
+      }, source);
+      assert.equal(snapshot.layout.viewport.zoom, 1.2);
+      const updated = {
+        ...source,
+        nodes: [
+          { id: 10, titleHtml: 'Root' },
+          { id: 20, parentId: 10, titleHtml: 'Task updated', bodyHtml: '<p>Ready</p>' },
+          { id: 21, parentId: 20, titleHtml: 'Subtask' }
+        ]
+      };
+      for (const client of [before, after]) {
+        if (client === after) {
+          await client.evaluate(({ documentId, layout }) => MindMap.offerJmmLayout(documentId, layout), snapshot);
+        }
+        const picker = client.waitForEvent('filechooser');
+        await client.locator('#tbBack').tap();
+        await (await picker).setFiles({
+          name: 'Viewport updated.jmm',
+          mimeType: 'application/vnd.mindmap.jmm',
+          buffer: Buffer.from(JSON.stringify(updated))
+        });
+        await client.getByText('Task updated', { exact: true }).waitFor();
+        const restored = await client.evaluate(() => MindMap.rememberJmmLayout());
+        assert.deepEqual(restored.layout.nodes, snapshot.layout.nodes);
+        assert.equal(restored.layout.viewport.zoom, snapshot.layout.viewport.zoom);
+        assert.ok(Math.abs(restored.layout.viewport.centerX - snapshot.layout.viewport.centerX) < 1);
+        assert.ok(Math.abs(restored.layout.viewport.centerY - snapshot.layout.viewport.centerY) < 1);
+        assert.equal(await client.getByText('Subtask', { exact: true }).count(), 0);
+      }
+    } finally {
+      await before.close();
+      await after.close();
+    }
+  });
+
+  test('edit toolbar formats selected text and saves it in JMM', async () => {
+    for (const touch of [false, true]) {
+      const preview = await browser.newPage({
+        viewport: { width: touch ? 393 : 1200, height: 800 }, isMobile: touch, hasTouch: touch
+      });
+      preview.setDefaultTimeout(6000);
+      try {
+        await preview.goto(MAP_URL);
+        await preview.waitForFunction(() => worldStack.length === 1);
+        const title = preview.locator('.title').getByText('Project Alpha', { exact: true });
+        await title.click();
+        await preview.locator('.node').filter({ has: title }).locator('.rollup').click();
+        await preview.getByRole('button', { name: 'Maximize', exact: true }).click();
+        const body = preview.locator('#maxOverlay .body-content');
+        await body.dblclick({ position: { x: 24, y: 24 } });
+        const editor = body.locator('.ProseMirror[contenteditable="true"]');
+        await editor.waitFor();
+        await preview.keyboard.type('Format me');
+        await preview.keyboard.press('Home');
+        await preview.keyboard.press('Shift+End');
+        const press = selector => preview.locator(selector)[touch ? 'tap' : 'click']();
+        for (const command of ['bold', 'italic', 'underline']) {
+          const selector = `#editBar [data-cmd="${command}"]`;
+          await press(selector);
+          assert.equal(await preview.locator(selector).getAttribute('aria-pressed'), 'true');
+        }
+        await press('#styleBtn');
+        await press('#styleMenu [data-style="h2"]');
+        await press('#styleMenu [data-font="serif"]');
+        for (const size of [12, 14, 18, 24]) {
+          const sizeButton = `#styleMenu [data-font-size="${size}"]`;
+          await press(sizeButton);
+          assert.equal(await preview.locator(sizeButton).getAttribute('aria-pressed'), 'true');
+          assert.equal(await preview.evaluate(() => {
+            const node = getSelection().anchorNode;
+            return getComputedStyle(node.nodeType === Node.TEXT_NODE ? node.parentElement : node).fontSize;
+          }), `${size}px`);
+        }
+        await press('#styleMenu [data-color="#e53935"]');
+        await press('#styleMenu [data-align="center"]');
+        assert.equal(await preview.evaluate(() => getSelection().toString()), 'Format me');
+
+        await press('#editBar [data-cmd="createLink"]');
+        await preview.locator('#linkUrl').fill('https://example.com/notes');
+        await press('#linkOk');
+        const link = editor.locator('h2 a');
+        assert.equal(await link.textContent(), 'Format me');
+        if (!touch) {
+          await press('#tbUndo');
+          assert.equal(await link.count(), 0);
+          await press('#tbRedo');
+          await link.waitFor();
+        }
+        await press('#tbDone');
+        const saved = await preview.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+        await preview.evaluate(map => loadJsonData(map), saved);
+        const restored = preview.locator('.body-content h2 a');
+        assert.equal(await restored.getAttribute('href'), 'https://example.com/notes');
+        assert.deepEqual(await restored.evaluate(el => {
+          const styling = getComputedStyle(el.parentElement);
+          return [styling.fontWeight, styling.fontStyle, styling.textDecorationLine,
+            styling.fontFamily, styling.fontSize, styling.color, styling.textAlign];
+        }), ['700', 'italic', 'underline', 'serif', '24px', 'rgb(229, 57, 53)', 'center']);
+      } finally {
+        await preview.close();
+      }
+    }
+  });
+
+  test('clicks and taps below a table place the caret at the end of the note', async () => {
+    for (const touch of [false, true]) {
+      const preview = await browser.newPage({
+        viewport: { width: touch ? 393 : 1200, height: 800 }, isMobile: touch, hasTouch: touch
+      });
+      preview.setDefaultTimeout(6000);
+      try {
+        await preview.goto(MAP_URL);
+        await preview.waitForFunction(() => worldStack.length === 1);
+        const title = preview.locator('.title').getByText('Expenses', { exact: true });
+        await title.click();
+        await preview.locator('.node').filter({ has: title }).locator('.rollup').click();
+        await preview.getByRole('button', { name: 'Maximize', exact: true }).click();
+        const body = preview.locator('#maxOverlay .body-content');
+        await body.dblclick({ position: { x: 24, y: 20 } });
+        const editor = body.locator('.ProseMirror[contenteditable="true"]');
+        const paragraph = editor.locator(':scope > p');
+        await paragraph.waitFor();
+        const table = editor.locator('table');
+        const tableText = await table.textContent();
+        const bounds = await body.boundingBox();
+        const placeCaret = x => body[touch ? 'tap' : 'click']({ position: { x, y: bounds.height - 24 } });
+
+        await placeCaret(bounds.width - 25);
+        await preview.keyboard.type('Added after the table');
+        await placeCaret(3);
+        await preview.keyboard.type(' and kept typing.');
+        assert.equal(await paragraph.textContent(), 'Added after the table and kept typing.');
+        assert.equal(await table.textContent(), tableText);
+        await preview.getByRole('button', { name: 'Done', exact: true }).click();
+        const bodyHtml = await preview.evaluate(() => {
+          const map = JSON.parse(MindMap.prepareJmmSave().content);
+          return map.nodes.find(node => node.text === 'Expenses').bodyHtml;
+        });
+        assert.match(bodyHtml, /<\/table><p>Added after the table and kept typing\.<\/p>$/);
+      } finally {
+        await preview.close();
+      }
+    }
+  });
+
+  test('touch image grips resize and clip each edge across a JMM round trip', async () => {
+    const preview = await browser.newPage({ viewport: { width: 393, height: 873 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(6000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => worldStack.length === 1);
+      const imageUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGO0WNzOwMAAAAapAWQdNkvYAAAAAElFTkSuQmCC';
+      await preview.evaluate(src => {
+        loadJsonData({ schemaVersion: 2, name: 'Image handle', nodes: [{
+          id: 780, titleHtml: 'Image and table', rolledUp: false, bodyW: 270, bodyH: 250,
+          bodyHtml: '<table><tbody><tr><td style="background-color:#43a047">Coffee</td><td>4.50</td></tr></tbody></table>'
+            + `<p><img src="${src}" width="200" height="100"></p>`
+        }] });
+        select(nodes[0]);
+      }, imageUrl);
+      const openEditor = async () => {
+        await preview.getByRole('button', { name: 'Maximize', exact: true }).tap();
+        const body = preview.locator('#maxOverlay .body-content');
+        await body.dblclick({ position: { x: 24, y: 22 } });
+        return body.locator('.ProseMirror[contenteditable="true"]');
+      };
+      let editor = await openEditor();
+      await editor.locator('img').tap();
+      const touch = await preview.context().newCDPSession(preview);
+      const drag = async (label, dx, dy) => {
+        const handle = preview.getByRole('button', { name: label, exact: true });
+        await handle.waitFor();
+        const bounds = await handle.boundingBox();
+        const x = Math.round(bounds.x + bounds.width / 2);
+        const y = Math.round(bounds.y + bounds.height / 2);
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y: y + dy }] });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      const size = locator => locator.evaluate(element => [element.offsetWidth, element.offsetHeight]);
+      const offset = () => editor.locator('img').evaluate(img => [img.style.left, img.style.top]);
+      await drag('Resize image', -48, -24);
+      assert.deepEqual(await size(editor.locator('img')), [152, 76]);
+      await drag('Clip left edge', 22, 6);
+      assert.deepEqual(await size(editor.locator('.note-image-clip')), [130, 76]);
+      await drag('Clip top edge', 6, 12);
+      assert.deepEqual(await size(editor.locator('.note-image-clip')), [130, 64]);
+      await drag('Clip right edge', -26, 6);
+      assert.deepEqual(await size(editor.locator('.note-image-clip')), [104, 64]);
+      await drag('Clip bottom edge', 6, -12);
+      assert.deepEqual(await size(editor.locator('.note-image-clip')), [104, 52]);
+      assert.deepEqual(await offset(), ['-22px', '-12px']);
+
+      await preview.getByRole('button', { name: 'Done', exact: true }).tap();
+      const saved = await preview.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+      assert.doesNotMatch(saved.nodes[0].bodyHtml, /noteImageHandle|noteImageControls|noteImageClip/);
+      await preview.evaluate(data => { loadJsonData(data); select(nodes[0]); }, saved);
+      editor = await openEditor();
+      assert.deepEqual(await size(editor.locator('img')), [152, 76]);
+      assert.deepEqual(await size(editor.locator('.note-image-clip')), [104, 52]);
+      assert.deepEqual(await offset(), ['-22px', '-12px']);
+      assert.equal(await editor.locator('img').getAttribute('src'), imageUrl);
+      const cells = editor.locator('table td');
+      assert.deepEqual(await cells.allTextContents(), ['Coffee', '4.50']);
+      assert.equal(await cells.first().evaluate(cell => cell.style.backgroundColor), 'rgb(67, 160, 71)');
+      await editor.locator('.note-image-clip').tap({ position: { x: 20, y: 20 } });
+      await drag('Clip left edge', -22, 0);
+      await drag('Clip top edge', 0, -12);
+      assert.deepEqual(await offset(), ['', '']);
+      await drag('Clip right edge', 26, 0);
+      assert.deepEqual(await size(editor.locator('.note-image-clip')), [152, 64]);
+      await drag('Clip bottom edge', 0, 12);
+      assert.equal(await editor.locator('.note-image-clip').count(), 0);
+      assert.deepEqual(await size(editor.locator('img')), [152, 76]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('full-screen typed tables keep their column widths before and during editing', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    preview.setDefaultTimeout(6000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => worldStack.length === 1);
+      const title = preview.locator('.title').getByText('Expenses', { exact: true });
+      const note = preview.locator('.node').filter({ has: title });
+      await title.click();
+      await note.locator('.rollup').click();
+      const table = note.locator('.body-content table');
+      await table.waitFor();
+      await note.evaluate(el => Promise.allSettled(el.getAnimations().map(animation => animation.finished)));
+      const widths = locator => locator.evaluate(el => [el.offsetWidth, ...[...el.rows[0].cells].map(cell => cell.offsetWidth)]);
+      const original = await widths(table);
+      await preview.getByRole('button', { name: 'Maximize', exact: true }).click();
+      const overlay = preview.locator('#maxOverlay.open');
+      await overlay.waitFor();
+      assert.deepEqual(await widths(table), original, 'after opening full-screen');
+      await preview.setViewportSize({ width: 650, height: 660 });
+      assert.deepEqual(await widths(table), original, 'after resizing the full-screen viewport');
+
+      await overlay.locator('.body-content').dblclick({ position: { x: 25, y: 25 } });
+      const editorTable = overlay.locator('.ProseMirror[contenteditable="true"] table');
+      assert.deepEqual(await widths(editorTable), original, 'after entering edit mode');
+      await preview.getByRole('button', { name: 'Done', exact: true }).click();
+      await overlay.waitFor({ state: 'hidden' });
+      assert.deepEqual(await widths(table), original, 'after closing the editor');
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('full-screen breadcrumbs follow the toolbar height', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    preview.setDefaultTimeout(6000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => worldStack.length === 1);
+      const title = preview.locator('.title').getByText('Project Alpha', { exact: true });
+      await title.click();
+      await preview.locator('.node').filter({ has: title }).locator('.rollup').click();
+      await preview.getByRole('button', { name: 'Maximize', exact: true }).click();
+      const overlay = preview.locator('#maxOverlay.open');
+      await overlay.locator('.body-content').dblclick({ position: { x: 20, y: 20 } });
+      await overlay.locator('.ProseMirror[contenteditable="true"]').waitFor();
+
+      // Model a desktop scrollbar changing the toolbar's rendered height.
+      await preview.addStyleTag({ content: '#editBar { padding-bottom: 19px }' });
+      const breadcrumb = preview.getByRole('navigation', { name: 'Breadcrumb' });
+      await preview.waitForFunction(() => {
+        const toolbar = document.getElementById('editBar').getBoundingClientRect();
+        const trail = document.getElementById('breadcrumbBar').getBoundingClientRect();
+        const editor = document.getElementById('maxOverlay').getBoundingClientRect();
+        return trail.top === toolbar.bottom && editor.top === trail.bottom;
+      });
+      await breadcrumb.getByRole('button', { name: 'MindMap Demo', exact: true }).click();
+      await overlay.waitFor({ state: 'hidden' });
+      await breadcrumb.waitFor({ state: 'hidden' });
+      await preview.locator('#canvas').waitFor({ state: 'visible' });
+    } finally {
+      await preview.close();
+    }
+  });
+
   // === Live Formulas ===
+  test('full-screen formula editing preserves the map body width', async () => {
+    const formulaPage = await browser.newPage({ viewport: { width: 393, height: 873 }, isMobile: true, hasTouch: true });
+    formulaPage.setDefaultTimeout(6000);
+    try {
+      await formulaPage.goto(MAP_URL);
+      const project = formulaPage.locator('.node').filter({ hasText: 'Formula width' });
+      const measureWidth = () => project.evaluate(el => [el.offsetWidth, el.querySelector('.body').offsetWidth]);
+      for (const width of [230, 640]) {
+        await formulaPage.evaluate(bodyW => {
+          loadJsonData({
+            schemaVersion: 2,
+            name: 'Formula width test',
+            nodes: [{
+              id: 4100, titleHtml: 'Formula width', bodyW, bodyH: 145, rolledUp: false,
+              bodyHtml: '<p>Budget <span class="formula-value" data-formula="=SUM(3,5)" data-formula-value="8">8</span></p>'
+            }]
+          });
+          select(nodes[0]);
+        }, width);
+        assert.deepEqual(await measureWidth(), [width, width]);
+        await formulaPage.getByRole('button', { name: 'Maximize', exact: true }).tap();
+        const body = formulaPage.locator('#maxOverlay .node.maximized > .body > .body-content');
+        await body.tap({ position: { x: 22, y: 28 } });
+        await body.dblclick({ position: { x: 22, y: 28 } });
+        const editor = body.locator('.ProseMirror[contenteditable="true"]');
+        await editor.press('Control+a');
+        await formulaPage.keyboard.type('Budget =SUM(3,6) ');
+        await formulaPage.getByRole('button', { name: 'Done', exact: true }).tap();
+        await formulaPage.locator('#maxOverlay.open').waitFor({ state: 'hidden' });
+        assert.deepEqual(await measureWidth(), [width, width]);
+
+        await formulaPage.evaluate(() => {
+          select(null);
+          layoutHierarchical(nodes[0]);
+          layoutHierarchical(nodes[0]);
+        });
+        assert.deepEqual(await measureWidth(), [width, width]);
+        const savedWidth = await formulaPage.evaluate(() => MindMap.rememberJmmLayout().layout.nodes[4100].bodyW);
+        assert.equal(savedWidth, width);
+        assert.equal(await project.locator('.formula-value').innerText(), '9');
+      }
+    } finally {
+      await formulaPage.close();
+    }
+  });
+
+  test('formula completions accept Enter and FORMAT guidance returns when editing a value', async () => {
+    const mapPage = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    try {
+      await mapPage.goto(MAP_URL);
+      await mapPage.waitForFunction(() => initComplete);
+      await mapPage.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Formula help', nodes: [
+          { id: 4154, titleHtml: 'Formula note', bodyHtml: '<p>Result </p>', rolledUp: false, bodyW: 380, bodyH: 250 },
+          { id: 4155, parentId: 4154, titleHtml: '3.5', name: 'amount1' },
+          { id: 4156, parentId: 4154, titleHtml: '7', name: 'amount2' }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      const edit = mapPage.locator('.node.editing .ProseMirror');
+      await edit.press('End');
+      await mapPage.keyboard.type('=FOR');
+      await mapPage.locator('.formula-autocomplete').getByText('FORMAT', { exact: true }).waitFor();
+      await mapPage.keyboard.press('Enter');
+      assert.equal(await edit.locator('.formula-editing').textContent(), '=FORMAT(');
+      const help = mapPage.locator('.formula-format-help');
+      assert.match(await help.textContent(), /zero-pad to four digits/);
+      await mapPage.keyboard.type('"{:.2f}",$amount');
+      await mapPage.locator('.formula-autocomplete').getByText('$amount2', { exact: true }).waitFor();
+      await mapPage.keyboard.press('ArrowDown');
+      await mapPage.keyboard.press('ArrowDown');
+      await mapPage.keyboard.press('ArrowUp');
+      await mapPage.keyboard.press('Enter');
+      assert.equal(await edit.locator('.formula-editing').textContent(), '=FORMAT("{:.2f}",$amount2');
+      const beforeEnter = await edit.innerHTML();
+      await mapPage.keyboard.press('Enter');
+      assert.equal(await edit.innerHTML(), beforeEnter);
+      await mapPage.keyboard.type(') ');
+      const value = edit.locator('.formula-value');
+      assert.equal(await value.textContent(), '7.00');
+      await value.hover();
+      assert.equal(await mapPage.locator('.tooltip.formula-source').textContent(), '=FORMAT("{:.2f}",$amount2)');
+      await mapPage.mouse.move(4, 4);
+      const stylus = await mapPage.context().newCDPSession(mapPage);
+      const box = await value.boundingBox();
+      await stylus.send('Input.dispatchMouseEvent', {
+        type: 'mouseMoved', pointerType: 'pen', x: box.x + box.width / 2, y: box.y + box.height / 2
+      });
+      assert.equal(await mapPage.locator('.tooltip.formula-source').textContent(), '=FORMAT("{:.2f}",$amount2)');
+      await value.click();
+      await help.waitFor();
+      assert.match(await edit.locator('.formula-editing').textContent(), /FORMAT/);
+    } finally {
+      await mapPage.close();
+    }
+  });
+
+  test('Enter guards formulas and deleting a formula allows typing another', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    preview.setDefaultTimeout(6000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => worldStack.length === 1);
+      const title = preview.locator('.title').getByText('Project Alpha', { exact: true });
+      await title.click();
+      await preview.locator('.node').filter({ has: title }).locator('.rollup').click();
+      await preview.getByRole('button', { name: 'Maximize', exact: true }).click();
+      const body = preview.locator('#maxOverlay .body-content');
+      await body.dblclick({ position: { x: 24, y: 24 } });
+      const editor = body.locator('.ProseMirror[contenteditable="true"]');
+      await editor.waitFor();
+      await preview.keyboard.type('Text =SU');
+      await preview.locator('.formula-autocomplete').waitFor();
+      const formula = editor.locator('.formula-editing');
+      await preview.keyboard.press('Tab');
+      assert.equal(await formula.textContent(), '=SUM(');
+      await preview.keyboard.type('1,3)');
+      await preview.keyboard.press('ArrowLeft');
+      const caret = () => formula.evaluate(span => {
+        const selection = window.getSelection();
+        return [span.contains(selection.anchorNode), selection.anchorOffset, selection.isCollapsed];
+      });
+      const originalCaret = await caret();
+      await preview.keyboard.press('Enter');
+      await preview.keyboard.press('Shift+Enter');
+      assert.equal(await formula.textContent(), '=SUM(1,3)');
+      assert.deepEqual(await caret(), originalCaret);
+
+      await preview.keyboard.press('ArrowRight');
+      await preview.keyboard.press('Enter');
+      await preview.keyboard.type('Next line');
+      const value = editor.locator('.formula-value');
+      assert.equal(await value.textContent(), '4');
+      assert.equal(await value.getAttribute('data-formula'), '=SUM(1,3)');
+      const nextLine = editor.locator('p').getByText('Next line', { exact: true });
+      await nextLine.waitFor();
+      assert.equal(await nextLine.locator('.formula-value, .formula-editing').count(), 0);
+      assert.equal(await formula.count(), 0);
+
+      await preview.keyboard.press('Enter');
+      await preview.keyboard.type('=SUM(2,5)');
+      await preview.keyboard.press('ArrowLeft');
+      const interiorCaret = await caret();
+      const blocked = await editor.evaluate(el => !el.dispatchEvent(new InputEvent('beforeinput', {
+        inputType: 'insertParagraph', bubbles: true, cancelable: true
+      })));
+      assert.ok(blocked);
+      assert.deepEqual(await caret(), interiorCaret);
+      await preview.keyboard.press('Control+a');
+      await preview.keyboard.press('Backspace');
+      assert.equal(await formula.count(), 0);
+      await preview.keyboard.type('=SUM(4,5)');
+      assert.equal(await formula.textContent(), '=SUM(4,5)');
+      assert.equal(await formula.evaluate(span => span.parentElement.tagName), 'P');
+      await preview.keyboard.press('Enter');
+      assert.equal(await value.textContent(), '9');
+      assert.equal(await formula.count(), 0);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('space after a formula stays in the note body', async () => {
+    const formulaPage = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+    formulaPage.setDefaultTimeout(5000);
+    try {
+      await formulaPage.goto(MAP_URL);
+      const title = formulaPage.locator('.title').filter({ hasText: 'Project Alpha' });
+      const project = formulaPage.locator('.node').filter({ has: title });
+      await title.click();
+      await project.locator('.rollup').click();
+      await formulaPage.getByRole('button', { name: 'Maximize', exact: true }).click();
+      const body = formulaPage.locator('#maxOverlay .node.maximized .body-content');
+      await body.dblclick({ position: { x: 24, y: 20 } });
+      const editor = body.locator('.ProseMirror[contenteditable="true"]');
+      await editor.waitFor();
+
+      await formulaPage.keyboard.type('Text = SUM(1,3)');
+      await formulaPage.keyboard.press('Space');
+      const value = editor.locator('.formula-value');
+      const hasSeparator = await value.evaluate(span => {
+        const after = span.nextSibling;
+        const caret = window.getSelection();
+        return span.textContent === '4' && span.dataset.formula === '= SUM(1,3)'
+          && after?.nodeType === Node.TEXT_NODE && after.data === ' '
+          && caret.anchorNode === after && caret.anchorOffset === 1;
+      }, undefined, { timeout: 5000 });
+      if (!hasSeparator) throw new Error('formula did not leave a plain space at the caret');
+
+      await formulaPage.keyboard.type('after');
+      const followingText = await value.evaluate(span => span.nextSibling?.textContent);
+      if (followingText !== ' after') throw new Error('text was not inserted after the space');
+
+      await formulaPage.keyboard.type(' =SUM(2,5) ');
+      await formulaPage.getByRole('button', { name: 'Done', exact: true }).click();
+      const restoredBody = project.locator('.body-content');
+      await restoredBody.dblclick({ position: { x: 24, y: 20 } });
+      const restoredValue = restoredBody.locator('.ProseMirror[contenteditable="true"] .formula-value').last();
+      const reopened = await restoredValue.evaluate(span => ({
+        value: span.textContent,
+        after: span.nextSibling?.textContent
+      }));
+      if (reopened.value !== '7' || reopened.after !== ' ') {
+        throw new Error('reopened formula or space changed: ' + JSON.stringify(reopened));
+      }
+    } finally {
+      await formulaPage.close();
+    }
+  });
+
   test('formula shows value when cursor leaves', async () => {
     const r = await page.evaluate(() => {
       const n = createNode('live', 300, 400, nodes[0]);
