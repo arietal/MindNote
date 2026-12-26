@@ -51,7 +51,8 @@ class MainActivity : AppCompatActivity() {
         const val PENDING_JMM = "pendingJmm"
         const val PENDING_ATTACHMENT_EDIT = "pendingAttachmentEdit"
         const val JMM_LAYOUT_PREFS = "jmm_layout"
-        const val RECOVERY_INTERVAL_MS = 1500L
+        const val RECOVERY_INTERVAL_MS = 750L
+        const val RECOVERY_HTML_API = "window.MindMap.restoreNativeRecovery"
         const val MAX_JMM_BYTES = 64 * 1024 * 1024
         const val MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
         const val TRANSFER_CHUNK_BYTES = 256 * 1024
@@ -278,8 +279,12 @@ class MainActivity : AppCompatActivity() {
                 null
             }
         } else null
-        if (override == null) webView.loadUrl(BUNDLED_URL)
-        else webView.loadDataWithBaseURL(BUNDLED_URL, override, "text/html", "UTF-8", BUNDLED_URL)
+        if (override == null || !override.contains(RECOVERY_HTML_API)) {
+            if (override != null) showMapMessage("The loaded app HTML is older. Using the bundled MindNote with recovery.")
+            webView.loadUrl(BUNDLED_URL)
+        } else {
+            webView.loadDataWithBaseURL(BUNDLED_URL, override, "text/html", "UTF-8", BUNDLED_URL)
+        }
     }
 
     private fun handleRestoreAppHtml(intent: Intent?) {
@@ -367,7 +372,7 @@ class MainActivity : AppCompatActivity() {
                     view.visibility = View.VISIBLE
                     applyAttachmentEdit()
                     importPendingJmm()
-                    scheduleMapCheckpoint()
+                    if (activityResumed) checkpointWorkingMap()
                 }
             }
         }.start()
@@ -379,7 +384,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkpointWorkingMap(followCurrentWrite: Boolean = false) {
-        if (!bundledPageReady || !recoveryAvailable || isFinishing || isDestroyed) return
+        if (!bundledPageReady || !recoveryAvailable || isFinishing || isDestroyed ||
+            webView.url?.substringBefore('#') != BUNDLED_URL) return
         if (recoveryWriting) {
             recoveryAfterWrite = recoveryAfterWrite || followCurrentWrite
             return
@@ -388,40 +394,59 @@ class MainActivity : AppCompatActivity() {
         recoveryWriting = true
         val view = webView
         val page = recoveryPage
-        Thread {
-            var failed = false
+        // A typical map fits in the first chunk. Start capturing before onPause returns
+        // so that persisting a small checkpoint requires no further calls into the WebView.
+        view.evaluateJavascript("""(() => {
             try {
-                val size = evaluateBundledJavascript(view, "window.MindMap.prepareNativeRecovery()", page).toLongOrNull()
-                    ?: throw IOException("Could not prepare the working map")
-                if (size !in 0L..MAX_JMM_BYTES.toLong()) throw IOException("Working map exceeds the size limit")
-                if (size > 0) {
+                const size = window.MindMap.prepareNativeRecovery();
+                return { size, firstChunk: size ? window.MindMap.readNativeRecoveryChunk(0) : null };
+            } catch (error) { return { error: String(error) }; }
+        })()""".trimIndent()) { result ->
+            if (isDestroyed || page != recoveryPage) {
+                completeMapCheckpoint(page, saved = false, failed = false)
+                return@evaluateJavascript
+            }
+            val payload = runCatching { JSONObject(result) }.getOrNull()
+            val size = payload?.optLong("size", -1L) ?: -1L
+            if (size == 0L) {
+                completeMapCheckpoint(page, saved = false, failed = false)
+                return@evaluateJavascript
+            }
+            if (size !in 1L..MAX_JMM_BYTES.toLong() || payload?.isNull("firstChunk") != false) {
+                android.util.Log.w("MindNote", "Could not prepare recovery: ${payload?.optString("error") ?: "invalid checkpoint"}")
+                completeMapCheckpoint(page, saved = false, failed = true)
+                return@evaluateJavascript
+            }
+            val firstChunk = payload.getString("firstChunk")
+            Thread {
+                val saved = runCatching {
                     synchronized(recoveryLock) {
                         val output = recoveryFile.startWrite()
                         try {
-                            writeEditorFile(view, output, size, "readNativeRecoveryChunk", page)
+                            writeEditorFile(view, output, size, "readNativeRecoveryChunk", page, firstChunk)
                             recoveryFile.finishWrite(output)
                         } catch (e: Exception) {
                             recoveryFile.failWrite(output)
                             throw e
                         }
                     }
-                    evaluateBundledJavascript(view, "window.MindMap.finishNativeRecovery(true)", page)
-                }
-            } catch (e: Exception) {
-                failed = true
-                android.util.Log.w("MindNote", "Could not checkpoint the working map", e)
-            } finally {
+                }.onFailure { android.util.Log.w("MindNote", "Could not checkpoint the working map", it) }.isSuccess
                 runOnUiThread {
-                    recoveryWriting = false
-                    if (failed && page == recoveryPage && !isDestroyed) {
-                        view.evaluateJavascript("window.MindMap.finishNativeRecovery(false)", null)
-                    }
-                    val repeat = recoveryAfterWrite
-                    recoveryAfterWrite = false
-                    if (repeat) checkpointWorkingMap() else scheduleMapCheckpoint(if (failed) 5000L else RECOVERY_INTERVAL_MS)
+                    completeMapCheckpoint(page, saved, failed = !saved)
                 }
-            }
-        }.start()
+            }.start()
+        }
+    }
+
+    private fun completeMapCheckpoint(page: Int, saved: Boolean, failed: Boolean) {
+        recoveryWriting = false
+        if (isFinishing || isDestroyed) return
+        if ((saved || failed) && page == recoveryPage && webView.url?.substringBefore('#') == BUNDLED_URL) {
+            webView.evaluateJavascript("window.MindMap.finishNativeRecovery($saved)", null)
+        }
+        val repeat = recoveryAfterWrite
+        recoveryAfterWrite = false
+        if (repeat) checkpointWorkingMap() else scheduleMapCheckpoint(if (failed) 5000L else RECOVERY_INTERVAL_MS)
     }
 
     private fun documentId(value: String): String? =
@@ -575,6 +600,7 @@ class MainActivity : AppCompatActivity() {
                 !html.contains("id=\"tbBack\"") || !html.contains("window.MindMap.prepareNativeJmm")) {
                 throw IOException("Select the MindNote mindmap.html file")
             }
+            if (!html.contains(RECOVERY_HTML_API)) throw IOException("Select a MindNote HTML version that supports map recovery")
             data
         } catch (e: Exception) {
             showMapMessage("Could not load app HTML: ${e.message ?: "Could not read the selected file"}")
@@ -665,11 +691,14 @@ class MainActivity : AppCompatActivity() {
         return result.get(30, TimeUnit.SECONDS)
     }
 
-    private fun writeEditorFile(view: WebView, output: OutputStream, size: Long, readChunk: String, page: Int? = null) {
+    private fun writeEditorFile(view: WebView, output: OutputStream, size: Long, readChunk: String,
+                                page: Int? = null, firstChunk: String? = null) {
         var offset = 0L
         while (offset < size) {
-            val result = evaluateBundledJavascript(view, "window.MindMap.$readChunk($offset)", page)
-            val encoded = JSONTokener(result).nextValue() as? String ?: throw IOException("Missing file data")
+            val encoded = if (offset == 0L && firstChunk != null) firstChunk else {
+                val result = evaluateBundledJavascript(view, "window.MindMap.$readChunk($offset)", page)
+                JSONTokener(result).nextValue() as? String ?: throw IOException("Missing file data")
+            }
             val bytes = Base64.decode(encoded, Base64.NO_WRAP)
             if (bytes.size.toLong() != minOf(TRANSFER_CHUNK_BYTES.toLong(), size - offset)) {
                 throw IOException("Incomplete file data")
