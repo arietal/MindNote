@@ -2748,6 +2748,65 @@ async function run() {
     }
   });
 
+  test('long press and annotation belong to the nested full-screen node', async () => {
+    const preview = await browser.newPage({ viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(6500);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const touch = await preview.context().newCDPSession(preview);
+      const body = preview.locator('#maxOverlay > .node:not([hidden]) > .body');
+      for (const bodyType of ['canvas', 'richtext']) {
+        await preview.evaluate(type => {
+          loadJsonData({ schemaVersion: 2, name: 'Nested gestures', nodes: [
+            { id: 7300, titleHtml: 'Outer Canvas', bodyType: 'canvas', rolledUp: false, bodyW: 330, bodyH: 290 },
+            { id: 7301, titleHtml: 'Inner node', parentId: 7300, inBody: true, isNestedMapRoot: true,
+              bodyType: type, rolledUp: false, bodyW: 230, bodyH: 165, x: 35, y: 45,
+              background: { type: 'color', color: '#e3f2fd' }, bodyHtml: type === 'richtext' ? '<p>Existing note text</p>' : '' }
+          ] });
+          select(nodes[0]);
+          panToNodeInstant(nodes[0]);
+        }, bodyType);
+        await preview.locator('#tbMax').tap();
+        await preview.locator('#maxOverlay').getByText('Inner node', { exact: true }).tap();
+        await preview.locator('#tbMax').tap();
+        await preview.waitForFunction(() => editorSaved?.node.id === 7301);
+
+        const bounds = await body.boundingBox();
+        const spot = { x: bounds.x + 180, y: bounds.y + 220 };
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [spot] });
+        const create = preview.locator('.type-menu').getByRole('button', { name: 'Node', exact: true });
+        await create.waitFor();
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await create.tap();
+        assert.equal(await preview.evaluate(() => selected.parent.id), 7301);
+
+        await preview.locator('#editAnnotate').tap();
+        const ink = preview.locator('#inkOverlay');
+        await ink.waitFor();
+        const surface = await ink.boundingBox();
+        const start = { x: surface.x + 42, y: surface.y + 65 };
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+        for (const offset of [20, 40, 60]) {
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: start.x + offset, y: start.y + offset / 3 }] });
+        }
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        assert.deepEqual(await preview.evaluate(() => [bodyAnnotationNode.id, inkOverlay.strokes.length]), [7301, 1]);
+
+        await preview.locator('#annText').tap();
+        await body.locator('svg.body-ink polyline').waitFor();
+        assert.deepEqual(await preview.evaluate(() => {
+          const map = MindMap.prepareJmmSave().content;
+          loadJsonData(JSON.parse(map));
+          return nodes.slice(0, 2).map(node => [node.id, node.el.querySelector('svg.body-ink polyline')?.closest('.node') === node.el]);
+        }), [[7300, false], [7301, true]]);
+        if (bodyType === 'richtext') await preview.getByText('Existing note text', { exact: true }).waitFor();
+      }
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('Canvas body pans independently and restores its local viewport after reopening', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 620 }, isMobile: true, hasTouch: true });
     try {

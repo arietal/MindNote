@@ -2250,6 +2250,9 @@ function bodyHasContent(n) {
   const hasInk = /<svg|class="[^"]*ink/i.test(n.bodyHtml || '');
   return hasText || hasInk;
 }
+function hasTextBody(node) {
+  return node && (node.bodyType === 'richtext' || node.bodyType === 'document') && !node.attachment && !node._source?.attachment;
+}
 function updateRollButtons(targets = nodes) {
   targets.forEach(nd => {
     if (!nd.el) return;
@@ -2720,16 +2723,22 @@ function floatingCreationTarget(event) {
   if (node && !node.rolledUp && event.target.closest('.node') === node.el && !event.target.closest('.resize, button, a, [data-edge-key]')) {
     return spotInBody(node, point);
   }
+  if (event.target.closest('button, a, .resize, .content-element, .note-attachment-chip, td, th, img, [data-edge-key]')) return null;
   const editor = tiptapEditor;
-  if (!editingNode || editingField !== 'body' || !editor?.element.contains(event.target)
-      || event.target.closest('button, a, .note-attachment-chip, td, th, img')) return null;
-  const body = editingNode.el.querySelector(':scope > .body');
+  const inEditor = editingNode && editingField === 'body' && editor?.element.contains(event.target);
+  const owner = inEditor ? editingNode : editorSaved?.node;
+  if (!inEditor && (editor || !hasTextBody(owner) || event.target.closest('.node') !== owner.el)) return null;
+  const body = owner.el.querySelector(':scope > .body');
+  if (!body.contains(event.target)) return null;
+  const host = body.querySelector(':scope > .body-content');
+  const preview = host.querySelector(':scope > .live-preview, :scope > .doc-page');
+  const prose = inEditor ? editor.view.dom : preview?.querySelector(':scope > .ProseMirror') || preview || host;
   const rect = body.getBoundingClientRect();
   const scale = rect.width / body.offsetWidth || 1;
-  const textBottom = bodyEditorTextBottom(editor, rect.top);
+  const textBottom = documentTextBottom(prose, rect.top);
   // Start in the blank area below the current text and leave room for the title pill.
   if (point.y < textBottom + 4 || rect.bottom - textBottom < 40 * scale) return null;
-  return spotInBody(editingNode, point);
+  return spotInBody(owner, point);
 }
 
 function bodyEditorTextBottom(editor, top) {
@@ -3808,11 +3817,10 @@ function setLayoutMode(n, mode) {
 // Adaptive Toolbar: show/hide tools based on selection context
 // =============================================================================
 function getToolbarContext() {
-  if (!selected) return 'none';
   if (mode === 'annotate' || editorAnnotating) return 'annotation';
-  if (selected.el && selected.el.classList.contains('editing')) return 'text';
-  if (selected.focused || !selected.rolledUp) return 'board';
-  return 'node';
+  if (selected?.el?.classList.contains('editing')) return 'text';
+  if (editorMaximized || (selected && (selected.focused || !selected.rolledUp))) return 'board';
+  return selected ? 'node' : 'none';
 }
 function updateAdaptiveToolbar() {
   const ctx = getToolbarContext();
@@ -7278,7 +7286,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
   if (bodyAnnotationNode) {
     const annotationNode = bodyAnnotationNode;
     setEditorAnnotate(false);
-    if (annotationNode.bodyType === 'canvas') restoreEditorSize(annotationNode);
+    if (annotationNode.bodyType === 'canvas' || hasTextBody(annotationNode)) restoreEditorSize(annotationNode);
   }
   clearNoteImageControls();
   closeSubMenus();
@@ -7571,6 +7579,7 @@ function setMaximized(on, target = editingNode || selected) {
   } else {
     if (!editorSaved) return;
     const { node, element: el, placeholder, previous, viewport, worldDepth } = editorSaved;
+    if (bodyAnnotationNode === node && hasTextBody(node)) setEditorAnnotate(false);
     editorSaved = previous;
     editorMaximized = !!previous;
     el.classList.remove('maximized');
@@ -7785,7 +7794,7 @@ function beginBodyAnnotation(node) {
   editingField = 'body';
   const overlay = ensureInkOverlay();
   overlay.strokes = loadInk(node._source || node);
-  overlay.history = node.bodyType === 'canvas' ? { undo: [], redo: [] } : null;
+  overlay.history = node.bodyType === 'canvas' || hasTextBody(node) ? { undo: [], redo: [] } : null;
   selectedStrokes = [];
   selectionBounds = null;
 }
@@ -7823,6 +7832,19 @@ function renderCanvasInk(node) {
   layer.querySelector(':scope > svg.body-ink')?.remove();
   if (ink) layer.appendChild(ink);
 }
+function textBodyInkMarkup(html) {
+  return html.match(/^<svg class="body-ink"[\s\S]*?<\/svg>/)?.[0] || '';
+}
+function positionTextBodyInk(host, preview) {
+  const ink = host.querySelector(':scope > svg.body-ink');
+  if (ink && preview) ink.style.transform = `translate(${-preview.scrollLeft}px, ${-preview.scrollTop}px)`;
+}
+function renderTextBodyInk(host, markup) {
+  host.querySelector(':scope > svg.body-ink')?.remove();
+  if (!markup) return;
+  host.insertAdjacentHTML('beforeend', markup);
+  positionTextBodyInk(host, host.querySelector(':scope > .live-preview'));
+}
 function commitBodyAnnotation(node, host) {
   const owner = node._source || node;
   const strokes = inkOverlay?.strokes || [];
@@ -7834,16 +7856,19 @@ function commitBodyAnnotation(node, host) {
   const next = inkToSvg(strokes, host.clientWidth, host.clientHeight) + original.innerHTML;
   const apply = html => {
     owner.bodyHtml = html;
+    const ink = textBodyInkMarkup(html);
     for (const view of [owner, ...nodes.filter(item => item._source === owner)]) {
-      if (view.bodyType === 'canvas') {
-        view.bodyHtml = html;
-        if (!view.rolledUp) renderCanvasInk(view);
-      } else if (!view.rolledUp) MindMap.renderAttachment(view, view.el.querySelector(':scope > .body > .body-content'));
+      view.bodyHtml = html;
+      if (view.rolledUp) continue;
+      const body = view.el.querySelector(':scope > .body > .body-content');
+      if (view.bodyType === 'canvas') renderCanvasInk(view);
+      else if (hasTextBody(view)) renderTextBodyInk(body, ink);
+      else MindMap.renderAttachment(view, body);
     }
     markMapDirty();
   };
   apply(next);
-  if (node.bodyType === 'canvas' && previous !== next) {
+  if ((node.bodyType === 'canvas' || hasTextBody(node)) && previous !== next) {
     pushHistory({ undo: () => apply(previous), redo: () => apply(next) });
   }
 }
@@ -7876,7 +7901,7 @@ function ensureInkOverlay() {
 }
 function inkHost() {
   if (!editingNode) return null;
-  if (bodyAnnotationNode?.bodyType === 'canvas') return editingNode.el.querySelector(':scope > .body > .body-content');
+  if (bodyAnnotationNode) return bodyAnnotationNode.el.querySelector(':scope > .body > .body-content');
   // For boards, use the entire node element to cover the board area
   if (editingNode.type === 'board' || editingNode.cloud) {
     return editingNode.el;
@@ -8835,11 +8860,12 @@ function onOverlayDown(e) {
   inkOverlay.wrap.addEventListener('pointerup', up);
 }
 function setEditorAnnotate(on) {
-  const target = editingNode || editorSaved?.node || selected;
-  if (on && !tiptapEditor && !bodyAnnotationNode && target?.bodyType === 'canvas' && !target.rolledUp) {
+  const target = editorSaved?.node || editingNode || selected;
+  if (on && !tiptapEditor && !bodyAnnotationNode && target && !target.rolledUp
+      && (target.bodyType === 'canvas' || (target === editorSaved?.node && hasTextBody(target)))) {
     beginBodyAnnotation(target);
   }
-  const canvasInk = bodyAnnotationNode?.bodyType === 'canvas';
+  const noteBodyInk = bodyAnnotationNode?.bodyType === 'canvas' || hasTextBody(bodyAnnotationNode);
   const endingBodyInk = !on && bodyAnnotationNode;
   editorAnnotating = on;
   // Update toolbar control buttons
@@ -8854,7 +8880,7 @@ function setEditorAnnotate(on) {
   const editBar = document.getElementById('editBar');
   const annBar = document.getElementById('annBar');
   const done = document.getElementById('tbDone');
-  if (canvasInk && done) done.style.display = on ? 'inline-flex' : 'none';
+  if (noteBodyInk && done) done.style.display = on ? 'inline-flex' : 'none';
   if (editBar) editBar.style.display = on ? 'none' : 'flex';
   if (annBar) annBar.style.display = on ? 'flex' : 'none';
   const pm = editingNode && editingNode.el.querySelector('.ProseMirror');
@@ -8875,8 +8901,8 @@ function setEditorAnnotate(on) {
     editingNode = null;
     inkOverlay.strokes = [];
     inkOverlay.history = null;
-    if (!canvasInk) document.getElementById('imageInkDone').hidden = true;
-    if (!canvasInk || !editorMaximized) editBar.style.display = 'none';
+    if (!noteBodyInk) document.getElementById('imageInkDone')?.setAttribute('hidden', '');
+    if (!noteBodyInk || !editorMaximized) editBar.style.display = 'none';
   }
   syncInkOverlay();
   updateMaximizeButton();
@@ -8886,7 +8912,7 @@ function setEditorAnnotate(on) {
   }
 }
 function showInkPreview(node) {
-  if (bodyAnnotationNode?.bodyType === 'canvas') return;
+  if (bodyAnnotationNode) return;
   const host = inkHost() || node.el.querySelector('.body-content');
   if (!host || !inkOverlay) return;
   const cls = editingField === 'title' ? 'title-ink' : 'body-ink';
@@ -12054,9 +12080,8 @@ function showCachedPreview(node) {
     host.appendChild(live);
   }
   const raw = node.bodyHtml || '';
-  const inkMatch = raw.match(/^<svg class="body-ink"[\s\S]*?<\/svg>/);
-  const inkSvg = inkMatch ? inkMatch[0] : '';
-  let contentHtml = inkSvg ? raw.slice(inkSvg.length) : raw;
+  const inkSvg = textBodyInkMarkup(raw);
+  let contentHtml = raw.slice(inkSvg.length);
   // Wrap inline formulas
   if (typeof wrapInlineFormulas === 'function') contentHtml = wrapInlineFormulas(contentHtml);
   const T = window.TiptapBundle;
@@ -12124,17 +12149,8 @@ function showCachedPreview(node) {
       cell.style.textUnderlineOffset = '3px';
     });
   }
-  if (inkSvg) {
-    const wrap = document.createElement('div');
-    wrap.innerHTML = inkSvg;
-    const svg = wrap.firstChild;
-    if (svg) {
-      host.appendChild(svg);
-      live.addEventListener('scroll', () => {
-        svg.style.transform = `translate(${-live.scrollLeft}px, ${-live.scrollTop}px)`;
-      }, { passive: true });
-    }
-  }
+  renderTextBodyInk(host, inkSvg);
+  live.addEventListener('scroll', () => positionTextBodyInk(host, live), { passive: true });
 }
 
 // ---- Error monitoring ----
