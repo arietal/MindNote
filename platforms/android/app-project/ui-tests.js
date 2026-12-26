@@ -2658,25 +2658,29 @@ async function run() {
       await preview.getByText('Destination', { exact: true }).tap();
       assert.equal(await preview.locator('#crossEdgeToast').textContent(), 'Linked!');
 
-      const edge = preview.locator('.canvas-viewport > .body-canvas > .body-edges [data-edge-key="cross-7251-7252"]');
+      const edgeSelector = '.canvas-viewport > .body-canvas > .body-edges [data-edge-key="cross-7251-7252"]';
+      const edge = preview.locator(edgeSelector);
       const visibleEdgePoint = async () => {
         assert.equal(await preview.locator('.canvas-viewport').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(227, 242, 253)');
         assert.equal(await edge.count(), 1, 'The link is drawn in its own Canvas');
         assert.equal(await edge.locator('path[data-cross-from]').getAttribute('stroke'), '#9C27B0');
-        const point = await edge.locator('.edge-hit').evaluate(path => {
+        const point = await preview.waitForFunction(selector => {
+          const path = document.querySelector(`${selector} .edge-hit`);
+          if (!path?.getScreenCTM()) return null;
           const middle = path.getPointAtLength(path.getTotalLength() / 2);
           const { x, y } = new DOMPoint(middle.x, middle.y).matrixTransform(path.getScreenCTM());
           return document.elementFromPoint(x, y) === path ? { x, y } : null;
-        });
-        assert.ok(point, 'The edge can be selected above the background');
-        return point;
+        }, edgeSelector);
+        return point.jsonValue();
       };
       const point = await visibleEdgePoint();
       await preview.touchscreen.tap(point.x, point.y);
       await preview.locator('#edgeMenu').getByRole('button', { name: 'Label and style' }).waitFor();
-      await preview.evaluate(() => { select(nodes[0]); setMaximized(true); });
+      await preview.evaluate(() => select(nodes[0]));
+      await preview.locator('#tbMax').tap();
       await visibleEdgePoint();
-      await preview.evaluate(() => setMaximized(false));
+      await preview.locator('#tbBack').tap();
+      await preview.locator('#maxOverlay').waitFor({ state: 'hidden' });
 
       const downloading = preview.waitForEvent('download');
       await preview.getByRole('button', { name: 'Save JMM' }).tap();
@@ -2744,6 +2748,66 @@ async function run() {
       assert.equal(await active(), undefined);
       assert.deepEqual(await geometry(), initialGeometry);
       assert.deepEqual(await preview.evaluate(() => nodes.slice(1).map(node => node.el.closest('.body-canvas').parentElement.parentElement === node.parent.el)), [true, true]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('returning from a newly unrolled nested note preserves the main map layout', async () => {
+    const preview = await browser.newPage({ viewport: { width: 520, height: 820 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(6500);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Map layout', nodes: [
+          { id: 7280, titleHtml: 'Map root', x: 280, y: 375 },
+          { id: 7281, titleHtml: 'Left board', parentId: 7280, type: 'board', x: 60, y: 295, side: 'left',
+            boardW: 200, boardH: 145, cloud: { board: true, fill: '#e3f2fd' } },
+          { id: 7282, titleHtml: 'Right note', parentId: 7280, x: 460, y: 340, side: 'right',
+            cloud: { shape: 'rect', fill: '#e8f5e9' } }
+        ] });
+        panToNodeInstant(nodes[0]);
+      });
+      const touch = await preview.context().newCDPSession(preview);
+      const create = async (spot, label) => {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [spot] });
+        const option = preview.locator('.type-menu').getByRole('button', { name: label, exact: true });
+        await option.waitFor();
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await option.tap();
+      };
+      const unroll = async () => {
+        await preview.waitForFunction(() => selected && !selected._justSelected);
+        await preview.locator('.node.selected > .titlebar > .rollup').tap();
+        await preview.evaluate(() => Promise.allSettled(selected.el.getAnimations({ subtree: true }).map(animation => animation.finished)));
+        await preview.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      };
+      const state = () => preview.evaluate(() => ({
+        nodes: nodes.filter(node => !node._inBody).map(node => [node.id, node.x, node.y, node.bodyW, node.bodyH,
+          node.el.offsetWidth, node.el.offsetHeight, node.boardW, node.boardH, node._frameX]),
+        edges: [...document.querySelectorAll('#edges .edge-hit')].map(path => path.getAttribute('d')),
+        clouds: [...document.querySelectorAll('#clouds > path')].map(path => path.getAttribute('d')),
+        viewport: readJmmViewport()
+      }));
+
+      await create({ x: 120, y: 160 }, 'Canvas');
+      await unroll();
+      const before = await state();
+      assert.equal(before.edges.length, 2);
+      assert.equal(before.clouds.length, 2);
+      await preview.locator('#tbMax').tap();
+      const bounds = await preview.locator('#maxOverlay.open .canvas-viewport').boundingBox();
+      await create({ x: bounds.x + 120, y: bounds.y + 125 }, 'Node');
+      await unroll();
+      await preview.locator('#tbMax').tap();
+      await preview.waitForFunction(() => editorSaved?.previous);
+      await preview.locator('#tbBack').tap();
+      await preview.waitForFunction(() => editorSaved && !editorSaved.previous);
+      await preview.locator('#tbBack').tap();
+      await preview.locator('#maxOverlay').waitFor({ state: 'hidden' });
+      assert.deepEqual(await state(), before);
+      assert.equal(await preview.evaluate(() => selected.el.closest('.body-canvas').parentElement.parentElement === selected.parent.el), true);
     } finally {
       await preview.close();
     }

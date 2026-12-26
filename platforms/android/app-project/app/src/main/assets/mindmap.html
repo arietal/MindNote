@@ -3585,6 +3585,7 @@ function subtreePoints(n, pad) {
   return pts;
 }
 function drawClouds() {
+  if (editorMaximized) return;
   const host = document.getElementById('cloudDotsHost');
   if (host) host.innerHTML = '';
   let svg = document.getElementById('clouds');
@@ -4508,6 +4509,7 @@ function drawCrossEdges(svg, nodesInLayer) {
 
 function drawBodyEdges() {
   document.querySelectorAll('.body-canvas').forEach(canvasLayer => {
+    if (editorSaved && !editorSaved.element.contains(canvasLayer)) return;
     keepDocumentTextClear(canvasLayer);
     let svg = canvasLayer.querySelector(':scope > svg.body-edges');
     if (!svg) {
@@ -4546,6 +4548,10 @@ function drawBodyEdges() {
   });
 }
 function drawEdges() {
+  if (editorMaximized) {
+    drawBodyEdges();
+    return;
+  }
   edgesSvg.innerHTML = '';
   const isVisible = (n) => n.el && n.el.parentNode && n.el.style.display !== 'none';
   const visibleNodes = nodes.filter(n => !n._inBody && isVisible(n));
@@ -4747,6 +4753,7 @@ function nodeMapBounds() {
 }
 window.zoomOffsetX = 0; window.zoomOffsetY = 0;
 function sizeContent({ preserveView = false } = {}) {
+  if (editorMaximized) return;
   const b = nodeMapBounds();
   const vw = window.innerWidth, vh = window.innerHeight;
   const padX = Math.min(vw * 0.25, 200);
@@ -4926,7 +4933,10 @@ function panThenLayout(n) {
   if (!n || !n.el) return;
   requestAnimationFrame(() => {
     layoutPreservingNode(n);
-    requestAnimationFrame(() => panToFit(n, { pillOnly: true, smooth: true }));
+    requestAnimationFrame(() => {
+      if (n._inBody) revealBodyNode(n);
+      else if (!editorMaximized) panToFit(n, { pillOnly: true, smooth: true });
+    });
   });
 }
 function panToNodeInstant(n) {
@@ -5838,9 +5848,10 @@ function layoutNodeGeometry(root, isNestedLayout) {
   });
   
   
-  // Process boards bottom-up so nested boards are sized before parents
-  boardsDeepestFirst().forEach(fitBoardToDescendants);
-  nodes.filter(n => n.type === 'floating').forEach(fn => {
+  // Nested layouts can run while the main map has no measurable boxes.
+  const inLayout = node => !isNestedLayout || layoutRootFor(node) === root;
+  boardsDeepestFirst().filter(inLayout).forEach(fitBoardToDescendants);
+  nodes.filter(n => n.type === 'floating' && inLayout(n)).forEach(fn => {
     if (fn.folded) return;
     fn.children.forEach((c, i) => {
       if (c.type === 'floating') return;
@@ -7456,7 +7467,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
   updateRollButtons();
   if (field === 'body' && !isQuery && typeof showCachedPreview === 'function') showCachedPreview(node);
   if (field === 'title' && node.titleHtml !== prev.titleHtml) layoutEditedTitle(node);
-  else if (nodes[0]) layoutHierarchical(nodes[0], { reflow });
+  else if (nodes[0]) layoutHierarchical(layoutRootFor(node), { reflow });
   nodes.forEach(nd => { if (nd.el) nd.el.style.transition = ''; });
   if (node.updateFoldBtn) node.updateFoldBtn();
   if (isQuery) updateQueryNodes();
@@ -7606,6 +7617,12 @@ function setMaximized(on, target = editingNode || selected) {
       saveSession();
     }
     renderBreadcrumbs();
+    drawEdges();
+    if (!previous) {
+      drawClouds();
+      redrawAnnotations();
+      for (const board of boardsDeepestFirst()) board.placeBoardHandle?.();
+    }
     if (viewport) restoreJmmViewport(viewport);
     if (bodyAnnotationNode?.bodyType === 'canvas') syncInkOverlay();
     else if (!tiptapEditor) closeTiptapEditor();
