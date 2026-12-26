@@ -2692,6 +2692,62 @@ async function run() {
     }
   });
 
+  test('Maximize opens nested nodes and Back and Escape return one view at a time', async () => {
+    const preview = await browser.newPage({ viewport: { width: 540, height: 800 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(6500);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Nested views', nodes: [
+          { id: 7290, titleHtml: 'Outer Canvas', bodyType: 'canvas', rolledUp: false, bodyW: 415, bodyH: 320 },
+          { id: 7291, titleHtml: 'Inner Canvas', parentId: 7290, inBody: true, isNestedMapRoot: true,
+            bodyType: 'canvas', rolledUp: false, bodyW: 260, bodyH: 190, x: 40, y: 45 },
+          { id: 7292, titleHtml: 'Nested note', parentId: 7291, inBody: true, isNestedMapRoot: true,
+            bodyHtml: '<p>Note body</p>', rolledUp: false, bodyW: 170, bodyH: 85, x: 30, y: 35 }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+      });
+      const button = preview.locator('#tbMax');
+      const back = preview.locator('#tbBack');
+      const overlay = preview.locator('#maxOverlay');
+      const active = () => preview.evaluate(() => editorSaved?.node.id);
+      const labels = () => preview.locator('#breadcrumbBar button').allTextContents();
+      const geometry = () => preview.evaluate(() => nodes.slice(1).map(node => [node.x, node.y, node.bodyW, node.bodyH]));
+      const initialGeometry = await geometry();
+
+      await button.tap();
+      assert.equal(await active(), 7290);
+      assert.equal(await button.isVisible(), false);
+      await overlay.getByText('Inner Canvas', { exact: true }).tap();
+      assert.equal(await button.getAttribute('title'), 'Maximize');
+      await button.tap();
+      assert.equal(await active(), 7291);
+      assert.deepEqual(await labels(), ['Outer Canvas', 'Inner Canvas']);
+      await overlay.getByText('Nested note', { exact: true }).tap();
+      await button.tap();
+      assert.equal(await active(), 7292);
+      assert.deepEqual(await labels(), ['Outer Canvas', 'Inner Canvas', 'Nested note']);
+
+      await overlay.getByText('Note body', { exact: true }).dblclick();
+      await overlay.locator('.ProseMirror[contenteditable="true"]').waitFor();
+      await preview.keyboard.press('Escape');
+      assert.equal(await active(), 7291);
+      assert.deepEqual(await labels(), ['Outer Canvas', 'Inner Canvas']);
+      await back.tap();
+      assert.equal(await active(), 7290);
+      await overlay.getByText('Inner Canvas', { exact: true }).waitFor();
+      await preview.keyboard.press('Escape');
+      await overlay.waitFor({ state: 'hidden' });
+      assert.equal(await active(), undefined);
+      assert.deepEqual(await geometry(), initialGeometry);
+      assert.deepEqual(await preview.evaluate(() => nodes.slice(1).map(node => node.el.closest('.body-canvas').parentElement.parentElement === node.parent.el)), [true, true]);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('Canvas body pans independently and restores its local viewport after reopening', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 620 }, isMobile: true, hasTouch: true });
     try {
@@ -2768,7 +2824,7 @@ async function run() {
       await preview.mouse.move(origin.x, origin.y);
       await preview.mouse.wheel(0, -120);
       await preview.waitForFunction(() => nodes[0].innerZoom > 1);
-      await preview.locator('#tbMax').tap();
+      await preview.locator('#tbBack').tap();
       await preview.locator('#maxOverlay').waitFor({ state: 'hidden' });
       const finalView = (await state()).inner;
       await preview.evaluate(() => {
@@ -2873,7 +2929,8 @@ async function run() {
       await preview.waitForFunction(() => editorMaximized && inkOverlay.wrap.offsetHeight > 300);
       assert.deepEqual((await state()).strokes, inline.strokes);
       await draw(43, 50);
-      await preview.locator('#tbMax').tap();
+      await preview.locator('#tbBack').tap();
+      await preview.locator('#maxOverlay').waitFor({ state: 'hidden' });
       const restored = await state();
       assert.equal(restored.full, false);
       assert.equal(restored.target, 'inkOverlay');
@@ -2894,7 +2951,8 @@ async function run() {
       await preview.locator('#editAnnotate').tap();
       assert.equal((await state()).strokes.length, 2);
       await preview.locator('#annText').tap();
-      await preview.locator('#tbMax').tap();
+      await preview.locator('#tbBack').tap();
+      await preview.locator('#maxOverlay').waitFor({ state: 'hidden' });
       assert.equal(await ink.locator('polyline').count(), 2);
 
       const left = (await ink.boundingBox()).x;

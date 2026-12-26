@@ -298,6 +298,7 @@ SOFTWARE.
   .node.editing .body-content { min-height: 0; height: 100%; overflow: auto; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; }
   .node.editing .ProseMirror { min-height: 0; overflow: visible; touch-action: pan-x pan-y; white-space: pre-wrap; word-wrap: break-word; }
   .node.maximized { margin: 0 !important; box-shadow: none; position: relative !important; transform: none !important; transition: none !important; left: auto !important; top: auto !important; width: 100% !important; height: 100% !important; z-index: auto; background: #fff; pointer-events: auto; box-sizing: border-box; flex: 1; display: flex !important; flex-direction: column; }
+  .node.maximized[hidden] { display: none !important; }
 #maxOverlay { position: fixed; left: 0; right: 0; top: 105px; bottom: 0; z-index: 150; background: #fff; display: none; flex-direction: column; box-sizing: border-box; overflow: hidden; }
 #maxOverlay.open { display: flex; }
   .node.maximized > .body.open { border-radius: 0; border-left: none; border-right: none; border-bottom: none; }
@@ -1948,8 +1949,6 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     const wasRolled = n.rolledUp;
     select(n);
     setRolled(!n.rolledUp);
-    const tbMax = document.getElementById('tbMax');
-    if (tbMax) tbMax.style.display = n.rolledUp ? 'none' : 'inline-flex';
     // After unroll, wait for transition to complete then pan+layout
     if (wasRolled) {
       const body = n.el.querySelector('.body');
@@ -2262,6 +2261,7 @@ function updateRollButtons(targets = nodes) {
     btn.classList.toggle('show', show);
     nd.el.classList.toggle('has-body', bodyHasContent(nd) && nd.rolledUp);
   });
+  updateMaximizeButton();
 }
 let layoutQueued = false;
 function scheduleLayout() {
@@ -2468,12 +2468,6 @@ function select(n) {
   if (prev && prev.updateFoldBtn) prev.updateFoldBtn();
   if (n && n.updateFoldBtn) n.updateFoldBtn();
   updateRollButtons();
-  // Maximize available on any unrolled note, editing or not
-  const tbMax = document.getElementById('tbMax');
-  if (tbMax) {
-    const unrolled = n && n.el && !n.el.classList.contains('rolled');
-    tbMax.style.display = unrolled || editorSaved?.node?.bodyType === 'canvas' ? 'inline-flex' : 'none';
-  }
   if (typeof redrawAnnotations === 'function') redrawAnnotations();
 }
 function selectAndPan(n) {
@@ -6505,9 +6499,8 @@ function openTiptapEditor(n, field) {
   const bar = document.getElementById('editBar');
   bar.style.display = 'flex';
   bar.dataset.nodeId = n.id;
-  const tbMax = document.getElementById('tbMax');
   const tbDone = document.getElementById('tbDone');
-  if (tbMax) tbMax.style.display = 'inline-flex';
+  updateMaximizeButton();
   if (tbDone) tbDone.style.display = 'inline-flex';
   if (field === 'body') setTimeout(fitEditingNode, 300);
   const host = field === 'body' ? n.el.querySelector('.body-content') : n.el.querySelector('.title');
@@ -7283,9 +7276,9 @@ function layoutEditedTitle(node) {
 }
 function closeTiptapEditor({ reflow = true } = {}) {
   if (bodyAnnotationNode) {
-    const canvasInk = bodyAnnotationNode.bodyType === 'canvas';
+    const annotationNode = bodyAnnotationNode;
     setEditorAnnotate(false);
-    if (canvasInk) restoreEditorSize();
+    if (annotationNode.bodyType === 'canvas') restoreEditorSize(annotationNode);
   }
   clearNoteImageControls();
   closeSubMenus();
@@ -7295,15 +7288,10 @@ function closeTiptapEditor({ reflow = true } = {}) {
   if (!tiptapEditor || !editingNode) {
     editingNode = null;
     editingTableSchema = null;
-    document.getElementById('editBar').style.display = 'none';
-  const tbMax = document.getElementById('tbMax');
+    document.getElementById('editBar').style.display = editorMaximized ? 'flex' : 'none';
   const tbDone = document.getElementById('tbDone');
   if (tbDone) tbDone.style.display = 'none';
-  // Keep maximize available if a selected node is still unrolled
-  if (tbMax) {
-    const unrolled = selected && selected.el && !selected.el.classList.contains('rolled');
-    tbMax.style.display = unrolled ? 'inline-flex' : 'none';
-  }
+  updateMaximizeButton();
   const annBar = document.getElementById('annBar');
   const penBar = document.getElementById('penBar');
   const penStyleBar = document.getElementById('penStyleBar');
@@ -7421,7 +7409,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
   node.el.classList.remove('editing');
   delete node.el.dataset.annotating;
   delete node.el.dataset.field;
-  restoreEditorSize();
+  restoreEditorSize(node);
   node.el.style.zIndex = '';
   tiptapEditor.destroy();
   tiptapEditor = null;
@@ -7453,7 +7441,8 @@ function closeTiptapEditor({ reflow = true } = {}) {
   });
   if (inkOverlay) { inkOverlay.wrap.style.display = 'none'; inkOverlay.strokes = []; }
   if (window.Android && Android.annotateOff) Android.annotateOff();
-  document.getElementById('editBar').style.display = 'none';
+  document.getElementById('editBar').style.display = editorMaximized ? 'flex' : 'none';
+  document.getElementById('tbDone').style.display = 'none';
   updateRollButtons();
   if (field === 'body' && !isQuery && typeof showCachedPreview === 'function') showCachedPreview(node);
   if (field === 'title' && node.titleHtml !== prev.titleHtml) layoutEditedTitle(node);
@@ -7479,13 +7468,22 @@ function closeTiptapEditor({ reflow = true } = {}) {
 
 document.querySelectorAll('button[data-cmd="undo"]').forEach(b => b.onclick = (e) => { if (!tiptapEditor) { e.stopPropagation(); doUndo(); } });
 document.querySelectorAll('button[data-cmd="redo"]').forEach(b => b.onclick = (e) => { if (!tiptapEditor) { e.stopPropagation(); doRedo(); } });
-const MAX_OUT = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#000" stroke-width="2"><path d="M4 9V4h5M4 4l6 6M20 9V4h-5M20 4l-6 6M4 15v5h5M4 20l6-6M20 15v5h-5M20 20l-6-6"/></svg>';
-const MAX_IN = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#000" stroke-width="2"><path d="M10 4v5H5M10 9L4 3M14 4v5h5M14 9l6-6M10 20v-5H5M10 15l-6 6M14 20v-5h5M14 15l6 6"/></svg>';
 let editorMaximized = false;
 let editorSaved = null;
 let maxOverlay = null;
 const maxToolbars = ['mainBar', 'editBar', 'annBar', 'penBar', 'penStyleBar'].map(id => document.getElementById(id));
 const maxHeaderResize = new ResizeObserver(fitMaximized);
+
+function maximizeTarget() {
+  const target = editingNode?.el.classList.contains('editing') || editorAnnotating ? editingNode : selected;
+  if (!target?.el.isConnected || (target.rolledUp && target !== editingNode)) return null;
+  if (editorSaved && (target === editorSaved.node || !editorSaved.element.contains(target.el))) return null;
+  return target;
+}
+
+function updateMaximizeButton() {
+  document.getElementById('tbMax').style.display = maximizeTarget() ? 'inline-flex' : 'none';
+}
 
 function ensureMaxOverlay() {
   if (maxOverlay) return maxOverlay;
@@ -7519,42 +7517,39 @@ function fitMaximized() {
   if (editorAnnotating && typeof syncInkOverlay === 'function') syncInkOverlay();
 }
 
-function setMaximized(on) {
-  const btn = document.getElementById('tbMax');
-  // A nested editor can change the selection while the full-screen owner stays the same.
-  const el = on ? (editingNode || selected)?.el : editorSaved?.element;
-  if (!el && on) return;
-  if (!el && !on) { editorMaximized = false; return; }
-  editorMaximized = on;
-  const maxNode = nodes.find(n => n.el === el) || editingNode;
-  if (on && typeof pushWorld === 'function') pushWorld(maxNode);
-  if (!on && typeof popWorldSilent === 'function') popWorldSilent();
-  btn.innerHTML = on ? MAX_IN : MAX_OUT;
-  btn.title = on ? 'Restore' : 'Maximize';
-  const overlay = ensureMaxOverlay();
+function setMaximized(on, target = editingNode || selected) {
   if (on) {
+    if (!target?.el.isConnected || (editorSaved && (target === editorSaved.node || !editorSaved.element.contains(target.el)))) return;
+    const { el } = target;
     const body = el.querySelector(':scope > .body');
-    const typedTable = maxNode?.tableSchema?.length ? 'table' : 'table.typed-table';
+    const typedTable = target.tableSchema?.length ? 'table' : 'table.typed-table';
     const tableWidth = body?.querySelector(`:scope > .body-content ${typedTable}`)?.offsetWidth;
     if (tableWidth) el.style.setProperty('--maximized-table-width', tableWidth + 'px');
-    const canvas = document.getElementById('canvas');
+
+    const previous = editorSaved;
     const placeholder = document.createComment('full-screen note position');
     el.before(placeholder);
+    ensureRootWorld();
     editorSaved = {
-      node: maxNode,
+      node: target,
       element: el,
       placeholder,
-      viewport: readJmmViewport()
+      previous,
+      worldDepth: worldStack.length,
+      viewport: previous ? null : readJmmViewport()
     };
-    // Hide the main canvas. Full-screen is the only content.
-    if (canvas) canvas.style.display = 'none';
-    // Move the node into the full-screen context
+    editorMaximized = true;
+    const overlay = ensureMaxOverlay();
     overlay.appendChild(el);
+    if (previous) previous.element.hidden = true;
+    else canvas.style.display = 'none';
     overlay.classList.add('open');
     el.classList.add('maximized');
     if (body) body.classList.add('open');
+    pushWorld(target);
     const editBar = document.getElementById('editBar');
     if (editBar && !editorAnnotating) editBar.style.display = 'flex';
+    select(target);
     fitMaximized();
     maxToolbars.forEach(bar => maxHeaderResize.observe(bar, { box: 'border-box' }));
     const breadcrumb = document.getElementById('breadcrumbBar');
@@ -7574,45 +7569,52 @@ function setMaximized(on) {
       setTimeout(syncInkOverlay, 220);
     }
   } else {
-    maxHeaderResize.disconnect();
-    if (window.visualViewport) {
-      window.visualViewport.removeEventListener('resize', fitMaximized);
-      window.visualViewport.removeEventListener('scroll', fitMaximized);
-    }
+    if (!editorSaved) return;
+    const { node, element: el, placeholder, previous, viewport, worldDepth } = editorSaved;
+    editorSaved = previous;
+    editorMaximized = !!previous;
     el.classList.remove('maximized');
     el.style.removeProperty('--maximized-table-width');
-    if (editorSaved.placeholder.isConnected) editorSaved.placeholder.replaceWith(el);
-    else if (maxNode) nodeContainer(maxNode).appendChild(el);
-    if (maxNode) {
-      el.classList.toggle('rolled', maxNode.rolledUp);
-      el.querySelector(':scope > .body')?.classList.toggle('open', !maxNode.rolledUp);
-    }
-    overlay.classList.remove('open');
-    overlay.style.height = '';
-    // Restore the main canvas and scroll position
-    const canvas = document.getElementById('canvas');
-    if (canvas) {
+    if (placeholder.isConnected) placeholder.replaceWith(el);
+    else if (nodes.includes(node)) nodeContainer(node).appendChild(el);
+    else el.remove();
+    el.classList.toggle('rolled', node.rolledUp);
+    el.querySelector(':scope > .body')?.classList.toggle('open', !node.rolledUp);
+    if (previous) {
+      previous.element.hidden = false;
+    } else {
+      maxHeaderResize.disconnect();
+      window.visualViewport?.removeEventListener('resize', fitMaximized);
+      window.visualViewport?.removeEventListener('scroll', fitMaximized);
+      maxOverlay.classList.remove('open');
+      maxOverlay.style.height = '';
       canvas.style.display = '';
-      if (editorSaved.viewport) restoreJmmViewport(editorSaved.viewport);
     }
-    editorSaved = null;
+    if (worldStack.length > worldDepth) {
+      worldStack.length = worldDepth;
+      saveSession();
+    }
+    renderBreadcrumbs();
+    if (viewport) restoreJmmViewport(viewport);
     if (bodyAnnotationNode?.bodyType === 'canvas') syncInkOverlay();
     else if (!tiptapEditor) closeTiptapEditor();
-    // Buttons go back into the canvas context
-    if (typeof updateNodeButtons === 'function') updateNodeButtons();
+    if (previous) {
+      select(nodes.includes(node) ? node : previous.node);
+      fitMaximized();
+    } else {
+      updateMaximizeButton();
+      updateNodeButtons();
+    }
   }
 }
-function restoreEditorSize() {
-  if (editorMaximized) setMaximized(false);
+function restoreEditorSize(node) {
+  if (editorSaved?.node === node) setMaximized(false);
 }
 wireToolbarButton(document.getElementById('tbMax'), () => {
-  const target = editingNode || editorSaved?.node || selected;
-  window._maxDebug = { target: target?.text?.slice(0, 10), editing: !!editingNode, maximized: editorMaximized };
-  if (!target || !target.el) return;
-  if (!editingNode && target.bodyType !== 'canvas') editingNode = target;
-  setMaximized(!editorMaximized);
-  window._maxDebug.after = editorMaximized;
-  if (tiptapEditor) setTimeout(() => { try { tiptapEditor.commands.focus(); } catch(err) {} }, 0);
+  const target = maximizeTarget();
+  if (!target) return;
+  if (!tiptapEditor && !editorAnnotating) editingNode = target.bodyType === 'canvas' ? null : target;
+  setMaximized(true, target);
 });
 wireToolbarButton(document.getElementById('tbDone'), () => closeTiptapEditor());
 document.addEventListener('pointerdown', (e) => {
@@ -8877,6 +8879,7 @@ function setEditorAnnotate(on) {
     if (!canvasInk || !editorMaximized) editBar.style.display = 'none';
   }
   syncInkOverlay();
+  updateMaximizeButton();
   if (editorMaximized && maxOverlay) {
     setTimeout(syncInkOverlay, 50);
     setTimeout(syncInkOverlay, 200);
@@ -13531,7 +13534,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   function loadJsonData(data) {
     const map = sanitizeMap(data);
     if (editingNode) closeTiptapEditor({ reflow: false });
-    if (editorMaximized) setMaximized(false);
+    while (editorSaved) setMaximized(false);
     rememberJmmLayout();
     activeEdgeKey = null;
     const documentId = map.documentId || createJmmId();
@@ -13983,8 +13986,9 @@ document.addEventListener('keydown', (e) => {
   // Escape while editing = same as touching outside
   if (e.key === 'Escape') {
     e.preventDefault();
-    if (isEditing()) closeTiptapEditor();
-    if (editorMaximized && typeof setMaximized === 'function') setMaximized(false);
+    if (tiptapEditor) closeTiptapEditor();
+    else if (editorMaximized) setMaximized(false);
+    else if (isEditing()) closeTiptapEditor();
     else if (typeof popWorld === 'function') popWorld();
     return;
   }
@@ -14213,6 +14217,8 @@ function renderBreadcrumbs() {
 }
 
 function jumpToWorld(index) {
+  if (index >= worldStack.length - 1) return;
+  if (tiptapEditor || bodyAnnotationNode) closeTiptapEditor({ reflow: false });
   while (worldStack.length - 1 > index) popWorld();
 }
 window.showTravelList = showTravelList;
@@ -14386,8 +14392,8 @@ function cancelLinkPick() {
 
 function goToShadowSource(source) {
   if (!nodes.includes(source)) return;
-  if (tiptapEditor) closeTiptapEditor({ reflow: false });
-  else if (editorMaximized) setMaximized(false);
+  if (tiptapEditor || bodyAnnotationNode) closeTiptapEditor({ reflow: false });
+  while (editorSaved) setMaximized(false);
   const ancestors = [];
   for (let parent = source.parent; parent; parent = parent.parent) ancestors.unshift(parent);
   for (const parent of ancestors) {
