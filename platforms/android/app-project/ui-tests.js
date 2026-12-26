@@ -1859,6 +1859,96 @@ async function run() {
     }
   });
 
+  test('Android working map checkpoint restores nested selection, active edits, ink, and attachments', async () => {
+    const preview = await browser.newPage({ viewport: { width: 520, height: 780 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(8000);
+    const documentId = '78b439c0-a810-4a3c-95f0-c501d5929490';
+    const attachment = Buffer.from('Meeting notes\n'.repeat(24000)).toString('base64');
+    async function restartFromCheckpoint() {
+      const chunks = await preview.evaluate(() => {
+        const exportChunk = MindMap.readNativeExportChunk(0);
+        const size = MindMap.prepareNativeRecovery();
+        if (MindMap.readNativeExportChunk(0) !== exportChunk) throw new Error('Checkpoint overwrote a pending file export');
+        const chunks = [];
+        for (let offset = 0; offset < size; offset += 256 * 1024) chunks.push(MindMap.readNativeRecoveryChunk(offset));
+        MindMap.finishNativeRecovery(true);
+        if (MindMap.prepareNativeRecovery() !== 0) throw new Error('An unchanged checkpoint was staged again');
+        return chunks;
+      });
+      assert.ok(chunks.length >= 2);
+      await preview.reload();
+      assert.equal(await preview.evaluate(chunks => {
+        MindMap.beginNativeJmm();
+        for (const chunk of chunks) MindMap.appendNativeJmmChunk(chunk);
+        return MindMap.restoreNativeRecovery();
+      }, chunks), true);
+    }
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(({ documentId, attachment }) => {
+        loadJsonData({ schemaVersion: 2, documentId, name: 'Working map', nodes: [
+          { id: 7300, titleHtml: 'Canvas', bodyType: 'canvas', rolledUp: false },
+          { id: 7301, titleHtml: 'Nested note', parentId: 7300, inBody: true, isNestedMapRoot: true, rolledUp: false,
+            bodyHtml: '<p><strong>Original</strong> <span class="formula-value" data-formula="=SUM(1,3)">4</span></p>' },
+          { id: 7302, titleHtml: 'Meeting notes.txt', parentId: 7300,
+            attachment: { name: 'Meeting notes.txt', mimeType: 'text/plain', content: attachment } }
+        ] });
+        MindMap.prepareNativeJmm();
+        const [, note] = nodes;
+        setMaximized(true, nodes[0]);
+        setMaximized(true, note);
+        openTiptapEditor(note, 'body');
+      }, { documentId, attachment });
+      await preview.locator('.node.editing .ProseMirror').click();
+      await preview.keyboard.press('End');
+      await preview.keyboard.insertText(' Unsaved draft');
+      await preview.evaluate(() => {
+        const text = tiptapEditor.view.dom.querySelector('strong').firstChild;
+        getSelection().setBaseAndExtent(text, 1, text, 4);
+      });
+      await restartFromCheckpoint();
+      await preview.waitForFunction(() => getSelection().toString() === 'rig');
+      assert.deepEqual(await preview.evaluate(expectedAttachment => ({
+        documentId: activeJmmId, title: currentMapName, selected: selected.id,
+        frames: [editorSaved.previous.node.id, editorSaved.node.id],
+        text: tiptapEditor.view.dom.textContent.trim(), style: tiptapEditor.getHTML().includes('<strong>Original</strong>'),
+        formula: tiptapEditor.view.dom.querySelector('[data-formula]')?.dataset.formula,
+        attachmentIntact: nodes.find(n => n.id === 7302).attachment.content === expectedAttachment
+      }), attachment), { documentId, title: 'Working map', selected: 7301, frames: [7300, 7301],
+        text: 'Original 4 Unsaved draft', style: true, formula: '=SUM(1,3)', attachmentIntact: true });
+
+      await preview.evaluate(() => {
+        closeTiptapEditor({ reflow: false });
+        const canvasNode = editorSaved.node;
+        if (canvasNode.rolledUp) canvasNode.setRolled(false, { animate: false });
+        startCanvasAnnotation(canvasNode);
+      });
+      const ink = preview.locator('#inkOverlay');
+      await ink.waitFor();
+      const surface = await ink.boundingBox();
+      await preview.mouse.move(surface.x + 32, surface.y + 40);
+      await preview.mouse.down();
+      await preview.mouse.move(surface.x + 90, surface.y + 80, { steps: 8 });
+      await preview.mouse.up();
+      assert.equal(await preview.evaluate(() => inkOverlay.strokes.length), 1);
+      await restartFromCheckpoint();
+      assert.deepEqual(await preview.evaluate(() => [bodyAnnotationNode.id, inkOverlay.strokes.length]), [7300, 1]);
+      const finalMap = await preview.evaluate(() => {
+        const { size } = MindMap.prepareNativeJmm();
+        const bytes = new Uint8Array(size);
+        for (let offset = 0; offset < size; offset += 256 * 1024) {
+          bytes.set(Uint8Array.from(atob(MindMap.readNativeExportChunk(offset)), ch => ch.charCodeAt(0)), offset);
+        }
+        return JSON.parse(fflate.strFromU8(fflate.unzipSync(bytes)['map.json']));
+      });
+      assert.equal(finalMap.recovery, undefined);
+      assert.match(finalMap.nodes.find(n => n.id === 7300).bodyHtml, /body-ink/);
+      assert.match(finalMap.nodes.find(n => n.id === 7301).bodyHtml, /Unsaved draft/);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('map and body creation menus offer floating node types on right-click and long press', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 620 }, isMobile: true, hasTouch: true });
     preview.setDefaultTimeout(8000);
@@ -1871,6 +1961,7 @@ async function run() {
         ] });
         select(nodes[0]);
       });
+      assert.equal(await preview.getByRole('button', { name: 'Add floating map' }).count(), 0);
       const menu = preview.locator('.type-menu');
       await preview.mouse.dblclick(640, 310);
       assert.equal(await preview.evaluate(() => nodes.length), 1);

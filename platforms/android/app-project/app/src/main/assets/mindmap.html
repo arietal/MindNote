@@ -657,7 +657,6 @@ SOFTWARE.
   <svg id="annLayer" class="ann-layer" width="4000" height="4000"></svg>
   <button id="btnAddChild" class="node-btn" title="Add child"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2.5"><path d="M12 5v14M5 12h14"/></svg></button>
   <button id="btnAddSibling" class="node-btn" title="Add sibling"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
-  <button id="btnAddRoot" class="node-btn" title="Add floating map" style="display:none"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 8v8M8 12h8"/></svg></button>
   <div id="dropZone" style="position:absolute;display:none;height:3px;background:#FFEB3B;border-radius:2px;pointer-events:none;z-index:7;"></div>
   </div>
 </div>
@@ -1734,15 +1733,6 @@ window.addEventListener('unhandledrejection', (e) => dbg('REJECT ' + (e.reason &
 const canvas = document.getElementById('canvas');
 const content = document.getElementById('content');
 document.getElementById('tbCanvasBg').onclick = (e) => showCanvasBackgroundPicker(e.currentTarget);
-document.getElementById('btnAddRoot').onclick = () => {
-  const x = selected ? selected.x + nodeW(selected) + 100 : 200;
-  const y = selected ? selected.y : 200;
-  const n = addFloatingRoot('New Map', x, y);
-  preventRootOverlap();
-  sizeContent({ preserveView: true });
-  fadeIn(n);
-  selectAndPan(n);
-};
 const edgesSvg = document.getElementById('edges');
 const annLayer = document.getElementById('annLayer');
 let nodes = [];
@@ -2491,8 +2481,7 @@ function select(n) {
   const star = document.getElementById('btnAddSibling');
   plus.style.display = n ? 'block' : 'none';
   star.style.display = (n && n.parent && !n.isNestedMapRoot && !(n._isShadow && !n.parent._isShadow)) ? 'block' : 'none';
-  const rootBtn = document.getElementById('btnAddRoot');
-  if (rootBtn) rootBtn.style.display = n ? 'block' : 'none';
+  window.MindMap?.markRecoveryChanged?.();
   // Don't layout on select - it causes slide animation
   setTimeout(() => drawEdges(), 300);
   if (n) updateNodeButtons();
@@ -3886,11 +3875,6 @@ function getRootNodes() {
 function isSingleRoot() {
   return getRootNodes().length === 1;
 }
-function addFloatingRoot(text, x, y) {
-  const n = createNode(text || 'New Map', x || 100, y || 100, null, 'normal');
-  n.isFloatingRoot = true;
-  return n;
-}
 function preventRootOverlap() {
   const roots = getRootNodes();
   if (roots.length < 2) return;
@@ -4755,6 +4739,7 @@ function getJmmLayout(documentId) {
   return layout;
 }
 function queueJmmLayoutSave() {
+  window.MindMap?.markRecoveryChanged?.();
   if (!activeJmmId) return;
   clearTimeout(jmmLayoutTimer);
   jmmLayoutTimer = setTimeout(rememberJmmLayout, 200);
@@ -6524,7 +6509,7 @@ function wireToolbarButton(btn, action) {
     action(e);
   };
 }
-function openTiptapEditor(n, field) {
+function openTiptapEditor(n, field, draft = null) {
   if ((n.bodyType === 'canvas' || n.attachment || n._source?.attachment) && field === 'body') return;
   if (editingNode && (editingNode !== n || editingField !== field)) closeTiptapEditor({ reflow: false });
   clearNoteImageControls();
@@ -6607,10 +6592,11 @@ function openTiptapEditor(n, field) {
   if (T.Color) exts.push(T.Color);
   if (T.Highlight) exts.push(T.Highlight);
   if (T.TextAlign) exts.push(T.TextAlign.configure({ types: ['heading', 'paragraph'] }));
-  const startHtml = field === 'body' 
+  const startHtml = draft?.html ?? (field === 'body'
     ? (n.query ? `<p>${escapeHtml(n.query)}</p>` : (n.bodyHtml || ''))
-    : (n.titleHtml || n.html || n.text || '');
-  const content = window._tableFallback ? tableToFallback(cleanHtml(startHtml)) : seedEmptyCells(cleanHtml(startHtml));
+    : (n.titleHtml || n.html || n.text || ''));
+  const content = draft ? startHtml
+    : window._tableFallback ? tableToFallback(cleanHtml(startHtml)) : seedEmptyCells(cleanHtml(startHtml));
   try {
     tiptapEditor = new T.Editor({
       element: host,
@@ -6623,6 +6609,7 @@ function openTiptapEditor(n, field) {
       },
       onTransaction: ({ editor }) => { updateToolbarState(editor); },
       onUpdate: ({ editor }) => { 
+        window.MindMap?.markRecoveryChanged?.();
         updateTableControls(editor); 
         scheduleGripSync(); 
         updateLiveFormulas(editor);
@@ -6707,14 +6694,16 @@ function openTiptapEditor(n, field) {
     dbg('EDITOR ' + (err && err.message) + ' ' + (err && err.stack ? err.stack.split('\n')[1] : ''));
     return;
   }
-  stripEmptyParagraphs(tiptapEditor);
-  requestAnimationFrame(() => stripEmptyParagraphs(tiptapEditor));
+  if (!draft) {
+    stripEmptyParagraphs(tiptapEditor);
+    requestAnimationFrame(() => stripEmptyParagraphs(tiptapEditor));
+  }
   // One post-commit sync restores formula metadata Tiptap stripped on init.
   // Attribute only — never rewrite td/th textContent inside ProseMirror.
   if (field === 'body') {
     requestAnimationFrame(() => {
       const tmp = document.createElement('div');
-      tmp.innerHTML = n.bodyHtml || '';
+      tmp.innerHTML = draft?.html ?? n.bodyHtml ?? '';
       const keyOf = (cell) => {
         const row = cell.parentElement;
         return (row ? row.rowIndex : -1) + ':' + cell.cellIndex;
@@ -7736,7 +7725,7 @@ document.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#tableCellMenu, #colorPickerMenu, #colorEditor, #attachmentMenu')) return;
   if (e.target.closest('#inkOverlay') || editorAnnotating) return;
   if (e.target.closest('#mainBar, #breadcrumbBar, #tbMax, #tbDone')) return;
-  if (e.target.closest('#btnAddChild') || e.target.closest('#btnAddSibling') || e.target.closest('#btnAddRoot')) return;
+  if (e.target.closest('#btnAddChild, #btnAddSibling')) return;
   if (e.target.closest('#editPlus, #plusMenu, .type-menu')) return;
   closeTiptapEditor();
 }, true);
@@ -9018,8 +9007,8 @@ function showInkPreview(node) {
   const fresh = tmp.querySelector('svg');
   if (svg) svg.replaceWith(fresh); else host.appendChild(fresh);
 }
-function loadInk(node) {
-  const src = editingField === 'title' ? (node.titleHtml || '') : (node.bodyHtml || '');
+function loadInk(node, markupOverride) {
+  const src = markupOverride ?? (editingField === 'title' ? (node.titleHtml || '') : (node.bodyHtml || ''));
   const cls = editingField === 'title' ? 'title-ink' : 'body-ink';
   if (!src.includes(cls)) return [];
   const markup = document.createElement('template');
@@ -11049,6 +11038,7 @@ const editBar = document.getElementById('editBar');
 // =============================================================================
 const history = { undo: [], redo: [], limit: 100 };
 function pushHistory(entry, stack = history) {
+  window.MindMap?.markRecoveryChanged?.();
   stack.undo.push(entry);
   if (stack.undo.length > history.limit) stack.undo.shift();
   stack.redo.length = 0;
@@ -12368,6 +12358,139 @@ function guardedObserver(name, callback, maxCalls = 50) {
     return jmmBase64(nativeExport.bytes.subarray(offset, offset + 256 * 1024));
   };
   window.MindMap.clearNativeExport = () => { nativeExport = null; };
+
+  let recoveryRevision = 1;
+  let savedRecoveryRevision = 0;
+  let nativeRecovery = null;
+  window.MindMap.markRecoveryChanged = () => { recoveryRevision++; };
+  if (useNativeJmmSave) {
+    for (const event of ['pointerup', 'pointercancel', 'change', 'keydown']) {
+      document.addEventListener(event, MindMap.markRecoveryChanged, true);
+    }
+  }
+  function recoveryPoint(root, node, offset) {
+    const path = [];
+    while (node !== root) {
+      path.unshift(Array.prototype.indexOf.call(node.parentNode.childNodes, node));
+      node = node.parentNode;
+    }
+    return { path, offset };
+  }
+  function restoreRecoverySelection(editor, selection) {
+    const root = editor.view.dom;
+    const resolve = point => {
+      if (!Array.isArray(point?.path) || !Number.isInteger(point.offset) || point.offset < 0) return null;
+      const node = point.path.reduce((parent, index) => parent?.childNodes.item(index), root);
+      const length = node?.nodeType === Node.TEXT_NODE ? node.length : node?.childNodes.length;
+      return length >= point.offset ? [node, point.offset] : null;
+    };
+    const start = resolve(selection?.start);
+    const end = resolve(selection?.end);
+    if (!start || !end) return;
+    const range = document.createRange();
+    range.setStart(...start);
+    range.setEnd(...end);
+    if (!editor.focusSelection(range) || !range.collapsed) return;
+    const span = editor._formulaAt(range.startContainer);
+    if (span?.classList.contains('formula-editing') && span.textContent.trimStart().startsWith('=')) {
+      span.dataset.typing = 'true';
+      editor._detectTypingFormula();
+    }
+  }
+  window.MindMap.prepareNativeRecovery = () => {
+    if (!initComplete || recoveryRevision === savedRecoveryRevision) return 0;
+    const snapshot = snapshotJmmMap({ finishEditing: false });
+    const recovery = snapshot.map.recovery = {
+      version: 1,
+      layout: getJmmLayout(snapshot.map.documentId),
+      selected: [...multi].filter(node => nodes.includes(node)).map(node => node.id),
+      fullScreen: []
+    };
+    for (let frame = editorSaved; frame; frame = frame.previous) {
+      recovery.fullScreen.unshift(frame.node.id);
+      if (frame.viewport) recovery.layout.viewport = frame.viewport;
+    }
+    if (editingNode && (tiptapEditor || bodyAnnotationNode)) {
+      const host = inkHost();
+      const draft = recovery.draft = {
+        nodeId: editingNode.id,
+        field: editingField,
+        annotating: editorAnnotating,
+        ink: host && inkOverlay ? inkToSvg(inkOverlay.strokes, host.scrollWidth, host.scrollHeight,
+          editingField === 'title' ? 'title-ink' : 'body-ink') : ''
+      };
+      if (tiptapEditor) {
+        const html = tiptapEditor.getHTML();
+        draft.html = editingField === 'body' ? stampTableSizes(html, host) : html;
+        const range = tiptapEditor.selectionRange();
+        if (range) {
+          const root = tiptapEditor.view.dom;
+          draft.selection = {
+            start: recoveryPoint(root, range.startContainer, range.startOffset),
+            end: recoveryPoint(root, range.endContainer, range.endOffset)
+          };
+        }
+        draft.tableSchema = editingTableSchema;
+      }
+    }
+    const { bytes } = prepareJmmArchive(snapshot);
+    nativeRecovery = { bytes, revision: recoveryRevision };
+    return bytes.length;
+  };
+  window.MindMap.readNativeRecoveryChunk = offset => {
+    if (!nativeRecovery || offset < 0 || offset >= nativeRecovery.bytes.length) return null;
+    return jmmBase64(nativeRecovery.bytes.subarray(offset, offset + 256 * 1024));
+  };
+  window.MindMap.finishNativeRecovery = saved => {
+    if (saved && nativeRecovery) savedRecoveryRevision = nativeRecovery.revision;
+    nativeRecovery = null;
+  };
+  window.MindMap.restoreNativeRecovery = () => {
+    const pending = nativeImport;
+    nativeImport = null;
+    const map = readJmmArchive(joinNativeFileChunks(pending), true);
+    const recovery = map.recovery;
+    if (recovery?.version !== 1 || !Array.isArray(recovery.fullScreen) || !Array.isArray(recovery.selected)) return false;
+    MindMap.offerJmmLayout(map.documentId, recovery.layout);
+    loadJsonData(map);
+    const byId = new Map(nodes.map(node => [node.id, node]));
+    for (const id of recovery.fullScreen) {
+      const node = byId.get(id);
+      if (node) setMaximized(true, node);
+    }
+    const visible = node => node?.el.isConnected && (!editorSaved || editorSaved.element.contains(node.el));
+    const selection = recovery.selected.map(id => byId.get(id)).filter(visible);
+    select(selection.at(-1) || null);
+    if (selection.length > 1) {
+      multi = new Set(selection);
+      syncMulti();
+    }
+    const draft = recovery.draft;
+    const node = byId.get(draft?.nodeId);
+    if (visible(node) && ['title', 'body'].includes(draft.field)) {
+      if (draft.field === 'body' && node.rolledUp && node !== editorSaved?.node) node.setRolled(false, { animate: false });
+      if (typeof draft.html === 'string') {
+        openTiptapEditor(node, draft.field, { html: sanitizeNoteHtml(draft.html) });
+        editingTableSchema = jmmTableSchema(draft.tableSchema) ?? null;
+        const editor = tiptapEditor;
+        requestAnimationFrame(() => {
+          if (editor && editor === tiptapEditor) restoreRecoverySelection(editor, draft.selection);
+        });
+      } else if (draft.annotating) {
+        beginBodyAnnotation(node);
+        if (node.attachment || node._source?.attachment) ensureImageInkDone();
+      }
+      if (editingNode === node && inkOverlay) {
+        if (draft.annotating) setEditorAnnotate(true);
+        inkOverlay.strokes = loadInk(node, sanitizeNoteHtml(mapString(draft.ink)));
+        showInkPreview(node);
+        syncInkOverlay();
+        redrawInk();
+      }
+    }
+    savedRecoveryRevision = recoveryRevision;
+    return true;
+  };
   window.MindMap.rememberJmmLayout = rememberJmmLayout;
   window.MindMap.offerJmmLayout = (documentId, layout) => {
     const id = mapDocumentId(documentId);
@@ -12542,6 +12665,12 @@ function guardedObserver(name, callback, maxCalls = 50) {
   function mapString(value) {
     return typeof value === 'string' ? value : '';
   }
+  function jmmTableSchema(schema) {
+    return Array.isArray(schema) ? schema.filter(isMapRecord).map(column => ({
+      name: mapString(column.name), type: mapString(column.type),
+      decimals: Math.max(0, Math.min(100, Math.trunc(mapNumber(column.decimals))))
+    })) : null;
+  }
   function mapNumber(value, fallback = 0) {
     const number = typeof value === 'string' && value.trim() ? Number(value) : value;
     return Number.isFinite(number) ? number : fallback;
@@ -12673,8 +12802,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
       layer.appendChild(stroke);
     }
   }
-  function snapshotJmmMap() {
-    if (editingNode && (tiptapEditor || bodyAnnotationNode)) closeTiptapEditor({ reflow: false });
+  function snapshotJmmMap({ finishEditing = true } = {}) {
+    if (finishEditing && editingNode && (tiptapEditor || bodyAnnotationNode)) closeTiptapEditor({ reflow: false });
     const records = [];
     const pending = nodes.filter(n => !n.parent).reverse();
     const seen = new Set();
@@ -12732,7 +12861,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     return bytes;
   }
 
-  function rewriteJmmAssets(map, imageUrl, attachmentData) {
+  function rewriteJmmAssets(map, imageUrl, attachmentData, includeRecovery) {
     const rewriteHtml = html => {
       if (typeof html !== 'string' || !/<img\b/i.test(html)) return html;
       const template = document.createElement('template');
@@ -12740,6 +12869,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
       template.content.querySelectorAll('img[src]').forEach(img => img.setAttribute('src', imageUrl(img.getAttribute('src'))));
       return template.innerHTML;
     };
+    if (includeRecovery && typeof map.recovery?.draft?.html === 'string') {
+      map.recovery.draft.html = rewriteHtml(map.recovery.draft.html);
+    }
     if (!Array.isArray(map.nodes)) throw new Error('Expected a JMM document with a node array');
     for (const node of map.nodes) {
       if (!isMapRecord(node)) throw new Error('Invalid map node');
@@ -12759,8 +12891,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   }
 
-  function prepareJmmArchive() {
-    const { filename, map } = snapshotJmmMap();
+  function prepareJmmArchive({ filename, map } = snapshotJmmMap()) {
     map.archiveVersion = 1;
     map.assets = {};
     const entries = {};
@@ -12784,7 +12915,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     rewriteJmmAssets(map, src => {
       const match = /^data:(image\/(png|jpeg|gif|webp|avif|bmp));base64,([a-z\d+/\s]+=*)$/i.exec(src);
       return match ? addAsset(match[3].replace(/\s/g, ''), match[1].toLowerCase(), match[2].toLowerCase()) : src;
-    }, file => addAsset(file.content, file.mimeType, /\.([a-z0-9]{1,10})$/i.exec(file.name)?.[1].toLowerCase() || 'bin'));
+    }, file => addAsset(file.content, file.mimeType, /\.([a-z0-9]{1,10})$/i.exec(file.name)?.[1].toLowerCase() || 'bin'), true);
     const metadata = fflate.strToU8(JSON.stringify(map, null, 2));
     if (metadata.byteLength > MAX_MAP_BYTES || size + metadata.byteLength > MAX_JMM_BYTES) throw new Error('JMM map exceeds the size limit');
     const bytes = fflate.zipSync({ 'map.json': metadata, ...entries });
@@ -12792,7 +12923,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     return { filename, bytes, mimeType: JMM_MIME };
   }
 
-  function readJmmArchive(bytes) {
+  function readJmmArchive(bytes, includeRecovery = false) {
     if (bytes.byteLength < 22) throw new Error('Incomplete JMM archive');
     const expected = new Map();
     let size = 0;
@@ -12839,7 +12970,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       const asset = assetAt(file.content);
       if (asset.mimeType !== file.mimeType) throw new Error('JMM attachment MIME type mismatch');
       return asset.base64;
-    });
+    }, includeRecovery);
     return map;
   }
 
@@ -13507,12 +13638,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (Array.isArray(raw.pages) && raw.pages.length) {
       node.pages = raw.pages.map(page => ({ html: sanitizeNoteHtml(mapString(page?.html)) }));
     }
-    if (Array.isArray(raw.tableSchema)) {
-      node.tableSchema = raw.tableSchema.filter(isMapRecord).map(column => ({
-        name: mapString(column.name), type: mapString(column.type),
-        decimals: Math.max(0, Math.min(100, Math.trunc(mapNumber(column.decimals))))
-      }));
-    }
+    if (Array.isArray(raw.tableSchema)) node.tableSchema = jmmTableSchema(raw.tableSchema);
     if (Array.isArray(raw.tableRows)) {
       node.tableRows = raw.tableRows.filter(isMapRecord).map(row => Object.fromEntries(
         Object.entries(row).filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value))

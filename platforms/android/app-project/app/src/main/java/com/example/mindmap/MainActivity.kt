@@ -9,10 +9,13 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.AtomicFile
 import android.util.Base64
+import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.MimeTypeMap
 import android.webkit.ValueCallback
@@ -30,8 +33,10 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -46,6 +51,7 @@ class MainActivity : AppCompatActivity() {
         const val PENDING_JMM = "pendingJmm"
         const val PENDING_ATTACHMENT_EDIT = "pendingAttachmentEdit"
         const val JMM_LAYOUT_PREFS = "jmm_layout"
+        const val RECOVERY_INTERVAL_MS = 1500L
         const val MAX_JMM_BYTES = 64 * 1024 * 1024
         const val MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
         const val TRANSFER_CHUNK_BYTES = 256 * 1024
@@ -53,6 +59,7 @@ class MainActivity : AppCompatActivity() {
         const val ATTACHMENT_EDIT_CACHE = "attachment-edits"
         const val EDIT_GRANTS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         val DOCUMENT_UUID = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+        val recoveryLock = Any()
     }
 
     private enum class ExportDestination { SAVE, VIEW, EDIT, PREVIEW }
@@ -68,6 +75,15 @@ class MainActivity : AppCompatActivity() {
     private val appHtmlUpdatesEnabled: Boolean
         get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     private val appHtmlOverride by lazy { AtomicFile(File(noBackupFilesDir, "mindmap.html")) }
+    private val recoveryFile by lazy { AtomicFile(File(noBackupFilesDir, "working-map.jmm")) }
+    private val recoveryHandler = Handler(Looper.getMainLooper())
+    private val recoveryTask = Runnable { checkpointWorkingMap() }
+    private var recoveryPage = 0
+    private var restoringPage = -1
+    private var recoveryAvailable = false
+    private var activityResumed = false
+    private var recoveryWriting = false
+    private var recoveryAfterWrite = false
     private var pendingExport: File? = null
     private var pendingJmm: Uri? = null
     private var preparingExport = false
@@ -151,9 +167,7 @@ class MainActivity : AppCompatActivity() {
         webView.isHorizontalScrollBarEnabled = false
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
-                bundledPageReady = url.substringBefore('#') == BUNDLED_URL
-                applyAttachmentEdit()
-                importPendingJmm()
+                if (url.substringBefore('#') == BUNDLED_URL && restoringPage != recoveryPage) restoreWorkingMap(view)
             }
 
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -249,6 +263,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadAppHtml() {
         bundledPageReady = false
+        recoveryAvailable = false
+        recoveryPage++
+        recoveryHandler.removeCallbacks(recoveryTask)
+        webView.visibility = View.INVISIBLE
         val override = if (appHtmlUpdatesEnabled) {
             try {
                 appHtmlOverride.readFully().decodeToString(throwOnInvalidSequence = true)
@@ -300,9 +318,110 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        activityResumed = true
+        scheduleMapCheckpoint()
+    }
+
     override fun onPause() {
-        if (::webView.isInitialized) saveJmmLayout(webView)
+        activityResumed = false
+        recoveryHandler.removeCallbacks(recoveryTask)
+        if (::webView.isInitialized) {
+            checkpointWorkingMap(followCurrentWrite = true)
+            saveJmmLayout(webView)
+        }
         super.onPause()
+    }
+
+    private fun restoreWorkingMap(view: WebView) {
+        val page = recoveryPage
+        restoringPage = page
+        Thread {
+            var supported = false
+            try {
+                supported = evaluateBundledJavascript(view, "typeof window.MindMap?.restoreNativeRecovery === 'function'", page) == "true"
+                if (supported) synchronized(recoveryLock) {
+                    val input = try { recoveryFile.openRead() } catch (_: FileNotFoundException) { null }
+                    if (input != null) input.use {
+                        evaluateBundledJavascript(view, "window.MindMap.beginNativeJmm()", page)
+                        transferToEditor(view, it, MAX_JMM_BYTES, "Working map exceeds the size limit", "appendNativeJmmChunk", page)
+                        if (evaluateBundledJavascript(view, "window.MindMap.restoreNativeRecovery()", page) != "true") {
+                            throw IOException("Invalid working map checkpoint")
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("MindNote", "Could not restore the working map", e)
+                if (supported) runOnUiThread {
+                    if (!isDestroyed && page == recoveryPage) {
+                        view.evaluateJavascript("window.MindMap.clearNativeJmm()", null)
+                        showMapMessage("Could not restore the previous working map")
+                    }
+                }
+            } finally {
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || page != recoveryPage) return@runOnUiThread
+                    bundledPageReady = true
+                    recoveryAvailable = supported
+                    view.visibility = View.VISIBLE
+                    applyAttachmentEdit()
+                    importPendingJmm()
+                    scheduleMapCheckpoint()
+                }
+            }
+        }.start()
+    }
+
+    private fun scheduleMapCheckpoint(delay: Long = RECOVERY_INTERVAL_MS) {
+        recoveryHandler.removeCallbacks(recoveryTask)
+        if (activityResumed && recoveryAvailable) recoveryHandler.postDelayed(recoveryTask, delay)
+    }
+
+    private fun checkpointWorkingMap(followCurrentWrite: Boolean = false) {
+        if (!bundledPageReady || !recoveryAvailable || isFinishing || isDestroyed) return
+        if (recoveryWriting) {
+            recoveryAfterWrite = recoveryAfterWrite || followCurrentWrite
+            return
+        }
+        recoveryHandler.removeCallbacks(recoveryTask)
+        recoveryWriting = true
+        val view = webView
+        val page = recoveryPage
+        Thread {
+            var failed = false
+            try {
+                val size = evaluateBundledJavascript(view, "window.MindMap.prepareNativeRecovery()", page).toLongOrNull()
+                    ?: throw IOException("Could not prepare the working map")
+                if (size !in 0L..MAX_JMM_BYTES.toLong()) throw IOException("Working map exceeds the size limit")
+                if (size > 0) {
+                    synchronized(recoveryLock) {
+                        val output = recoveryFile.startWrite()
+                        try {
+                            writeEditorFile(view, output, size, "readNativeRecoveryChunk", page)
+                            recoveryFile.finishWrite(output)
+                        } catch (e: Exception) {
+                            recoveryFile.failWrite(output)
+                            throw e
+                        }
+                    }
+                    evaluateBundledJavascript(view, "window.MindMap.finishNativeRecovery(true)", page)
+                }
+            } catch (e: Exception) {
+                failed = true
+                android.util.Log.w("MindNote", "Could not checkpoint the working map", e)
+            } finally {
+                runOnUiThread {
+                    recoveryWriting = false
+                    if (failed && page == recoveryPage && !isDestroyed) {
+                        view.evaluateJavascript("window.MindMap.finishNativeRecovery(false)", null)
+                    }
+                    val repeat = recoveryAfterWrite
+                    recoveryAfterWrite = false
+                    if (repeat) checkpointWorkingMap() else scheduleMapCheckpoint(if (failed) 5000L else RECOVERY_INTERVAL_MS)
+                }
+            }
+        }.start()
     }
 
     private fun documentId(value: String): String? =
@@ -416,7 +535,8 @@ class MainActivity : AppCompatActivity() {
         transferToEditor(view, input, maxBytes, sizeError, appendChunk)
     }
 
-    private fun transferToEditor(view: WebView, input: InputStream, maxBytes: Int, sizeError: String, appendChunk: String) {
+    private fun transferToEditor(view: WebView, input: InputStream, maxBytes: Int, sizeError: String,
+                                 appendChunk: String, page: Int? = null) {
         input.buffered().use { stream ->
             val buffer = ByteArray(TRANSFER_CHUNK_BYTES)
             var size = 0L
@@ -425,7 +545,7 @@ class MainActivity : AppCompatActivity() {
                 size += count
                 if (size > maxBytes) throw IOException(sizeError)
                 val encoded = Base64.encodeToString(buffer, 0, count, Base64.NO_WRAP)
-                val received = evaluateBundledJavascript(view, "window.MindMap.$appendChunk(${JSONObject.quote(encoded)})")
+                val received = evaluateBundledJavascript(view, "window.MindMap.$appendChunk(${JSONObject.quote(encoded)})", page)
                 if (received.toLongOrNull() != size) throw IOException("Incomplete file data")
                 count = stream.read(buffer)
             }
@@ -515,6 +635,7 @@ class MainActivity : AppCompatActivity() {
                 val layout = if (savedLayout != null) "JSON.parse(${JSONObject.quote(savedLayout)})" else "null"
                 val result = JSONObject(evaluateBundledJavascript(view, "window.MindMap.openNativeJmm($layout)"))
                 if (!result.optBoolean("opened")) throw IOException(result.optString("error", "Could not load the map"))
+                runOnUiThread { checkpointWorkingMap(followCurrentWrite = true) }
             } catch (e: Exception) {
                 runOnUiThread {
                     if (!isDestroyed && view.url?.substringBefore('#') == BUNDLED_URL) {
@@ -531,16 +652,31 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    private fun evaluateBundledJavascript(view: WebView, script: String): String {
+    private fun evaluateBundledJavascript(view: WebView, script: String, page: Int? = null): String {
         val result = CompletableFuture<String>()
         runOnUiThread {
-            if (isFinishing || isDestroyed || view.url?.substringBefore('#') != BUNDLED_URL) {
+            if (isFinishing || isDestroyed || view.url?.substringBefore('#') != BUNDLED_URL ||
+                (page != null && page != recoveryPage)) {
                 result.completeExceptionally(IOException("The editor is unavailable"))
             } else {
                 view.evaluateJavascript(script) { result.complete(it) }
             }
         }
         return result.get(30, TimeUnit.SECONDS)
+    }
+
+    private fun writeEditorFile(view: WebView, output: OutputStream, size: Long, readChunk: String, page: Int? = null) {
+        var offset = 0L
+        while (offset < size) {
+            val result = evaluateBundledJavascript(view, "window.MindMap.$readChunk($offset)", page)
+            val encoded = JSONTokener(result).nextValue() as? String ?: throw IOException("Missing file data")
+            val bytes = Base64.decode(encoded, Base64.NO_WRAP)
+            if (bytes.size.toLong() != minOf(TRANSFER_CHUNK_BYTES.toLong(), size - offset)) {
+                throw IOException("Incomplete file data")
+            }
+            output.write(bytes)
+            offset += bytes.size
+        }
     }
 
     private fun newAttachmentCopy(filename: String, destination: ExportDestination): File {
@@ -757,17 +893,7 @@ class MainActivity : AppCompatActivity() {
                     else newAttachmentCopy(filename, destination)
                 snapshot = file
                 file.outputStream().buffered().use { output ->
-                    var offset = 0L
-                    while (offset < size) {
-                        val result = evaluateBundledJavascript(view, "window.MindMap.readNativeExportChunk($offset)")
-                        val encoded = JSONTokener(result).nextValue() as? String ?: throw IOException("Missing file data")
-                        val bytes = Base64.decode(encoded, Base64.NO_WRAP)
-                        if (bytes.size.toLong() != minOf(TRANSFER_CHUNK_BYTES.toLong(), size - offset)) {
-                            throw IOException("Incomplete file data")
-                        }
-                        output.write(bytes)
-                        offset += bytes.size
-                    }
+                    writeEditorFile(view, output, size, "readNativeExportChunk")
                 }
                 evaluateBundledJavascript(view, "window.MindMap.clearNativeExport()")
                 val edit = if (destination == ExportDestination.EDIT) AttachmentEdit(file, filename, mimeType, attachmentDigest(file)) else null
@@ -805,6 +931,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        recoveryHandler.removeCallbacks(recoveryTask)
         completeFileOpen(null)
         super.onDestroy()
     }
