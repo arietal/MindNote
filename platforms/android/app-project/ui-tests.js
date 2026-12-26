@@ -233,40 +233,28 @@ async function run() {
     try {
       await mapPage.goto(MAP_URL);
       await mapPage.waitForFunction(() => initComplete);
-      for (const [title, id] of [['Pill shape', 'shapeMenu'], ['Share', 'shareMenu'], ['Background', 'bgMenu']]) {
-        await mapPage.evaluate(() => { select(nodes[0]); panToNodeInstant(nodes[0]); });
-        await mapPage.waitForFunction(() => selected && !selected._justSelected);
-        await mapPage.locator('.node.selected .dots').click();
-        await mapPage.locator(`#menu button[title="${title}"]`).click();
-        {
-          const aligned = await mapPage.locator(`#${id}`).evaluate(menu => {
-            const rows = [...menu.querySelectorAll('button.menu-action')];
-            const positions = rows.map(button => button.querySelector('span').getBoundingClientRect().left);
-            return rows.every(button => button.querySelector('svg[aria-hidden]')) && new Set(positions).size === 1;
-          });
-          assert.ok(aligned, 'Menu icons and labels should align');
-        }
-        const state = await mapPage.locator(`#${id}`).evaluate(menu => {
-          const rect = menu.getBoundingClientRect();
-          return {
-            count: document.querySelectorAll('[data-node-submenu]').length,
-            inFront: Number(getComputedStyle(menu).zIndex) > Number(getComputedStyle(document.getElementById('menu')).zIndex),
-            fits: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
-          };
-        });
-        assert.deepEqual(state, { count: 1, inFront: true, fits: true });
-        if (id === 'shapeMenu') {
-          await mapPage.locator('#shapeMenu').getByRole('button', { name: 'Ellipse' }).click();
-          assert.equal(await mapPage.evaluate(() => selected.pillShape), 'ellipse');
-        }
-        if (id === 'bgMenu') {
-          await mapPage.locator('#bgMenu button').first().click();
-          assert.equal(await mapPage.evaluate(() => selected.background.color), '#ffffff');
-        }
-        await mapPage.mouse.click(5, 410);
-        assert.equal(await mapPage.locator('#menu').isVisible(), false);
-        assert.equal(await mapPage.locator('[data-node-submenu]').count(), 0);
-      }
+      await mapPage.evaluate(() => { select(nodes[0]); panToNodeInstant(nodes[0]); });
+      await mapPage.waitForFunction(() => selected && !selected._justSelected);
+      await mapPage.locator('.node.selected .dots').click();
+      await mapPage.locator('#menu button[title="Share"]').click();
+      const aligned = await mapPage.locator('#shareMenu').evaluate(menu => {
+        const rows = [...menu.querySelectorAll('button.menu-action')];
+        const positions = rows.map(button => button.querySelector('span').getBoundingClientRect().left);
+        return rows.every(button => button.querySelector('svg[aria-hidden]')) && new Set(positions).size === 1;
+      });
+      assert.ok(aligned, 'Menu icons and labels should align');
+      const state = await mapPage.locator('#shareMenu').evaluate(menu => {
+        const rect = menu.getBoundingClientRect();
+        return {
+          count: document.querySelectorAll('[data-node-submenu]').length,
+          inFront: Number(getComputedStyle(menu).zIndex) > Number(getComputedStyle(document.getElementById('menu')).zIndex),
+          fits: rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight
+        };
+      });
+      assert.deepEqual(state, { count: 1, inFront: true, fits: true });
+      await mapPage.mouse.click(5, 410);
+      assert.equal(await mapPage.locator('#menu').isVisible(), false);
+      assert.equal(await mapPage.locator('[data-node-submenu]').count(), 0);
     } finally {
       await mapPage.close();
     }
@@ -316,6 +304,158 @@ async function run() {
     } finally {
       await mapPage.close();
     }
+  });
+
+  test('node properties group settings and share a palette with editable defaults', async () => {
+    const preview = await browser.newPage({ viewport: { width: 390, height: 640 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Properties', nodes: [
+          { id: 7756, titleHtml: 'Example', bodyHtml: '<p>Example content</p>',
+            background: { type: 'color', color: '#e3f2fd' }, rolledUp: false }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+      });
+      const popup = preview.locator('#menu');
+      const props = preview.getByRole('dialog', { name: 'Node properties' });
+      const picker = preview.getByRole('dialog', { name: 'Choose color' });
+      const editor = preview.getByRole('dialog', { name: 'Edit palette color' });
+      const open = async () => {
+        await preview.waitForFunction(() => !selected._justSelected);
+        await preview.locator('.node.selected > .titlebar > .dots').tap();
+        assert.equal(await popup.getByRole('button', { name: 'Pill shape' }).count(), 0);
+        await popup.getByRole('button', { name: 'Node properties' }).tap();
+      };
+      const chooseColor = () => props.getByRole('button', { name: 'Color', exact: true }).tap();
+      await open();
+      await chooseColor();
+      assert.equal(await picker.locator('[aria-pressed="true"]').getAttribute('data-color'), '#e3f2fd');
+      await picker.locator('[data-color="#43a047"]').click({ delay: 580 });
+      const colorPlane = await editor.locator('#ceSat').boundingBox();
+      await preview.touchscreen.tap(colorPlane.x + colorPlane.width * .65, colorPlane.y + colorPlane.height * .8);
+      assert.ok(Number(await editor.getByRole('slider', { name: 'Brightness' }).inputValue()) < 25);
+      await editor.getByRole('textbox', { name: 'Hex color' }).fill('#123abc');
+      await editor.getByRole('button', { name: 'Save', exact: true }).tap();
+      await picker.locator('[data-color="#123abc"]').tap();
+      await chooseColor();
+      assert.equal(await picker.locator('[aria-pressed="true"]').getAttribute('data-color'), '#123abc');
+      await picker.locator('[data-color="#123abc"]').click({ delay: 580 });
+      await editor.getByRole('button', { name: 'Default #43a047', exact: true }).tap();
+      assert.equal(await editor.getByRole('textbox', { name: 'Hex color' }).inputValue(), '#43a047');
+      await editor.getByRole('button', { name: 'Save', exact: true }).tap();
+      assert.equal(await picker.locator('[data-color="#43a047"]').count(), 1);
+      assert.equal(await picker.locator('[aria-pressed="true"]').getAttribute('data-color'), '#123abc');
+      await preview.evaluate(() => document.getElementById('tbBack').click());
+      assert.equal(await picker.isVisible(), false);
+      assert.equal(await props.isVisible(), true);
+      await props.getByRole('button', { name: 'Cancel', exact: true }).tap();
+      assert.equal(await preview.evaluate(() => nodes[0].background.color), '#e3f2fd');
+
+      await open();
+      await props.getByRole('combobox', { name: 'Pill shape' }).selectOption('ellipse');
+      await props.getByRole('checkbox', { name: 'Frame shadow' }).check();
+      await chooseColor();
+      await picker.locator('[data-color="#fce4ec"]').tap();
+      await props.getByRole('combobox', { name: 'Pattern' }).selectOption('grid');
+      await props.getByRole('tab', { name: 'Layout' }).tap();
+      await props.getByRole('combobox', { name: 'Content block layout' }).selectOption('absolute');
+      await props.getByRole('tab', { name: 'Data' }).tap();
+      await props.getByRole('textbox', { name: 'Variable name' }).fill('$demo');
+      await props.getByRole('tab', { name: 'Tasks' }).tap();
+      await props.getByRole('checkbox', { name: 'Enable checkbox' }).check();
+      await props.getByRole('button', { name: 'Apply', exact: true }).tap();
+      const saved = await preview.evaluate(() => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        const node = nodes[0];
+        return [node.pillShape, node.frameShadow, node.background.color, node.background.pattern,
+          node.layoutMode, node.name, node.checkEnabled, loadPalette()[4]];
+      });
+      assert.deepEqual(saved, ['ellipse', true, '#fce4ec',
+        'linear-gradient(#ddd 1px, transparent 1px), linear-gradient(90deg, #ddd 1px, transparent 1px)',
+        'absolute', 'demo', true, '#43a047']);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('highlighter and pen keep separate widths when switching ink tools', async () => {
+    const preview = await browser.newPage({ viewport: { width: 800, height: 620 }, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Ink widths', nodes: [
+          { id: 7757, titleHtml: 'Note', bodyHtml: '<p>Note</p>', rolledUp: false, bodyW: 350, bodyH: 230 }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      await preview.locator('#editAnnotate').tap();
+      const draw = async y => {
+        const bounds = await preview.locator('#inkOverlay').boundingBox();
+        await preview.mouse.move(bounds.x + 25, bounds.y + y);
+        await preview.mouse.down();
+        await preview.mouse.move(bounds.x + 109, bounds.y + y, { steps: 8 });
+        await preview.mouse.up();
+      };
+      const hi = preview.locator('#tbHighlighter');
+      const pen = preview.locator('#tbPen');
+      await hi.tap();
+      await hi.tap();
+      await draw(40);
+      await hi.tap();
+      await preview.getByRole('button', { name: 'Highlighter width 24' }).tap();
+      await hi.tap();
+      await draw(85);
+      await pen.tap();
+      await preview.locator('#penContainer [data-width="4"]').tap();
+      await pen.tap();
+      await draw(115);
+      await hi.tap();
+      await hi.tap();
+      await draw(150);
+      assert.deepEqual(await preview.evaluate(() => inkOverlay.strokes.map(stroke => [stroke.tool, stroke.width])),
+        [['hi', 14], ['hi', 24], ['pen', 4], ['hi', 24]]);
+      const thickness = await preview.evaluate(() => {
+        const image = inkOverlay.hiCtx.getImageData(60, 65, 1, 40);
+        return image.data.filter((value, index) => index % 4 === 3 && value > 0).length;
+      });
+      assert.ok(thickness >= 23 && thickness <= 25, 'Live thickness matches the selected highlighter width');
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('shape recognition accepts rough outlines and leaves open or tangled strokes freehand', async () => {
+    const actual = await page.evaluate(() => {
+      const trace = vertices => vertices.slice(1).flatMap(([x, y], i) => {
+        const [sx, sy] = vertices[i];
+        return Array.from({ length: 9 }, (_, j) => [
+          sx + (x - sx) * j / 9 + Math.sin(i + j) * 1.2,
+          sy + (y - sy) * j / 9 + Math.cos(i + j) * 1.2
+        ]);
+      }).concat([vertices.at(-1)]);
+      const loop = (fn, span = 2 * Math.PI) => Array.from({ length: 65 }, (_, i) => fn(span * i / 64));
+      const samples = {
+        line: trace([[6, 56], [105, 16]]),
+        rect: trace([[12, 12], [120, 15], [116, 84], [10, 78], [13, 16]]),
+        triangle: trace([[62, 4], [125, 94], [5, 90], [61, 7]]),
+        diamond: trace([[60, 6], [118, 51], [59, 97], [8, 52], [58, 8]]),
+        circle: loop(t => [57 + 45 * Math.cos(t) + 2 * Math.sin(5 * t), 62 + 42 * Math.sin(t)]),
+        rotated: loop(t => [72 + 56 * Math.cos(t) * .8 - 27 * Math.sin(t) * .6,
+          70 + 56 * Math.cos(t) * .6 + 27 * Math.sin(t) * .8]),
+        hook: trace([[15, 4], [15, 73], [40, 89], [70, 64]]),
+        arc: loop(t => [60 + 45 * Math.cos(t), 60 + 43 * Math.sin(t)], 1.4 * Math.PI),
+        scribble: loop(t => [60 + 48 * Math.sin(t), 60 + 40 * Math.sin(2 * t)])
+      };
+      return Object.fromEntries(Object.entries(samples).map(([shape, points]) => [shape, recognizeGeometry(points)?.type ?? null]));
+    });
+    assert.deepEqual(actual, { line: 'line', rect: 'rect', triangle: 'triangle', diamond: 'diamond',
+      circle: 'circle', rotated: 'circle', hook: null, arc: null, scribble: null });
   });
 
   test('resizing a note at the bottom keeps panning while the handle stays in view', async () => {
@@ -981,6 +1121,9 @@ async function run() {
         await tablePage.locator('#colorPickerMenu [data-color="#43a047"]').tap();
         assert.equal(await cell('Alpha').evaluate(el => el.style.backgroundColor), 'rgb(67, 160, 71)');
         assert.equal(await cell('Beta').evaluate(el => el.style.backgroundColor), '');
+        await action('Alpha', 'Change cell background color');
+        assert.equal(await tablePage.locator('#colorPickerMenu [aria-pressed="true"]').getAttribute('data-color'), '#43a047');
+        await tablePage.locator('#colorPickerMenu').getByRole('button', { name: 'Cancel', exact: true }).tap();
         await action('Alpha', 'Insert column after');
         const inserted = await contents();
         assert.equal(inserted[1].length, 4);
@@ -2358,12 +2501,25 @@ async function run() {
       }, fraction);
       const startRoute = await hit.getAttribute('d');
       assert.ok(startRoute.includes('L'), startRoute);
-      const tap = await pointAt(.5);
-      await preview.touchscreen.tap(tap.x, tap.y + 4);
+      const tap = await hit.evaluate(path => {
+        const length = path.getTotalLength();
+        for (const fraction of [.5, .4, .6, .3, .7]) {
+          const local = path.getPointAtLength(length * fraction);
+          const point = new DOMPoint(local.x, local.y).matrixTransform(path.getScreenCTM());
+          if (document.elementFromPoint(point.x, point.y) === path) return { x: point.x, y: point.y };
+        }
+        return null;
+      });
+      assert.ok(tap, 'The routed edge has an unobstructed touch target');
+      await preview.touchscreen.tap(tap.x, tap.y);
       await preview.locator('#edgeMenu').getByRole('button', { name: 'Label and style' }).tap();
       const style = preview.getByRole('dialog', { name: 'Edge label and style' });
       await style.getByLabel('Label', { exact: true }).fill('depends on');
       await style.getByLabel('Line width').fill('6');
+      await style.getByRole('button', { name: 'Line color' }).tap();
+      const colors = preview.locator('#colorPickerMenu');
+      assert.equal(await colors.locator('[aria-pressed="true"]').count(), 1);
+      await colors.locator('[data-color="#8e24aa"]').tap();
       await style.getByLabel('Stroke pattern').selectOption('dash-dot');
       await style.getByLabel('Taper').selectOption('to-end');
       await style.getByLabel('Routing').selectOption('spline');
@@ -2404,6 +2560,7 @@ async function run() {
       assert.equal(saved.reopened.label, saved.before.label);
       assert.equal(saved.reopened.endMarkerSize, 19);
       assert.equal(saved.reopened.startMarker, 'open-circle');
+      assert.equal(saved.reopened.color, '#8e24aa');
       assert.equal(saved.reopened.pattern, 'dash-dot');
       assert.deepEqual(saved.reopened.points, saved.before.points);
       assert.deepEqual(errors, []);
@@ -2495,9 +2652,10 @@ async function run() {
       await preview.waitForFunction(() => selected.el.querySelector('.canvas-viewport.open') && !selected._justSelected);
       const dots = preview.locator('.node.selected > .titlebar > .dots');
       await dots.tap();
-      await preview.locator('#menu').getByRole('button', { name: 'Background', exact: true }).tap();
-      await preview.getByRole('button', { name: 'Background color #e3f2fd' }).tap();
-      await preview.keyboard.press('Escape');
+      await preview.locator('#menu').getByRole('button', { name: 'Node properties' }).tap();
+      await preview.locator('#nodeSettings').getByRole('button', { name: 'Color', exact: true }).tap();
+      await preview.locator('#colorPickerMenu [data-color="#e3f2fd"]').tap();
+      await preview.locator('#nodeSettings').getByRole('button', { name: 'Apply', exact: true }).tap();
       await dots.tap();
       await preview.getByRole('button', { name: 'Annotate canvas' }).tap();
 
@@ -2531,6 +2689,32 @@ async function run() {
       assert.equal((await state()).drawn, false);
       await preview.locator('#tbRedo').tap();
       assert.deepEqual((await state()).strokes, inline.strokes);
+
+      const position = () => preview.evaluate(id => {
+        const node = nodes.find(item => item.id === id);
+        const body = node.el.querySelector(':scope > .body > .body-content').getBoundingClientRect();
+        const overlay = inkOverlay.wrap.getBoundingClientRect();
+        return { body: [body.x, body.y], overlay: [overlay.x, overlay.y] };
+      }, id);
+      const beforeDrag = await position();
+      const title = await preview.locator('.node.selected > .titlebar > .title').boundingBox();
+      const start = { x: title.x + title.width / 2, y: title.y + title.height / 2 };
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+      for (const offset of [18, 36, 54]) {
+        await touch.send('Input.dispatchTouchEvent', {
+          type: 'touchMove', touchPoints: [{ x: start.x + offset, y: start.y + offset / 2 }]
+        });
+      }
+      await preview.waitForFunction(({ id, x }) => drag?.n.id === id && drag.n.el.getBoundingClientRect().left > x + 12, {
+        id, x: beforeDrag.body[0]
+      });
+      const duringDrag = await position();
+      assert.ok(duringDrag.body[0] > beforeDrag.body[0] + 12, JSON.stringify({ beforeDrag, duringDrag }));
+      assert.deepEqual(duringDrag.overlay, duringDrag.body);
+      assert.equal((await state()).drawn, true);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const afterDrag = await position();
+      assert.deepEqual(afterDrag.overlay, afterDrag.body);
 
       await preview.locator('#tbMax').tap();
       await preview.waitForFunction(() => editorMaximized && inkOverlay.wrap.offsetHeight > 300);
@@ -2595,7 +2779,9 @@ async function run() {
       await preview.waitForFunction(() => selected.el.classList.contains('rolled'));
       const label = preview.locator('.node.title-hidden.selected');
       await label.locator(':scope > .titlebar > .dots').click();
-      await preview.locator('#menu').getByRole('button', { name: 'Add frame shadow' }).click();
+      await preview.locator('#menu').getByRole('button', { name: 'Node properties' }).click();
+      await preview.getByRole('checkbox', { name: 'Frame shadow' }).check();
+      await preview.locator('#nodeSettings').getByRole('button', { name: 'Apply', exact: true }).click();
       assert.match(await label.locator('.compact-note').textContent(), /^First line of a compact preview/);
       const previewHeight = await label.locator('.compact-note > span').evaluate(el =>
         el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));

@@ -168,6 +168,37 @@ SOFTWARE.
   .action-menu .menu-swatch { width: 24px; min-width: 24px; height: 24px; border: 1px solid #aaa; padding: 0; }
   .menu-action svg { width: 18px; height: 18px; flex: 0 0 18px; }
   .menu-action[data-action="delete"] { color: #b3261e; }
+  #nodeSettings { width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); box-sizing: border-box; padding: 0; border: 1px solid #b9c4ce; border-radius: 12px; color: #202a34; box-shadow: 0 12px 42px #16243338; }
+  #nodeSettings::backdrop, #colorPickerMenu::backdrop, #colorEditor::backdrop { background: #182a3d66; }
+  #nodeSettings form { display: flex; flex-direction: column; max-height: calc(100dvh - 26px); }
+  #nodeSettings header { padding: 16px 16px 12px; }
+  #nodeSettings h2 { margin: 0; font-size: 18px; }
+  #nodeSettings header p { margin: 5px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #4b5c6d; font-size: 13px; }
+  #nodeSettings [role="tablist"] { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid #d6dee6; }
+  #nodeSettings [role="tab"] { min-height: 42px; padding: 6px 2px; border: 0; border-bottom: 3px solid transparent; background: #fff; color: #344b61; font: inherit; font-size: 13px; cursor: pointer; }
+  #nodeSettings [role="tab"][aria-selected="true"] { border-bottom-color: #1c65a1; background: #eef6fd; color: #174c79; font-weight: 600; }
+  #nodeSettings .properties-panels { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  #nodeSettings [hidden] { display: none; }
+  #nodeSettings [role="tabpanel"] { padding: 14px 16px; min-height: 205px; }
+  #nodeSettings label { display: grid; gap: 5px; margin-bottom: 12px; font-size: 14px; }
+  #nodeSettings label.property-check { display: flex; align-items: center; gap: 9px; min-height: 34px; margin-bottom: 2px; }
+  #nodeSettings :is(input:not([type="checkbox"]), select) { width: 100%; min-height: 38px; box-sizing: border-box; padding: 6px 8px; border: 1px solid #b8c6d4; border-radius: 5px; background: #fff; color: #202a34; font: inherit; font-size: 16px; }
+  #nodeSettings input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: #1c65a1; }
+  #nodeSettings fieldset { padding: 8px 10px 0; margin: 10px 0 0; border: 1px solid #d6dee6; border-radius: 6px; }
+  #nodeSettings legend { padding: 0 4px; font-size: 14px; }
+  #nodeSettings .property-colors { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  #nodeSettings .property-preview { height: 32px; margin-bottom: 10px; border: 1px solid #d6dee6; border-radius: 4px; }
+  #nodeSettings footer { display: flex; justify-content: end; gap: 8px; padding: 10px 16px; border-top: 1px solid #d6dee6; }
+  #nodeSettings .property-button { min-height: 38px; padding: 6px 11px; border: 1px solid #b8c6d4; border-radius: 5px; background: #f4f8fc; color: #20405c; font: inherit; font-size: 14px; cursor: pointer; }
+  #nodeSettings .property-primary { border-color: #1c65a1; background: #1c65a1; color: #fff; }
+  .palette-grid { display: grid; grid-template-columns: repeat(6, 32px); gap: 6px; padding: 4px; }
+  .palette-swatch { width: 32px; height: 32px; border: 1px solid #8999a9; border-radius: 50%; cursor: pointer; }
+  .palette-swatch[aria-pressed="true"] { outline: 2px solid #1976d2; outline-offset: 1px; }
+  .color-trigger { display: inline-flex; align-items: center; gap: 7px; }
+  .color-trigger .color-chip { width: 18px; height: 18px; border: 1px solid #8999a9; border-radius: 50%; }
+  #colorPickerMenu, #colorEditor { max-width: calc(100vw - 20px); max-height: calc(100dvh - 20px); box-sizing: border-box; padding: 14px; border: 1px solid #b9c4ce; border-radius: 10px; }
+  :is(#colorPickerMenu, #colorEditor) footer button { min-height: 38px; padding: 6px 11px; border: 1px solid #b8c6d4; border-radius: 5px; background: #f4f8fc; color: #20405c; font: inherit; font-size: 14px; cursor: pointer; }
+  #colorEditor #ceOk { background: #1c65a1; border-color: #1c65a1; color: #fff; }
   .type-menu .menu-action { background: transparent; color: #fff; border: 0; border-radius: 4px; cursor: pointer; font-size: 13px; }
   .type-menu .menu-action:hover { background: #444; }
   .chk {
@@ -2996,63 +3027,13 @@ function showNodeMenu(n, anchor) {
   menu.style.zIndex = '1020';
   menu.innerHTML = '';
   menu.classList.add('action-menu');
-  const cloudBtn = menuAction(n.cloud ? 'Remove cloud' : 'Cloud around branch', MENU_ICONS.cloud);
-  cloudBtn.onclick = () => {
-    n.cloud = n.cloud ? null : { shape: 'convex', border: '#90CAF9', fill: 'rgba(144,202,249,0.15)' };
-    hideMenu();
-    layoutHierarchical(nodes[0]);
-  };
-  const checkBtn = menuAction(n.checkEnabled ? 'Remove checkbox' : 'Enable checkbox', MENU_ICONS.checkbox, n.checkEnabled);
-  checkBtn.onclick = () => {
-    n.checkEnabled = !n.checkEnabled;
-    const chk = n.el.querySelector('.chk');
-    chk.style.display = n.checkEnabled ? 'block' : 'none';
-    if (n.checkEnabled) chk.classList.toggle('checked', !!n.checked);
-    hideMenu();
-    if (n.updatePillWidth) n.updatePillWidth();
-    layoutHierarchical(nodes[0]);
-  };
-  const gearBtn = menuAction('Node settings', MENU_ICONS.settings);
+  const gearBtn = menuAction('Node properties', MENU_ICONS.settings);
   gearBtn.onclick = () => { hideMenu(); showNodeSettings(n); };
-  const forceBtn = menuAction('Force layout', MENU_ICONS.force);
-  forceBtn.onclick = () => { hideMenu(); layoutForce(nodes[0]); };
-  menu.appendChild(checkBtn);
-  // Pill shape selector
-  const shapeBtn = menuAction('Pill shape', MENU_ICONS.node);
-  shapeBtn.onclick = (e) => { e.stopPropagation(); showShapeMenu(n, shapeBtn); };
-  menu.appendChild(shapeBtn);
-  const frameShadow = menuAction(n.frameShadow ? 'Remove frame shadow' : 'Add frame shadow', MENU_ICONS.shadowFrame, n.frameShadow);
-  frameShadow.onclick = () => {
-    n.frameShadow = !n.frameShadow;
-    updateNodeAppearance(n);
-    hideMenu();
-  };
-  menu.appendChild(frameShadow);
-  if (n !== nodes[0] && n.type !== 'board') {
-    const visibility = menuAction(n.titleHidden ? 'Show title' : 'Hide title', n.titleHidden ? MENU_ICONS.title : MENU_ICONS.hiddenTitle);
-    visibility.onclick = () => {
-      n.titleHidden = !n.titleHidden;
-      updateNodeAppearance(n);
-      n.updatePillWidth();
-      hideMenu();
-      layoutPreservingNode(n);
-    };
-    menu.appendChild(visibility);
-    if (n.titleHidden) {
-      const rename = menuAction('Edit title', MENU_ICONS.title);
-      rename.onclick = () => { hideMenu(); openTiptapEditor(n, 'title'); };
-      menu.appendChild(rename);
-    }
+  if (n.titleHidden) {
+    const rename = menuAction('Edit title', MENU_ICONS.title);
+    rename.onclick = () => { hideMenu(); openTiptapEditor(n, 'title'); };
+    menu.appendChild(rename);
   }
-  // Layout mode toggle with visual feedback
-  const isAbsolute = n.layoutMode === 'absolute';
-  const layoutBtn = menuAction(isAbsolute ? 'Absolute (click for Flow)' : 'Flow (click for Absolute)', isAbsolute ? MENU_ICONS.canvas : MENU_ICONS.flow, isAbsolute);
-  layoutBtn.onclick = () => {
-    n.layoutMode = n.layoutMode === 'flow' ? 'absolute' : 'flow';
-    setLayoutMode(n, n.layoutMode);
-    hideMenu();
-  };
-  menu.appendChild(layoutBtn);
   // Add content element button
   const addCeBtn = menuAction('Add content block', MENU_ICONS.block);
   addCeBtn.onclick = () => {
@@ -3075,10 +3056,6 @@ function showNodeMenu(n, anchor) {
     setTimeout(() => { if (n.el) n.el.style.outline = ''; }, 3000);
   };
   menu.appendChild(crossBtn);
-  // Background button
-  const bgBtn = menuAction('Background', MENU_ICONS.background);
-  bgBtn.onclick = (e) => { e.stopPropagation(); showBackgroundPicker(n, bgBtn); };
-  menu.appendChild(bgBtn);
   if (n.bodyType === 'canvas') {
     const inkBtn = menuAction('Annotate canvas', MENU_ICONS.ink);
     inkBtn.onclick = () => {
@@ -3106,9 +3083,7 @@ function showNodeMenu(n, anchor) {
       menu.appendChild(inkBtn);
     }
   }
-  menu.appendChild(cloudBtn);
   menu.appendChild(gearBtn);
-  menu.appendChild(forceBtn);
   // Share button opens sub-menu of export/download actions
   const shareBtn = menuAction('Share', MENU_ICONS.share);
   shareBtn.onclick = (e) => {
@@ -3137,12 +3112,12 @@ function showNodeMenu(n, anchor) {
   const searchBtn = menuAction('Search', MENU_ICONS.search);
   searchBtn.onclick = () => { showInkSearch(); hideMenu(); };
   menu.appendChild(searchBtn);
-  const promoteBtn = menuAction('Promote', MENU_ICONS.promote);
-  promoteBtn.onclick = () => { promoteToSubnode(n); hideMenu(); };
-  menu.appendChild(promoteBtn);
-  const schemaBtn = menuAction('Table', MENU_ICONS.table);
-  schemaBtn.onclick = () => { showTableSchemaDialog(n); hideMenu(); };
-  menu.appendChild(schemaBtn);
+  const selection = tiptapEditor?.state.selection;
+  if (selection && selection.from !== selection.to) {
+    const promoteBtn = menuAction('Promote', MENU_ICONS.promote);
+    promoteBtn.onclick = () => { promoteToSubnode(n); hideMenu(); };
+    menu.appendChild(promoteBtn);
+  }
   if (true) {
     const delBtn = menuAction('Delete node', MENU_ICONS.delete);
     delBtn.dataset.action = 'delete';
@@ -3157,33 +3132,6 @@ function showNodeMenu(n, anchor) {
     menu.appendChild(delBtn);
   }
   placeMenu(menu, anchor);
-}
-function showShapeMenu(n, anchor) {
-  let sub = document.getElementById('shapeMenu');
-  if (sub) sub.remove();
-  sub = document.createElement('div');
-  sub.id = 'shapeMenu';
-  sub.className = 'menu open action-menu';
-  sub.style.minWidth = '120px';
-  const shapes = [
-    { id: 'rectangle', label: 'Rounded', icon: '<rect x="4" y="6" width="16" height="12" rx="6"/>' },
-    { id: 'sharp', label: 'Rectangle', icon: '<rect x="4" y="6" width="16" height="12"/>' },
-    { id: 'ellipse', label: 'Ellipse', icon: '<ellipse cx="12" cy="12" rx="8" ry="6"/>' },
-    { id: 'unframed', label: 'Unframed', icon: '<line x1="4" y1="12" x2="20" y2="12"/>' }
-  ];
-  shapes.forEach(sh => {
-    const row = menuAction(sh.label, sh.icon, (n.pillShape || 'rectangle') === sh.id);
-    row.onclick = (e) => {
-      e.stopPropagation();
-      n.pillShape = sh.id;
-      n.el.classList.remove('shape-rectangle', 'shape-sharp', 'shape-ellipse', 'shape-unframed');
-      n.el.classList.add('shape-' + sh.id);
-      sub.remove();
-      hideMenu();
-    };
-    sub.appendChild(row);
-  });
-  showNodeSubmenu(sub, anchor);
 }
 function showShareMenu(n, anchor) {
   let sub = document.getElementById('shareMenu');
@@ -3214,66 +3162,187 @@ function hideShareMenu() {
   const sub = document.getElementById('shareMenu');
   if (sub) sub.remove();
 }
+const BODY_BACKGROUND_PATTERNS = {
+  lines: 'repeating-linear-gradient(0deg, transparent, transparent 19px, #ddd 20px)',
+  grid: 'linear-gradient(#ddd 1px, transparent 1px), linear-gradient(90deg, #ddd 1px, transparent 1px)',
+  dots: 'radial-gradient(circle, #ccc 1px, transparent 1px)',
+  diagonal: 'repeating-linear-gradient(45deg, transparent, transparent 10px, #eee 10px, #eee 11px)'
+};
 function showNodeSettings(n) {
-  let dlg = document.getElementById('nodeSettings');
-  if (dlg) dlg.remove();
-  dlg = document.createElement('div');
+  document.getElementById('nodeSettings')?.remove();
+  const dlg = document.createElement('dialog');
   dlg.id = 'nodeSettings';
-  dlg.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:#2A2A2A;border:1px solid #555;border-radius:10px;padding:16px;z-index:70;color:#eee;min-width:260px;box-shadow:0 4px 20px rgba(0,0,0,.5);';
+  dlg.setAttribute('aria-labelledby', 'nodePropertiesTitle');
   dlg.innerHTML = `
-    <div style="font-size:15px;margin-bottom:12px;font-weight:500;">Node settings</div>
-    <label style="display:block;margin-bottom:4px;font-size:13px;color:#aaa;">Variable name</label>
-    <div style="display:flex;align-items:center;margin-bottom:12px;">
-      <span style="color:#888;margin-right:2px;">$</span>
-      <input id="nsName" type="text" value="${escapeHtml(n.name || '')}" placeholder="name" style="flex:1;background:#333;color:#fff;border:1px solid #555;border-radius:4px;padding:6px 8px;">
-    </div>
-    <label style="display:block;margin-bottom:4px;font-size:13px;color:#aaa;">Query</label>
-    <input id="nsQuery" type="text" value="${escapeHtml(n.query || '')}" placeholder="e.g. context:work AND NOT checked" style="width:100%;background:#333;color:#fff;border:1px solid #555;border-radius:4px;padding:6px 8px;margin-bottom:8px;box-sizing:border-box;">
-    <label style="display:flex;align-items:center;gap:8px;margin-bottom:12px;font-size:13px;">
-      <input id="nsShadow" type="checkbox" ${n.shadowView ? 'checked' : ''}> Shadow view
-    </label>
-    <label style="display:block;margin-bottom:4px;font-size:13px;color:#aaa;">Context</label>
-    <input id="nsContext" type="text" value="${escapeHtml(n.context || '')}" placeholder="e.g. work, home, waiting" style="width:100%;background:#333;color:#fff;border:1px solid #555;border-radius:4px;padding:6px 8px;margin-bottom:12px;box-sizing:border-box;">
-    <label style="display:block;margin-bottom:4px;font-size:13px;color:#aaa;">Tags (comma-separated)</label>
-    <input id="nsTags" type="text" value="${escapeHtml((n.tags || []).join(', '))}" placeholder="e.g. urgent, review" style="width:100%;background:#333;color:#fff;border:1px solid #555;border-radius:4px;padding:6px 8px;margin-bottom:12px;box-sizing:border-box;">
-    <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;">
-      <input id="nsCheck" type="checkbox" ${n.checkEnabled ? 'checked' : ''}> Enable checkbox
-    </label>
-    <label style="display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;margin-left:20px;">
-      <input id="nsProgress" type="checkbox" ${n.checkProgress ? 'checked' : ''} ${n.checkEnabled ? '' : 'disabled'}> Show as progress bar
-    </label>
-    <label style="display:flex;align-items:center;gap:8px;margin-bottom:14px;font-size:13px;margin-left:20px;">
-      <input id="nsSummary" type="checkbox" ${n.checkSummary ? 'checked' : ''} ${n.checkEnabled ? '' : 'disabled'}> Summarize children
-      <label style="display:flex;align-items:center;gap:6px;margin:6px 0;">Due <input id="nsDue" type="date" value="${escapeHtml(n.dueDate || '')}" style="background:#333;color:#fff;border:1px solid #555;border-radius:4px;padding:4px;"></label>
-    </label>
-    <div style="text-align:right;">
-      <button id="nsCancel" style="background:#444;color:#fff;border:none;border-radius:4px;padding:6px 14px;margin-right:6px;">Cancel</button>
-      <button id="nsOk" style="background:#1976D2;color:#fff;border:none;border-radius:4px;padding:6px 14px;">OK</button>
-    </div>`;
+    <form>
+      <header><h2 id="nodePropertiesTitle">Node properties</h2><p></p></header>
+      <div role="tablist" aria-label="Property categories"></div>
+      <div class="properties-panels">
+        <section role="tabpanel" id="nsAppearance">
+          <label>Pill shape
+            <select name="shape">
+              <option value="rectangle">Rounded</option><option value="sharp">Rectangle</option>
+              <option value="ellipse">Ellipse</option><option value="unframed">Unframed</option>
+            </select>
+          </label>
+          <label class="property-check"><input name="showTitle" type="checkbox"> Show title</label>
+          <label class="property-check"><input name="frameShadow" type="checkbox"> Frame shadow</label>
+          <label class="property-check"><input name="cloud" type="checkbox"> Cloud around branch</label>
+          <fieldset>
+            <legend>Body background</legend>
+            <div class="property-colors">
+              <button type="button" name="bodyColor" class="property-button color-trigger"><span class="color-chip"></span>Color</button>
+              <button type="button" name="transparent" class="property-button">Transparent</button>
+            </div>
+            <div class="property-preview" aria-hidden="true"></div>
+            <label>Pattern
+              <select name="pattern">
+                <option value="">None</option><option value="lines">Lines</option><option value="grid">Grid</option>
+                <option value="dots">Dots</option><option value="diagonal">Diagonal</option>
+              </select>
+            </label>
+          </fieldset>
+        </section>
+        <section role="tabpanel" id="nsLayout" hidden>
+          <label>Content block layout <select name="layout"><option value="flow">Flow</option><option value="absolute">Absolute</option></select></label>
+          <button class="property-button" type="button" data-property-action="force">Apply and run force layout</button>
+        </section>
+        <section role="tabpanel" id="nsData" hidden>
+          <label>Variable name <input name="variable" type="text" placeholder="$name"></label>
+          <label>Query <input name="query" type="text" placeholder="e.g. context:work AND NOT checked"></label>
+          <label class="property-check"><input name="shadowView" type="checkbox"> Shadow view</label>
+          <button class="property-button" type="button" data-property-action="table">Apply and edit table schema</button>
+        </section>
+        <section role="tabpanel" id="nsTasks" hidden>
+          <label class="property-check"><input name="checkbox" type="checkbox"> Enable checkbox</label>
+          <label class="property-check"><input name="progress" type="checkbox"> Show as progress bar</label>
+          <label class="property-check"><input name="summary" type="checkbox"> Summarize children</label>
+          <label>Due date <input name="due" type="date"></label>
+          <label>Context <input name="context" type="text" placeholder="e.g. work, home, waiting"></label>
+          <label>Tags (comma-separated) <input name="tags" type="text" placeholder="e.g. urgent, review"></label>
+        </section>
+      </div>
+      <footer>
+        <button class="property-button" type="button" name="cancel">Cancel</button>
+        <button class="property-button property-primary" type="submit" value="apply">Apply</button>
+      </footer>
+    </form>`;
+  dlg.querySelector('header p').textContent = noteText(n.titleHtml || n.text || '') || 'Untitled node';
+  const form = dlg.querySelector('form');
+  const fields = form.elements;
+  const panels = [...dlg.querySelectorAll('[role="tabpanel"]')];
+  const tabList = dlg.querySelector('[role="tablist"]');
+  const tabs = ['Appearance', 'Layout', 'Data', 'Tasks'].map((label, index) => {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.textContent = label;
+    tab.id = panels[index].id + 'Tab';
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', panels[index].id);
+    panels[index].setAttribute('aria-labelledby', tab.id);
+    tab.onclick = () => selectTab(index);
+    tabList.appendChild(tab);
+    return tab;
+  });
+  function selectTab(index) {
+    tabs.forEach((tab, i) => {
+      const current = i === index;
+      tab.setAttribute('aria-selected', String(current));
+      tab.tabIndex = current ? 0 : -1;
+      panels[i].hidden = !current;
+    });
+    tabs[index].focus();
+  }
+  tabList.onkeydown = event => {
+    const index = tabs.indexOf(event.target);
+    const next = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length,
+      Home: 0, End: tabs.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    selectTab(next);
+  };
+
+  fields.shape.value = n.pillShape || 'rectangle';
+  fields.showTitle.checked = !n.titleHidden;
+  fields.showTitle.closest('label').hidden = n === nodes[0] || n.type === 'board';
+  fields.frameShadow.checked = !!n.frameShadow;
+  fields.cloud.checked = !!n.cloud;
+  fields.layout.value = n.layoutMode || 'flow';
+  fields.variable.value = n.name || '';
+  fields.query.value = n.query || '';
+  fields.shadowView.checked = !!n.shadowView;
+  fields.checkbox.checked = !!n.checkEnabled;
+  fields.progress.checked = !!n.checkProgress;
+  fields.summary.checked = !!n.checkSummary;
+  fields.due.value = n.dueDate || '';
+  fields.context.value = n.context || '';
+  fields.tags.value = (n.tags || []).join(', ');
+  const enableTaskOptions = () => { fields.progress.disabled = fields.summary.disabled = !fields.checkbox.checked; };
+  fields.checkbox.onchange = enableTaskOptions;
+  enableTaskOptions();
+
+  let background = n.background;
+  const renderBackground = () => {
+    const pattern = Object.keys(BODY_BACKGROUND_PATTERNS).find(key => BODY_BACKGROUND_PATTERNS[key] === background?.pattern);
+    if (background?.pattern && !pattern && !fields.pattern.querySelector('[value="custom"]')) {
+      fields.pattern.appendChild(new Option('Custom', 'custom'));
+    }
+    fields.pattern.value = pattern || (background?.pattern ? 'custom' : '');
+    fields.transparent.setAttribute('aria-pressed', String(background?.type === 'transparent'));
+    fields.bodyColor.querySelector('.color-chip').style.background = background?.color || '';
+    paintBoardBackground(dlg.querySelector('.property-preview'), background);
+  };
+  const changeBackground = (type, value) => {
+    background = nextBoardBackground(background, type, value);
+    renderBackground();
+  };
+  fields.bodyColor.onclick = () => showColorPicker(fields.bodyColor, background?.color, color => changeBackground('color', color));
+  fields.transparent.onclick = () => changeBackground('transparent');
+  fields.pattern.onchange = () => {
+    if (fields.pattern.value !== 'custom') changeBackground('pattern', BODY_BACKGROUND_PATTERNS[fields.pattern.value] || '');
+  };
+  renderBackground();
+
+  dlg.addEventListener('keydown', event => event.stopPropagation());
+  dlg.onclose = () => dlg.remove();
+  fields.cancel.onclick = () => dlg.close();
+  const applyProperties = action => {
+    const oldShape = n.pillShape || 'rectangle';
+    n.pillShape = fields.shape.value;
+    n.el.classList.replace('shape-' + oldShape, 'shape-' + n.pillShape);
+    n.titleHidden = !fields.showTitle.checked;
+    n.frameShadow = fields.frameShadow.checked;
+    n.cloud = fields.cloud.checked ? (n.cloud || { shape: 'convex', border: '#90CAF9', fill: 'rgba(144,202,249,0.15)' }) : null;
+    if (background !== n.background) {
+      n.background = background;
+      applyBoardBackground(n);
+    }
+    if (n.layoutMode !== fields.layout.value) setLayoutMode(n, fields.layout.value);
+
+    n.name = fields.variable.value.trim().replace(/^\$/, '');
+    const query = fields.query.value.trim();
+    if (query || n.query !== undefined) n.query = query || null;
+    n.shadowView = fields.shadowView.checked;
+    n.context = fields.context.value.trim() || null;
+    n.tags = fields.tags.value.split(',').map(tag => tag.trim()).filter(Boolean);
+    n.checkEnabled = fields.checkbox.checked;
+    n.checkProgress = fields.progress.checked;
+    n.checkSummary = fields.summary.checked;
+    n.dueDate = fields.due.value || null;
+    updateNodeAppearance(n);
+    updateCheckDisplay(n);
+    layoutAffectedBranches([n]);
+    dlg.close();
+    if (action === 'force') layoutForce(nodes[0]);
+    if (action === 'table') showTableSchemaDialog(n);
+  };
+  for (const button of dlg.querySelectorAll('[data-property-action]')) {
+    button.onclick = () => applyProperties(button.dataset.propertyAction);
+  }
+  form.onsubmit = event => { event.preventDefault(); applyProperties(); };
   document.body.appendChild(dlg);
-  const chkBox = dlg.querySelector('#nsCheck');
-  chkBox.onchange = () => {
-    dlg.querySelector('#nsProgress').disabled = !chkBox.checked;
-    dlg.querySelector('#nsSummary').disabled = !chkBox.checked;
-  };
-  dlg.querySelector('#nsCancel').onclick = () => dlg.remove();
-  dlg.querySelector('#nsOk').onclick = () => {
-    n.name = dlg.querySelector('#nsName').value.trim().replace(/^\$/, '');
-    n.query = dlg.querySelector('#nsQuery').value.trim() || null;
-    n.shadowView = dlg.querySelector('#nsShadow').checked;
-    n.context = dlg.querySelector('#nsContext').value.trim() || null;
-    n.tags = dlg.querySelector('#nsTags').value.split(',').map(t => t.trim()).filter(Boolean);
-    n.checkEnabled = chkBox.checked;
-    n.checkProgress = dlg.querySelector('#nsProgress').checked;
-    n.checkSummary = dlg.querySelector('#nsSummary').checked;
-    n.dueDate = dlg.querySelector('#nsDue').value || null;
-    const chk = n.el.querySelector('.chk');
-    chk.style.display = n.checkEnabled ? 'block' : 'none';
-    if (n.checkEnabled) chk.classList.toggle('checked', !!n.checked);
-    if (n.updatePillWidth) n.updatePillWidth();
-    layoutHierarchical(nodes[0]);
-    dlg.remove();
-  };
+  dlg.showModal();
+  selectTab(0);
 }
 function showCloudMenu(n, anchor) {
   const menu = document.getElementById('menu');
@@ -3288,20 +3357,16 @@ function showCloudMenu(n, anchor) {
   rect.onclick = () => { n.cloud.shape = 'rect'; syncBoardCloud(n); hideMenu(); drawClouds(); };
   const borderBtn = menuAction('Border color', MENU_ICONS.strokeColor);
   borderBtn.querySelector('svg').style.color = n.cloud.border || '#90CAF9';
-  const bc = document.createElement('input');
-  bc.type = 'color'; bc.value = toHex(n.cloud.border);
-  bc.style.cssText = 'position:absolute;opacity:0;inset:0;width:100%;height:100%;';
-  borderBtn.style.position = 'relative';
-  borderBtn.appendChild(bc);
-  bc.oninput = () => { n.cloud.border = bc.value; syncBoardCloud(n); drawClouds(); };
+  borderBtn.onclick = event => {
+    event.stopPropagation();
+    showColorPicker(borderBtn, n.cloud.border, color => { n.cloud.border = color; syncBoardCloud(n); drawClouds(); });
+  };
   const fillBtn = menuAction('Fill color', MENU_ICONS.background);
   fillBtn.querySelector('svg').style.color = toHex(n.cloud.fill);
-  const fc = document.createElement('input');
-  fc.type = 'color'; fc.value = toHex(n.cloud.fill);
-  fc.style.cssText = 'position:absolute;opacity:0;inset:0;width:100%;height:100%;';
-  fillBtn.style.position = 'relative';
-  fillBtn.appendChild(fc);
-  fc.oninput = () => { n.cloud.fill = hexToRgba(fc.value, 0.18); syncBoardCloud(n); drawClouds(); };
+  fillBtn.onclick = event => {
+    event.stopPropagation();
+    showColorPicker(fillBtn, n.cloud.fill, color => { n.cloud.fill = hexToRgba(color, 0.18); syncBoardCloud(n); drawClouds(); });
+  };
   menu.appendChild(conv); menu.appendChild(rect); menu.appendChild(borderBtn); menu.appendChild(fillBtn);
   if (n.type === 'board') {
     const papers = [
@@ -3346,8 +3411,10 @@ function showCloudMenu(n, anchor) {
 }
 function toHex(c) {
   if (!c) return '#90CAF9';
-  const m = String(c).match(/#([0-9a-fA-F]{6})/);
+  const m = String(c).match(/^\s*#([0-9a-fA-F]{6})(?:[0-9a-fA-F]{2})?\s*$/);
   if (m) return '#' + m[1];
+  const short = String(c).match(/^\s*#([0-9a-fA-F]{3})(?:[0-9a-fA-F])?\s*$/);
+  if (short) return '#' + [...short[1]].map(digit => digit + digit).join('');
   const rm = String(c).match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
   if (rm) return '#' + [rm[1], rm[2], rm[3]].map(v => (+v).toString(16).padStart(2, '0')).join('');
   return '#90CAF9';
@@ -3370,7 +3437,7 @@ function closeSubMenus(except) {
   }
   // Close color picker
   const color = document.getElementById('colorPickerMenu');
-  if (color && color !== except) color.remove();
+  if (color && color !== except) color.close();
   const attachment = document.getElementById('attachmentMenu');
   if (attachment && attachment !== except) attachment.remove();
   if (document.getElementById('tableCellMenu') !== except) closeTableCellMenu();
@@ -3384,7 +3451,7 @@ function toggleSubMenu(menu, trigger) {
   if (!menu) return false;
   const isOpen = menu.classList.contains('open') || menu.style.display === 'block' || menu.id === 'colorPickerMenu';
   if (isOpen) {
-    if (menu.id === 'colorPickerMenu') menu.remove();
+    if (menu.id === 'colorPickerMenu') menu.close();
     else menu.classList.remove('open');
     closeSubMenus();
     return false;
@@ -3892,51 +3959,32 @@ function navigateCrossEdge(fromNode, toNode) {
 // =============================================================================
 // Board Background: per-board background with override
 // =============================================================================
+function nextBoardBackground(background, type, value) {
+  if (type === 'transparent') return { type: 'transparent' };
+  const next = { ...background, [type]: value };
+  next.type = type === 'image' ? 'image' : next.color ? (next.pattern ? 'both' : 'color') : 'pattern';
+  return next;
+}
 function setBoardBackground(n, type, value) {
-  if (!n.background) n.background = {};
-  if (type === 'transparent') {
-    n.background = { type: 'transparent' };
-  } else if (type === 'color') {
-    n.background.color = value;
-    n.background.type = n.background.pattern ? 'both' : 'color';
-  } else if (type === 'pattern') {
-    n.background.pattern = value;
-    n.background.type = n.background.color ? 'both' : 'pattern';
-  } else if (type === 'image') {
-    n.background.image = value;
-    n.background.type = 'image';
-  }
+  n.background = nextBoardBackground(n.background, type, value);
   applyBoardBackground(n);
 }
+function paintBoardBackground(surface, background) {
+  const transparent = !background || background.type === 'transparent';
+  const pattern = transparent ? '' : background.pattern || '';
+  const image = !transparent && background.type === 'image';
+  surface.style.backgroundColor = transparent ? '' : background.color || '#ffffff';
+  surface.style.backgroundImage = image ? 'url(' + JSON.stringify(background.image) + ')' : pattern;
+  surface.style.backgroundSize = image ? 'cover' : pattern.includes('radial-gradient') ? '10px 10px'
+    : pattern.includes('90deg') ? '20px 20px' : '';
+}
 function applyBoardBackground(n) {
-  const body = n.el.querySelector('.body');
+  const body = n.el.querySelector(':scope > .body');
   if (!body) return;
-  n.el.classList.remove('has-bg', 'bg-transparent');
-  if (!n.background || n.background.type === 'transparent') {
-    n.el.classList.add('bg-transparent');
-    body.style.background = '';
-    body.style.backgroundImage = '';
-    body.style.backgroundSize = '';
-    return;
-  }
-  n.el.classList.add('has-bg');
-  const color = n.background.color || '#ffffff';
-  const pattern = n.background.pattern || '';
-  if (n.background.type === 'image') {
-    body.style.backgroundImage = 'url(' + JSON.stringify(n.background.image) + ')';
-    body.style.backgroundColor = color;
-    body.style.backgroundSize = 'cover';
-  } else if (pattern) {
-    body.style.backgroundColor = color;
-    body.style.backgroundImage = pattern;
-    if (pattern.includes('radial-gradient')) body.style.backgroundSize = '10px 10px';
-    else if (pattern.includes('90deg')) body.style.backgroundSize = '20px 20px';
-    else body.style.backgroundSize = '';
-  } else {
-    body.style.backgroundColor = color;
-    body.style.backgroundImage = '';
-    body.style.backgroundSize = '';
-  }
+  const transparent = !n.background || n.background.type === 'transparent';
+  n.el.classList.toggle('bg-transparent', transparent);
+  n.el.classList.toggle('has-bg', !transparent);
+  paintBoardBackground(body, n.background);
 }
 let canvasBackground = null;
 function setCanvasBackground(type, value) {
@@ -3976,18 +4024,15 @@ function showCanvasBackgroundPicker(anchor) {
   menu.id = 'canvasBgMenu';
   menu.className = 'menu action-menu open';
   menu.style.cssText = 'position:fixed;z-index:1020;background:#fff;border:1px solid #ccc;border-radius:6px;padding:8px;box-shadow:0 2px 8px rgba(0,0,0,.2);';
-  const colors = ['#ffffff', '#f5f5f5', '#e8eaf6', '#e0f2f1', '#fff8e1', '#fce4ec'];
-  const colorRow = document.createElement('div');
-  colorRow.className = 'menu-colors';
-  colors.forEach(c => {
-    const btn = document.createElement('button');
-    btn.className = 'menu-swatch';
-    btn.style.backgroundColor = c;
-    btn.setAttribute('aria-label', 'Background color ' + c);
-    btn.onclick = () => { setCanvasBackground('color', c); menu.remove(); };
-    colorRow.appendChild(btn);
-  });
-  menu.appendChild(colorRow);
+  const color = menuAction('Color', MENU_ICONS.background);
+  color.onclick = event => {
+    event.stopPropagation();
+    showColorPicker(color, canvasBackground?.color, value => {
+      setCanvasBackground('color', value);
+      menu.remove();
+    });
+  };
+  menu.appendChild(color);
   const patterns = [
     { id: 'lines', label: 'Lines', value: 'repeating-linear-gradient(0deg, transparent, transparent 19px, #ddd 20px)' },
     { id: 'grid', label: 'Grid', value: 'linear-gradient(#ddd 1px, transparent 1px), linear-gradient(90deg, #ddd 1px, transparent 1px)' },
@@ -4006,52 +4051,6 @@ function showCanvasBackgroundPicker(anchor) {
   positionPopup(menu, anchor, { align: 'left', gap: 4 });
   setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }), 10);
 }
-function showBackgroundPicker(n, anchor) {
-  let menu = document.getElementById('bgMenu');
-  if (menu) menu.remove();
-  menu = document.createElement('div');
-  menu.id = 'bgMenu';
-  menu.className = 'menu action-menu open';
-  menu.style.cssText = 'position:fixed;background:#fff;border:1px solid #ccc;border-radius:6px;padding:8px;box-shadow:0 2px 8px rgba(0,0,0,.2);';
-  const colors = ['#ffffff', '#f5f5f5', '#fff9c4', '#e3f2fd', '#e8f5e9', '#fce4ec', '#f3e5f5'];
-  const colorRow = document.createElement('div');
-  colorRow.className = 'menu-colors';
-  colors.forEach(c => {
-    const btn = document.createElement('button');
-    btn.className = 'menu-swatch';
-    btn.style.backgroundColor = c;
-    btn.setAttribute('aria-label', 'Background color ' + c);
-    btn.onclick = () => { setBoardBackground(n, 'color', c); menu.remove(); };
-    colorRow.appendChild(btn);
-  });
-  menu.appendChild(colorRow);
-  // Patterns
-  const patternLabel = document.createElement('div');
-  patternLabel.textContent = 'Patterns';
-  patternLabel.style.cssText = 'font-size:11px;color:#666;margin:4px 0;';
-  menu.appendChild(patternLabel);
-  const patterns = [
-    { id: 'lines', label: 'Lines', value: 'repeating-linear-gradient(0deg, transparent, transparent 19px, #ddd 20px)' },
-    { id: 'grid', label: 'Grid', value: 'linear-gradient(#ddd 1px, transparent 1px), linear-gradient(90deg, #ddd 1px, transparent 1px)' },
-    { id: 'dots', label: 'Dots', value: 'radial-gradient(circle, #ccc 1px, transparent 1px)' },
-    { id: 'diagonal', label: 'Diagonal', value: 'repeating-linear-gradient(45deg, transparent, transparent 10px, #eee 10px, #eee 11px)' }
-  ];
-  patterns.forEach(pat => {
-    const btn = menuAction(pat.label, MENU_ICONS[pat.id]);
-    btn.onclick = () => { 
-      setBoardBackground(n, 'pattern', pat.value);
-      if (pat.id === 'grid') n.el.querySelector('.body').style.backgroundSize = '20px 20px';
-      if (pat.id === 'dots') n.el.querySelector('.body').style.backgroundSize = '10px 10px';
-      menu.remove(); 
-    };
-    menu.appendChild(btn);
-  });
-  const transparentBtn = menuAction('Transparent', MENU_ICONS.transparent);
-  transparentBtn.onclick = () => { setBoardBackground(n, 'transparent'); menu.remove(); };
-  menu.appendChild(transparentBtn);
-  showNodeSubmenu(menu, anchor);
-}
-
 // =============================================================================
 // Edges: parent links and dashed cross-references
 // =============================================================================
@@ -4421,8 +4420,19 @@ function editEdgeAppearance(edge) {
   };
   const style = edge.style;
   input('Label', 'label', style.label || '');
-  const color = input('Line color', 'color', /^#[a-f\d]{6}$/i.test(style.color || edge.color) ? style.color || edge.color : '#666666', 'color');
-  color.addEventListener('input', () => color.dataset.changed = 'true');
+  const ink = document.createElement('button');
+  ink.type = 'button';
+  ink.className = 'color-trigger';
+  const chip = document.createElement('span');
+  chip.className = 'color-chip';
+  let lineColor = style.color;
+  chip.style.background = lineColor || edge.color;
+  ink.append(chip, 'Choose color');
+  ink.onclick = () => showColorPicker(ink, lineColor || edge.color, value => {
+    lineColor = value;
+    chip.style.background = value;
+  });
+  addField('Line color', 'color', ink);
   input('Line width', 'width', style.width ?? edge.width, 'number', .5, 20);
   selectField('Stroke pattern', 'pattern', { default: 'Default', solid: 'Solid', dashed: 'Dashed', dotted: 'Dotted', 'dash-dot': 'Dash-dot' }, style.pattern ?? 'default');
   selectField('Taper', 'taper', { none: 'None', 'to-end': 'Thinner toward end', 'to-start': 'Thinner toward start' }, style.taper ?? 'none');
@@ -4450,7 +4460,7 @@ function editEdgeAppearance(edge) {
     const points = style.points || [];
     edge.update({
       ...style, label: label.trim(), width: Number(width), pattern: pattern === 'default' ? undefined : pattern,
-      color: color.dataset.changed ? values.color : style.color, taper, route, startMarker, endMarker,
+      color: lineColor, taper, route, startMarker, endMarker,
       startMarkerSize: Number(startMarkerSize), endMarkerSize: Number(endMarkerSize),
       points: !points.length && ['angular', 'spline'].includes(route) ? [{ along: .5, offset: 0 }] : points
     });
@@ -4461,7 +4471,7 @@ function editEdgeAppearance(edge) {
   dialog.showModal();
 }
 document.addEventListener('pointerdown', event => {
-  if (event.target.closest('.edge-menu, #edgeStyle, [data-edge-key]')) return;
+  if (event.target.closest('.edge-menu, #edgeStyle, #colorPickerMenu, #colorEditor, [data-edge-key]')) return;
   document.getElementById('edgeMenu')?.remove();
   document.getElementById('edgePointMenu')?.remove();
   if (activeEdgeKey != null) {
@@ -6382,12 +6392,17 @@ function createToolbar(opts) {
       const colorRow = document.createElement('div');
       colorRow.className = 'color-row';
       if (row.id) colorRow.id = row.id;
-      row.colors.forEach(c => {
+      row.colors.forEach((c, index) => {
         const sw = document.createElement('div');
         sw.dataset.color = c;
         sw.style.background = c;
+        if (row.id === 'colorSeg' || row.palette) {
+          sw.dataset.paletteIndex = index;
+          customizePaletteSwatch(sw, index);
+        }
         sw.addEventListener('pointerup', (e) => {
           e.preventDefault(); e.stopPropagation();
+          if (sw._paletteHold) return;
           colorRow.querySelectorAll('div').forEach(x => x.classList.remove('active'));
           sw.classList.add('active');
           if (row.onPick) row.onPick(sw.dataset.color);
@@ -7773,9 +7788,6 @@ function beginBodyAnnotation(node) {
 function startCanvasAnnotation(node) {
   beginBodyAnnotation(node);
   setEditorAnnotate(true);
-  // Position the pen after any opening transition or selection pan.
-  const body = node.el.querySelector(':scope > .body');
-  Promise.allSettled(body.getAnimations().map(animation => animation.finished)).then(syncInkOverlay);
 }
 function startImageAnnotation(node) {
   if (editingNode) closeTiptapEditor({ reflow: false });
@@ -7833,6 +7845,7 @@ function commitBodyAnnotation(node, host) {
 }
 
 let inkOverlay = null;
+const canvasInkResize = new ResizeObserver(syncInkOverlay);
 let inkTool = 'pen';
 let selectedStrokes = [];
 let selectionBounds = null;
@@ -7877,45 +7890,57 @@ function inkHost() {
 function syncInkOverlay() {
   const host = inkHost();
   if (!editorAnnotating || !host) {
-    if (inkOverlay) inkOverlay.wrap.style.display = 'none';
+    if (inkOverlay) {
+      const { wrap } = inkOverlay;
+      wrap.style.display = 'none';
+      if (wrap.parentElement !== document.body) {
+        canvasInkResize.disconnect();
+        document.body.appendChild(wrap);
+      }
+    }
     return;
   }
   const o = ensureInkOverlay();
-  // Paint above the note in both modes and clip the input surface to the visible editor.
-  const viewport = (editorMaximized ? maxOverlay : canvas).getBoundingClientRect();
-  const r = host.getBoundingClientRect();
-  const [sx, sy] = inkHostScale(host, r);
   const canvasLayer = canvasInkLayer(bodyAnnotationNode);
-  let left = Math.max(viewport.left, r.left), top = Math.max(viewport.top, r.top);
-  let right = Math.min(viewport.right, r.right), bottom = Math.min(viewport.bottom, r.bottom);
-  if (canvasLayer) {
-    for (let body = editingNode.el.closest('.body'); body; body = body.parentElement.closest('.body')) {
-      const scrollport = body.querySelector(':scope > .body-content');
-      const rect = scrollport.getBoundingClientRect();
-      const [scaleX, scaleY] = inkHostScale(scrollport, rect);
-      const x = rect.left + scrollport.clientLeft * scaleX;
-      const y = rect.top + scrollport.clientTop * scaleY;
-      left = Math.max(left, x);
-      top = Math.max(top, y);
-      right = Math.min(right, x + scrollport.clientWidth * scaleX);
-      bottom = Math.min(bottom, y + scrollport.clientHeight * scaleY);
-    }
-  }
-  const width = Math.max(0, right - left), height = Math.max(0, bottom - top);
-  Object.assign(o.wrap.style, { display: 'block', left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
-  const sw = canvasLayer ? Math.ceil(width) : Math.max(host.scrollWidth, host.clientWidth);
-  const sh = canvasLayer ? Math.ceil(height) : Math.max(host.scrollHeight, host.clientHeight);
+  let width, height, scaleX = 1, scaleY = 1, translation = '';
   o.canvasTransform = null;
   if (canvasLayer) {
-    const rect = canvasLayer.getBoundingClientRect();
-    const [scaleX, scaleY] = inkHostScale(canvasLayer, rect);
-    o.canvasTransform = [scaleX, 0, 0, scaleY, rect.left - left, rect.top - top];
+    // The node and its ancestors move and clip the canvas ink together.
+    if (o.wrap.parentElement !== host) {
+      canvasInkResize.disconnect();
+      host.appendChild(o.wrap);
+      canvasInkResize.observe(host);
+    }
+    Object.assign(o.wrap.style, { display: 'block', position: 'absolute', inset: '0', width: 'auto', height: 'auto' });
+    width = host.clientWidth;
+    height = host.clientHeight;
+    const { innerZoom = 1, innerPanX = 0, innerPanY = 0 } = bodyAnnotationNode;
+    o.canvasTransform = [innerZoom, 0, 0, innerZoom, innerPanX, innerPanY];
+  } else {
+    // Keep the text and image pen surface above their editors and clip it to the viewport.
+    if (o.wrap.parentElement !== document.body) {
+      canvasInkResize.disconnect();
+      document.body.appendChild(o.wrap);
+    }
+    const viewport = (editorMaximized ? maxOverlay : canvas).getBoundingClientRect();
+    const rect = host.getBoundingClientRect();
+    [scaleX, scaleY] = inkHostScale(host, rect);
+    const left = Math.max(viewport.left, rect.left), top = Math.max(viewport.top, rect.top);
+    const viewWidth = Math.max(0, Math.min(viewport.right, rect.right) - left);
+    const viewHeight = Math.max(0, Math.min(viewport.bottom, rect.bottom) - top);
+    Object.assign(o.wrap.style, {
+      display: 'block', position: 'fixed', right: 'auto', bottom: 'auto',
+      left: `${left}px`, top: `${top}px`, width: `${viewWidth}px`, height: `${viewHeight}px`
+    });
+    width = Math.max(host.scrollWidth, host.clientWidth);
+    height = Math.max(host.scrollHeight, host.clientHeight);
+    translation = `translate(${rect.left - left - host.scrollLeft * scaleX}px, ${rect.top - top - host.scrollTop * scaleY}px)`;
   }
   [o.pen, o.hi].forEach(c => {
-    if (c.width !== sw || c.height !== sh) { c.width = sw; c.height = sh; }
-    c.style.width = (canvasLayer ? sw : sw * sx) + 'px';
-    c.style.height = (canvasLayer ? sh : sh * sy) + 'px';
-    c.style.transform = canvasLayer ? '' : `translate(${r.left - left - host.scrollLeft * sx}px, ${r.top - top - host.scrollTop * sy}px)`;
+    if (c.width !== width || c.height !== height) { c.width = width; c.height = height; }
+    c.style.width = width * scaleX + 'px';
+    c.style.height = height * scaleY + 'px';
+    c.style.transform = translation;
   });
   redrawInk();
 }
@@ -8144,59 +8169,73 @@ function cornerAngles(corners) {
 }
 function recognizeGeometry(pts) {
   if (!pts || pts.length < 6) return null;
-  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
-  const minX = Math.min(...xs), maxX = Math.max(...xs);
-  const minY = Math.min(...ys), maxY = Math.max(...ys);
-  const w = maxX - minX, h = maxY - minY;
+  const bounds = strokeBounds({ pts });
+  const w = bounds.maxX - bounds.minX, h = bounds.maxY - bounds.minY;
   const diag = Math.hypot(w, h);
   if (diag < 20) return null;
-  const start = pts[0], end = pts[pts.length - 1];
-  const closedDist = Math.hypot(end[0] - start[0], end[1] - start[1]);
-  const pathLen = pathLength(pts);
+  const [sx, sy] = pts[0], [ex, ey] = pts.at(-1);
+  const dx = ex - sx, dy = ey - sy;
+  const gap = Math.hypot(dx, dy);
+  const length = pathLength(pts);
+
+  if (gap > diag * .8 && gap / length >= .88) {
+    const deviation = Math.max(...pts.map(([x, y]) => Math.abs((x - sx) * dy - (y - sy) * dx) / gap));
+    if (deviation <= diag * .06) return { type: 'line', rotation: 0 };
+  }
+  // Require an almost-closed, simply traced outline before using a closed-shape model.
+  if (gap > diag * .24) return null;
   const hull = convexHull(pts);
-  const hullPerim = polygonPerimeter(hull);
-  const closedRatio = pathLen / Math.max(1, hullPerim);
-  const isClosed = closedDist < diag * 0.4 || closedRatio > 0.8;
-  const rawCorners = extractCorners(pts);
-  const hullCorners = hull.length >= 3 ? hull : rawCorners;
-  const corners = hullCorners.length >= 3 ? hullCorners : rawCorners;
-  const ellipseRes = ellipseFitResidual(pts);
-  const rotation = detectRotation(pts);
+  if (hull.length < 3 || polygonArea(pts) < polygonArea(hull) * .72
+      || length + gap > polygonPerimeter(hull) * 1.25) return null;
 
-  // Open strokes: geometry only (CNN was trained on closed shapes)
-  if (!isClosed) {
-    const lineRes = lineFitResidual(pts) / Math.max(1, diag);
-    if (lineRes < 0.12 || corners.length <= 1) return { type: 'line', rotation: 0 };
-    return null;
+  const corners = simplifyShapeHull(hull, diag * .045);
+  if (corners.length === 3) return { type: 'triangle', corners };
+  if (corners.length === 4) {
+    const cx = (bounds.minX + bounds.maxX) / 2;
+    const cy = (bounds.minY + bounds.maxY) / 2;
+    const diamond = corners.every(([x, y]) => Math.abs(x - cx) < w * .17 || Math.abs(y - cy) < h * .17);
+    return { type: diamond ? 'diamond' : 'rect', corners };
   }
 
-  // Primary: multi-task CNN (class + rotation)
-  const mt = classifyShapeMT(pts);
-  const cnn = mt ? mt.type : classifyShapeCNN(pts);
-  const mtRot = mt ? mt.rotation : null;
-
-  // Geometry fills in what the CNN does not output: rotation, corners, axes
-  // and overrides only when the CNN is clearly wrong (ellipse residual vs polygon class)
-  if (cnn === 'circle' || (!cnn && ellipseRes < 0.35 && corners.length > 4)) {
-    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-    return { type: 'circle', rotation: mtRot != null ? mtRot : rotation, axes: [[cx, cy], [w, h]] };
+  const ellipse = fitShapeEllipse(pts, bounds);
+  const model = classifyShapeMT(pts)?.type || classifyShapeCNN(pts);
+  if (ellipse.error < (model === 'circle' ? .3 : .2)) {
+    return { type: 'circle', rotation: ellipse.rotation, bounds: ellipse.bounds };
   }
-  if (cnn === 'triangle' || (!cnn && corners.length === 3)) {
-    return { type: 'triangle', rotation: 0, corners: corners.slice(0, 3) };
-  }
-  if (cnn === 'rect' || (!cnn && corners.length === 4)) {
-    return { type: 'rect', rotation: mtRot != null ? mtRot : rotation, corners: corners.slice(0, 4) };
-  }
-  if (cnn === 'diamond') {
-    return { type: 'diamond', rotation, corners: corners.slice(0, 4) };
-  }
-  if (cnn === 'line') return { type: 'line', rotation: 0 };
-
-  // CNN unsure: fall back to hull
-  if (corners.length === 3) return { type: 'triangle', rotation: 0, corners };
-  if (corners.length === 4) return { type: 'rect', rotation, corners };
-  if (corners.length >= 3) return { type: 'polygon', corners };
+  if (corners.length <= 8 && cornerAngles(corners).every(angle => angle < 155)) return { type: 'polygon', corners };
   return null;
+}
+function simplifyShapeHull(hull, tolerance) {
+  const corners = hull.slice();
+  while (corners.length > 3) {
+    let closest = -1, distance = tolerance;
+    for (let i = 0; i < corners.length; i++) {
+      const [ax, ay] = corners[(i + corners.length - 1) % corners.length];
+      const [bx, by] = corners[(i + 1) % corners.length];
+      const [x, y] = corners[i];
+      const dx = bx - ax, dy = by - ay;
+      const deviation = Math.abs((x - ax) * dy - (y - ay) * dx) / Math.hypot(dx, dy);
+      if (deviation < distance) { distance = deviation; closest = i; }
+    }
+    if (closest === -1) break;
+    corners.splice(closest, 1);
+  }
+  return corners;
+}
+function fitShapeEllipse(pts, bounds) {
+  const cx = (bounds.minX + bounds.maxX) / 2, cy = (bounds.minY + bounds.maxY) / 2;
+  const rotation = detectRotation(pts);
+  const cos = Math.cos(rotation), sin = Math.sin(rotation);
+  const aligned = pts.map(([x, y]) => [(x - cx) * cos + (y - cy) * sin, (y - cy) * cos - (x - cx) * sin]);
+  const rotated = strokeBounds({ pts: aligned });
+  const x = (rotated.minX + rotated.maxX) / 2, y = (rotated.minY + rotated.maxY) / 2;
+  const center = [cx + x * cos - y * sin, cy + x * sin + y * cos];
+  const rx = (rotated.maxX - rotated.minX) / 2, ry = (rotated.maxY - rotated.minY) / 2;
+  const error = ellipseFitResidual(aligned);
+  const unrotatedError = ellipseFitResidual(pts);
+  if (unrotatedError <= error) return { error: unrotatedError, rotation: 0, bounds };
+  return { error, rotation, bounds: { minX: center[0] - rx, maxX: center[0] + rx,
+    minY: center[1] - ry, maxY: center[1] + ry } };
 }
 function recognizeShape(pts) {
   if (pts.length < 6) return null;
@@ -8400,7 +8439,7 @@ function redrawInk() {
         ctx.rotate(s.rotation);
         ctx.translate(-cx, -cy);
       }
-      if (s.shape === 'polygon' && s.poly && s.poly.length >= 3) {
+      if (s.poly?.length >= 3) {
         ctx.beginPath();
         ctx.moveTo(s.poly[0][0], s.poly[0][1]);
         for (let i = 1; i < s.poly.length; i++) ctx.lineTo(s.poly[i][0], s.poly[i][1]);
@@ -8489,7 +8528,7 @@ function redrawInk() {
     }
     ctx.save();
     ctx.globalCompositeOperation = s.tool === 'eraser' ? 'destination-out' : 'source-over';
-    const style = s.penStyle || 'ballpoint';
+    const style = s.tool === 'hi' ? 'ballpoint' : s.penStyle || 'ballpoint';
     const baseW = s.width || 3;
     const alpha = s.alpha != null ? s.alpha : (s.tool === 'hi' ? 0.4 : 1);
     ctx.strokeStyle = s.color;
@@ -8536,7 +8575,7 @@ function redrawInk() {
       }
     } else {
       // ballpoint: consistent thin line
-      ctx.lineWidth = baseW * 0.6;
+      ctx.lineWidth = s.tool === 'hi' ? baseW : baseW * 0.6;
       ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
       pts.forEach(p => ctx.lineTo(p[0], p[1]));
       ctx.stroke();
@@ -8549,6 +8588,12 @@ function redrawInk() {
   }
 }
 let stylusActive = false;
+const HIGHLIGHTER_WIDTHS = [8, 14, 24];
+function annotationWidth(tool) {
+  if (tool === 'highlighter') return window._highlighterWidth ?? HIGHLIGHTER_WIDTHS[1];
+  if (tool === 'arrow') return window._arrowWidth || 2;
+  return window._width || (tool === 'eraser' ? 16 : 3);
+}
 function isPalm(e) { return stylusActive && e.pointerType === 'touch'; }
 function onOverlayDown(e) {
   if (!editorAnnotating) return;
@@ -8569,12 +8614,19 @@ function onOverlayDown(e) {
     const b = getSelectionBounds();
     const [startX, startY] = point(e);
     if (b && startX >= b.minX - 10 && startX <= b.maxX + 10 && startY >= b.minY - 10 && startY <= b.maxY + 10) {
-      const origPts = selectedStrokes.map(s => s.pts.map(p => [...p]));
+      const originals = selectedStrokes.map(({ pts, poly, bounds, lineStart, lineEnd }) =>
+        ({ pts, poly, bounds, lineStart, lineEnd }));
       const move = (ev) => {
         const [x, y] = point(ev);
         const dx = x - startX, dy = y - startY;
+        const offsetPoint = ([px, py]) => [px + dx, py + dy];
         selectedStrokes.forEach((s, i) => {
-          s.pts = origPts[i].map(p => [p[0] + dx, p[1] + dy]);
+          const { pts, poly, bounds, lineStart, lineEnd } = originals[i];
+          s.pts = pts.map(offsetPoint);
+          if (poly) s.poly = poly.map(offsetPoint);
+          if (bounds) s.bounds = { minX: bounds.minX + dx, minY: bounds.minY + dy, maxX: bounds.maxX + dx, maxY: bounds.maxY + dy };
+          if (lineStart) s.lineStart = offsetPoint(lineStart);
+          if (lineEnd) s.lineEnd = offsetPoint(lineEnd);
         });
         redrawInk();
       };
@@ -8647,9 +8699,9 @@ function onOverlayDown(e) {
     tool: tool === 'highlighter' ? 'hi' : tool === 'eraser' ? 'eraser' : tool === 'fill' ? 'fill' : 'pen',
     shape: isShape ? tool : null,
     color: window._color || '#FFEB3B',
-    width: tool === 'arrow' ? (window._arrowWidth || 2) : (window._width || (tool === 'eraser' ? 16 : tool === 'highlighter' ? 14 : 3)),
+    width: annotationWidth(tool),
     alpha: tool === 'highlighter' ? 0.35 : 1,
-    dash: tool === 'arrow' ? (window._arrowDash || '') : (window._dash || ''),
+    dash: tool === 'arrow' ? (window._arrowDash || '') : (tool === 'highlighter' ? '' : window._dash || ''),
     penStyle: window._penStyle || 'ballpoint',
     arrowHead: window._arrowHead || 'triangle',
     arrowDir: window._arrowDir || 'right',
@@ -8690,14 +8742,14 @@ function onOverlayDown(e) {
     }
     if (!holdTimer) {
     holdTimer = setTimeout(() => {
-      if (!stroke.shape && stroke.pts.length > 10) {
+      if (stroke.tool === 'pen' && !stroke.shape && stroke.pts.length >= 6) {
         const geo = recognizeGeometry(stroke.pts);
         if (geo) {
           // Snapshot freehand state so classification is a separate undo step
           const freehandPts = stroke.pts.map(p => p.slice());
           const freehandPressures = stroke.pressures.slice();
           stroke.shape = geo.type;
-          stroke.bounds = strokeBounds(stroke);
+          stroke.bounds = geo.bounds || strokeBounds(stroke);
           stroke.rotation = geo.rotation || 0;
           if (geo.corners) stroke.poly = geo.corners;
           if (geo.axes) stroke.axes = geo.axes;
@@ -8724,7 +8776,7 @@ function onOverlayDown(e) {
             },
             redo: () => {
               stroke.shape = geo.type;
-              stroke.bounds = strokeBounds(stroke);
+              stroke.bounds = geo.bounds || strokeBounds(stroke);
               stroke.rotation = geo.rotation || 0;
               if (geo.corners) stroke.poly = geo.corners;
               if (geo.axes) stroke.axes = geo.axes;
@@ -8885,8 +8937,10 @@ function loadInk(node) {
       color: p.getAttribute('stroke') || '#FFEB3B',
       width: parseFloat(p.getAttribute('stroke-width')) || 2,
       alpha: parseFloat(p.getAttribute('stroke-opacity') || '1'),
+      rotation: parseFloat(p.getAttribute('data-rotation')) || 0,
       bounds: { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) },
-      pts
+      pts,
+      poly: pts.map(point => point.slice())
     });
   });
   svg.querySelectorAll('ellipse').forEach(e => {
@@ -8917,9 +8971,9 @@ function inkToSvg(strokes, w, h, cls) {
       const sw = bounds.maxX - bounds.minX, sh = bounds.maxY - bounds.minY;
       const cx = x + sw / 2, cy = y + sh / 2;
       const rot = s.rotation ? ` transform="rotate(${s.rotation * 180 / Math.PI} ${cx} ${cy})"` : '';
-      if (s.shape === 'polygon' && s.poly && s.poly.length >= 3) {
+      if (s.poly?.length >= 3) {
         const pts = s.poly.map(p => p[0] + ',' + p[1]).join(' ');
-        return `<polygon points="${pts}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="polygon"/>`;
+        return `<polygon points="${pts}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="${s.shape}" data-rotation="${s.rotation || 0}"${rot}/>`;
       } else if (s.shape === 'rect') {
         return `<rect x="${x}" y="${y}" width="${sw}" height="${sh}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="rect" data-rotation="${s.rotation || 0}"${rot}/>`;
       } else if (s.shape === 'circle') {
@@ -9419,105 +9473,123 @@ for (const [id, action] of Object.entries({
   wireToolbarButton(document.getElementById(id), () => changeTableStructure(action, editorTableCell()));
 }
 
-// Text color already uses #colorSeg inside #styleMenu (the swatch row).
-// Annotation color and cell background call showColorPicker, which recreates
-// the same swatches.
-//
-// Before adding another color picker or changing color selection:
-//   - Prefer extending #colorSeg / the style-menu color row so there is one
-//     set of swatches and one selection mechanism.
-//   - Do not create a third color UI.
-// =============================================================================
-function showColorPicker(anchor, current, onPick) {
-  // Reuses the existing #colorSeg swatches. Do not create another color list.
-  let menu = document.getElementById('colorPickerMenu');
-  if (menu) { menu.remove(); return; }  // second press closes
-  const source = document.getElementById('colorSeg');
-  if (!source) return;
-  menu = document.createElement('div');
-  menu.id = 'colorPickerMenu';
-  menu.className = 'style-menu open';
-  menu.style.position = 'fixed';
-  menu.style.zIndex = '500';
-  const row = source.cloneNode(true);
-  row.removeAttribute('id');
-  row.querySelectorAll('div').forEach(d => {
-    const c = d.dataset.color;
-    d.style.border = c && c.toLowerCase() === (current||'').toLowerCase() ? '2px solid #1e88e5' : '2px solid #ddd';
-    let timer = null;
-    let longPress = false;
-    d.onmousedown = (e) => e.preventDefault();
-    d.onpointerdown = (e) => {
-      longPress = false;
-      timer = setTimeout(() => {
-        timer = null;
-        longPress = true;
-        e.preventDefault();
-        openColorEditor(d, (newC) => { d.dataset.color = newC; d.style.background = newC; });
-      }, 500);
-    };
-    d.onpointerup = d.onpointercancel = () => { if (timer) { clearTimeout(timer); timer = null; } };
-    d.onclick = (e) => {
-      if (longPress) return;
-      e.stopPropagation();
-      onPick(d.dataset.color);
-      menu.remove();
-    };
-  });
-  menu.appendChild(row);
-  document.body.appendChild(menu);
-  placeMenu(menu, anchor);
-  const close = (ev) => {
-    if (menu.contains(ev.target) || ev.target.closest('#colorEditor')) return;
-    menu.remove();
-    document.removeEventListener('pointerdown', close);
-  };
-  setTimeout(() => document.addEventListener('pointerdown', close), 0);
-}
-
+// Preset slots are shared by the chooser and the inline tool palettes.
 const PALETTE_KEY = 'mindenote-palette';
+const DEFAULT_PALETTE = [
+  '#000000', '#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5',
+  '#8e24aa', '#6d4c41', '#757575', '#ffffff', '#f5f5f5', '#fff9c4',
+  '#e3f2fd', '#e8f5e9', '#fce4ec', '#f3e5f5', '#e8eaf6', '#e0f2f1', '#fff8e1'
+];
+let activePalette;
 function loadPalette() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(PALETTE_KEY) || 'null');
-    if (Array.isArray(saved) && saved.length) return saved;
-  } catch {}
-  return ['#000000','#e53935','#fb8c00','#fdd835','#43a047','#1e88e5','#8e24aa','#6d4c41','#757575'];
-}
-function savePalette(colors) {
-  try { localStorage.setItem(PALETTE_KEY, JSON.stringify(colors)); } catch {}
+  if (activePalette) return activePalette;
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(PALETTE_KEY) || 'null'); } catch {}
+  activePalette = DEFAULT_PALETTE.map((color, index) => /^#[0-9a-f]{6}$/i.test(saved?.[index]) ? saved[index].toLowerCase() : color);
+  return activePalette;
 }
 function applyPalette(colors) {
-  const row = document.getElementById('colorSeg');
-  if (!row) return;
-  const swatches = row.querySelectorAll('div');
-  colors.forEach((c, i) => {
-    if (swatches[i]) {
-      swatches[i].dataset.color = c;
-      swatches[i].style.background = c;
-    }
-  });
+  for (const swatch of document.querySelectorAll('[data-palette-index]')) {
+    const color = colors[Number(swatch.dataset.paletteIndex)];
+    swatch.dataset.color = color;
+    swatch.style.background = color;
+  }
 }
-function openColorEditor(swatchEl, onSave) {
-  const start = swatchEl.dataset.color || '#000000';
-  let hsv = hexToHsv(start);
-  const dlg = document.createElement('div');
+function customizePaletteSwatch(swatch, index, onSave) {
+  let timer;
+  let start;
+  const cancel = () => { clearTimeout(timer); };
+  const edit = () => {
+    cancel();
+    if (document.getElementById('colorEditor')) return;
+    swatch._paletteHold = true;
+    openColorEditor(swatch.dataset.color, color => {
+      const palette = loadPalette();
+      palette[index] = color;
+      try { localStorage.setItem(PALETTE_KEY, JSON.stringify(palette)); } catch {}
+      applyPalette(palette);
+      onSave?.();
+    });
+  };
+  swatch.addEventListener('pointerdown', event => {
+    if (event.button !== 0) return;
+    swatch._paletteHold = false;
+    start = [event.clientX, event.clientY];
+    timer = setTimeout(edit, 480);
+  });
+  swatch.addEventListener('pointermove', event => {
+    if (start && Math.hypot(event.clientX - start[0], event.clientY - start[1]) > 10) cancel();
+  });
+  for (const name of ['pointerup', 'pointercancel', 'pointerleave']) swatch.addEventListener(name, cancel);
+  swatch.addEventListener('contextmenu', event => { event.preventDefault(); event.stopPropagation(); edit(); });
+}
+function paletteButton(color, label = color) {
+  const swatch = document.createElement('button');
+  swatch.type = 'button';
+  swatch.className = 'palette-swatch';
+  swatch.dataset.color = color;
+  swatch.style.background = color;
+  swatch.title = label;
+  swatch.setAttribute('aria-label', label);
+  return swatch;
+}
+function showColorPicker(anchor, current, onPick) {
+  const previous = document.getElementById('colorPickerMenu');
+  if (previous) { previous.close(); return; }
+  const dlg = document.createElement('dialog');
+  dlg.id = 'colorPickerMenu';
+  dlg.setAttribute('aria-labelledby', 'colorPickerTitle');
+  dlg.innerHTML = '<h2 id="colorPickerTitle" style="margin:0 0 8px;font-size:16px;">Choose color</h2>'
+    + '<div class="palette-grid"></div><footer style="margin-top:10px;text-align:right;"><button type="button">Cancel</button></footer>';
+  const grid = dlg.querySelector('.palette-grid');
+  const applied = current ? toHex(current).toLowerCase() : '';
+  function render(focusIndex) {
+    grid.replaceChildren();
+    const palette = loadPalette();
+    const appliedIndex = palette.indexOf(applied);
+    const colors = applied && appliedIndex === -1 ? [...palette, applied] : palette;
+    colors.forEach((color, index) => {
+      const selected = color === applied && (appliedIndex === -1 || index === appliedIndex);
+      const swatch = paletteButton(color, index === palette.length ? 'Current color ' + color : color);
+      swatch.setAttribute('aria-pressed', String(selected));
+      swatch.onclick = () => {
+        if (swatch._paletteHold) { swatch._paletteHold = false; return; }
+        dlg.close();
+        onPick(color);
+      };
+      if (index < palette.length) customizePaletteSwatch(swatch, index, () => render(index));
+      grid.appendChild(swatch);
+    });
+    if (focusIndex !== undefined) grid.children[focusIndex]?.focus();
+  }
+  render();
+  dlg.querySelector('footer button').onclick = () => dlg.close();
+  dlg.addEventListener('keydown', event => event.stopPropagation());
+  dlg.onclose = () => { anchor?.removeAttribute('aria-expanded'); dlg.remove(); };
+  anchor?.setAttribute('aria-expanded', 'true');
+  document.body.appendChild(dlg);
+  dlg.showModal();
+  grid.querySelector('[aria-pressed="true"]')?.focus();
+}
+function openColorEditor(start, onSave) {
+  const dlg = document.createElement('dialog');
   dlg.id = 'colorEditor';
-  dlg.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:600;display:flex;align-items:center;justify-content:center;';
+  dlg.setAttribute('aria-labelledby', 'colorEditorTitle');
+  let hsv = hexToHsv(start);
   dlg.innerHTML = `
-    <div style="background:#fff;border-radius:12px;padding:16px;width:280px;box-shadow:0 8px 32px rgba(0,0,0,.25);">
-      <div style="font-weight:600;margin-bottom:10px;">Edit color</div>
-      <canvas id="ceSat" width="248" height="140" style="border-radius:6px;cursor:crosshair;display:block;margin-bottom:8px;"></canvas>
-      <input id="ceHue" type="range" min="0" max="360" value="${hsv.h}" style="width:100%;margin-bottom:6px;">
-      <input id="ceVal" type="range" min="0" max="100" value="${hsv.v}" style="width:100%;margin-bottom:8px;">
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">
-        <div id="cePreview" style="width:36px;height:36px;border-radius:50%;border:1px solid #ccc;background:${start}"></div>
-        <input id="ceHex" value="${start}" style="flex:1;padding:6px;border:1px solid #ccc;border-radius:4px;font-family:monospace;">
-      </div>
-      <div style="display:flex;gap:8px;justify-content:flex-end;">
-        <button id="ceCancel" style="padding:6px 14px;border:1px solid #ccc;background:#fff;border-radius:6px;">Cancel</button>
-        <button id="ceOk" style="padding:6px 14px;border:none;background:#1e88e5;color:#fff;border-radius:6px;">Save</button>
-      </div>
-    </div>`;
+    <h2 id="colorEditorTitle" style="font-size:16px;margin:0 0 10px;">Edit palette color</h2>
+    <canvas id="ceSat" width="248" height="140" style="max-width:100%;border-radius:6px;cursor:crosshair;display:block;margin-bottom:8px;"></canvas>
+    <input id="ceHue" aria-label="Hue" type="range" min="0" max="360" value="${hsv.h}" style="width:100%;margin-bottom:6px;">
+    <input id="ceVal" aria-label="Brightness" type="range" min="0" max="100" value="${hsv.v}" style="width:100%;margin-bottom:8px;">
+    <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;">
+      <span id="cePreview" style="width:36px;height:36px;border-radius:50%;border:1px solid #ccc;"></span>
+      <input id="ceHex" aria-label="Hex color" required pattern="#[0-9a-fA-F]{6}" maxlength="7" value="${start}" style="flex:1;padding:6px;border:1px solid #ccc;border-radius:4px;font-family:monospace;">
+    </div>
+    <div id="ceDefaultsLabel" style="font-size:13px;margin-bottom:4px;">Default colors</div>
+    <div id="ceDefaults" class="palette-grid" role="group" aria-labelledby="ceDefaultsLabel"></div>
+    <footer style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
+      <button id="ceCancel" type="button">Cancel</button><button id="ceOk" type="button">Save</button>
+    </footer>`;
   document.body.appendChild(dlg);
   const sat = dlg.querySelector('#ceSat');
   const ctx = sat.getContext('2d');
@@ -9525,11 +9597,17 @@ function openColorEditor(swatchEl, onSave) {
   const val = dlg.querySelector('#ceVal');
   const hex = dlg.querySelector('#ceHex');
   const prev = dlg.querySelector('#cePreview');
+  const defaults = dlg.querySelector('#ceDefaults');
+  const showColor = color => {
+    prev.style.background = color;
+    for (const swatch of defaults.children) swatch.setAttribute('aria-pressed', String(swatch.dataset.color === color.toLowerCase()));
+    drawSat();
+  };
   function drawSat() {
     const h = +hue.value;
     const grad = ctx.createLinearGradient(0, 0, sat.width, 0);
     grad.addColorStop(0, '#fff');
-    grad.addColorStop(1, hsvToHex(h, 100, +val.value));
+    grad.addColorStop(1, hsvToHex(h, 100, 100));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, sat.width, sat.height);
     const vgrad = ctx.createLinearGradient(0, 0, 0, sat.height);
@@ -9541,45 +9619,44 @@ function openColorEditor(swatchEl, onSave) {
   function updateFromHsv() {
     const c = hsvToHex(+hue.value, hsv.s, +val.value);
     hex.value = c;
-    prev.style.background = c;
-    drawSat();
+    showColor(c);
   }
   function pickSat(e) {
     const r = sat.getBoundingClientRect();
     const x = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
     const y = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
     hsv.s = Math.round(x * 100);
-    hsv.v = Math.round((1 - y) * +val.value);
+    val.value = Math.round((1 - y) * 100);
     updateFromHsv();
   }
   sat.onpointerdown = (e) => { pickSat(e); sat.setPointerCapture(e.pointerId); };
   sat.onpointermove = (e) => { if (e.buttons) pickSat(e); };
   hue.oninput = updateFromHsv;
   val.oninput = updateFromHsv;
-  hex.oninput = () => {
-    const c = hex.value;
-    if (/^#[0-9a-fA-F]{6}$/.test(c)) {
-      hsv = hexToHsv(c);
-      hue.value = hsv.h;
-      val.value = hsv.v;
-      prev.style.background = c;
-      drawSat();
-    }
+  const updateFromHex = () => {
+    const color = hex.value;
+    if (!/^#[0-9a-fA-F]{6}$/.test(color)) return;
+    hsv = hexToHsv(color);
+    hue.value = hsv.h;
+    val.value = hsv.v;
+    showColor(color);
   };
-  drawSat();
-  dlg.querySelector('#ceCancel').onclick = () => dlg.remove();
+  hex.oninput = updateFromHex;
+  DEFAULT_PALETTE.forEach(color => {
+    const button = paletteButton(color, 'Default ' + color);
+    button.onclick = () => { hex.value = color; updateFromHex(); };
+    defaults.appendChild(button);
+  });
+  updateFromHex();
+  dlg.querySelector('#ceCancel').onclick = () => dlg.close();
   dlg.querySelector('#ceOk').onclick = () => {
-    const c = hex.value;
-    if (/^#[0-9a-fA-F]{6}$/.test(c)) {
-      swatchEl.dataset.color = c;
-      swatchEl.style.background = c;
-      const colors = [...document.querySelectorAll('#colorSeg div')].map(d => d.dataset.color);
-      savePalette(colors);
-      if (onSave) onSave(c);
-    }
-    dlg.remove();
+    if (!hex.reportValidity()) return;
+    dlg.close();
+    onSave(hex.value.toLowerCase());
   };
-  dlg.onclick = (e) => { if (e.target === dlg) dlg.remove(); };
+  dlg.addEventListener('keydown', event => event.stopPropagation());
+  dlg.onclose = () => dlg.remove();
+  dlg.showModal();
 }
 function hexToHsv(hex) {
   let r = parseInt(hex.slice(1,3),16)/255, g = parseInt(hex.slice(3,5),16)/255, b = parseInt(hex.slice(5,7),16)/255;
@@ -9600,21 +9677,7 @@ function hsvToHex(h, s, v) {
   const rgb = [[v,t,p],[q,v,p],[p,v,t],[p,q,v],[t,p,v],[v,p,q]][i];
   return '#' + rgb.map(x => Math.round(x * 255).toString(16).padStart(2,'0')).join('');
 }
-// Apply saved palette on load
 applyPalette(loadPalette());
-// Long-press on style-menu swatches also opens the editor
-document.querySelectorAll('#colorSeg div').forEach(d => {
-  let timer = null;
-  d.addEventListener('pointerdown', (e) => {
-    timer = setTimeout(() => {
-      timer = null;
-      openColorEditor(d);
-    }, 500);
-  });
-  d.addEventListener('pointerup', () => { if (timer) { clearTimeout(timer); timer = null; } });
-  d.addEventListener('pointercancel', () => { if (timer) { clearTimeout(timer); timer = null; } });
-});
-
 
 wireToolbarButton(document.getElementById('editCellBg'), e => {
   chooseTableCellBackground(e.currentTarget, editorTableCell());
@@ -10976,7 +11039,7 @@ window.MindMap = {
   getMapInk: () => mapInk,
   setTool: (t) => { window._tool = t; },
   setColor: (c) => { window._color = c; },
-  setWidth: (w) => { window._width = w; },
+  setWidth: (w) => { if (window._tool === 'highlighter') window._highlighterWidth = w; else window._width = w; },
   setDash: (d) => { window._dash = d; },
   goBack: () => {
     if (goBackMap()) return;
@@ -11016,7 +11079,7 @@ canvas.addEventListener('pointerdown', (e) => {
   currentStroke = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
   currentStroke.setAttribute('fill', 'none');
   const tool = window._tool || 'pen';
-  const w = window._width || (tool === 'highlighter' ? 16 : 3);
+  const w = annotationWidth(tool);
   currentStroke.setAttribute('stroke', window._color || '#FFEB3B');
   currentStroke.dataset.color = window._color || '#FFEB3B';
   currentStroke.setAttribute('stroke-width', w);
@@ -13625,6 +13688,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
   tbBackBtn.onclick = (e) => {
     const longPress = e.detail > 0 && backHeld;
     backHeld = false;
+    const dialog = document.querySelector('#colorEditor[open]') || document.querySelector('#colorPickerMenu[open]')
+      || document.querySelector('#nodeSettings[open]');
+    if (dialog) { dialog.close(); return; }
     if (longPress) {
       showTravelList(tbBackBtn);
     } else if (tiptapEditor) {
@@ -13692,16 +13758,16 @@ function guardedObserver(name, callback, maxCalls = 50) {
       { icon: svg('<line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="4 3"/>'), title: 'Dashed', data: { dash: '4' }, onClick: () => { if (window.MindMap) MindMap.setDash('4'); } },
       { icon: svg('<line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="1 3"/>'), title: 'Dotted', data: { dash: '2' }, onClick: () => { if (window.MindMap) MindMap.setDash('2'); } },
     ]},
-    { colors: ['#000000','#e53935','#fb8c00','#fdd835','#43a047','#1e88e5','#8e24aa','#6d4c41','#757575'], onPick: (c) => { window._color = c; if (window.MindMap) MindMap.setColor(c); } },
+    { colors: loadPalette().slice(0, 9), palette: true, onPick: (c) => { window._color = c; if (window.MindMap) MindMap.setColor(c); } },
   ]});
   const penContainer = penTB.el;
   const hiTB = createToolbar({ id: 'hiContainer', rows: [
-    { exclusive: true, buttons: [
-      { icon: '<svg viewBox="0 0 24 24" width="18" height="18"><line x1="3" y1="12" x2="21" y2="12" stroke-width="1"/></svg>', title: 'Thin', data: { width: '1' }, onClick: () => { if (window.MindMap) MindMap.setWidth(1); } },
-      { icon: '<svg viewBox="0 0 24 24" width="18" height="18"><line x1="3" y1="12" x2="21" y2="12" stroke-width="2.5"/></svg>', title: 'Medium', active: true, data: { width: '2' }, onClick: () => { if (window.MindMap) MindMap.setWidth(2); } },
-      { icon: '<svg viewBox="0 0 24 24" width="18" height="18"><line x1="3" y1="12" x2="21" y2="12" stroke-width="5"/></svg>', title: 'Thick', data: { width: '4' }, onClick: () => { if (window.MindMap) MindMap.setWidth(4); } },
-    ]},
-    { colors: ['#000000','#e53935','#fb8c00','#fdd835','#43a047','#1e88e5','#8e24aa','#6d4c41','#757575'], onPick: (c) => { window._color = c; if (window.MindMap) MindMap.setColor(c); } },
+    { exclusive: true, buttons: HIGHLIGHTER_WIDTHS.map((width, index) => ({
+      icon: svg(`<line x1="3" y1="12" x2="21" y2="12" stroke-width="${width / 3}"/>`),
+      title: `Highlighter width ${width}`, active: index === 1, data: { width },
+      onClick: () => { window._highlighterWidth = width; }
+    })) },
+    { colors: loadPalette().slice(0, 9), palette: true, onPick: (c) => { window._color = c; if (window.MindMap) MindMap.setColor(c); } },
   ]});
   const hiContainer = hiTB.el;
   if (penContainer) {
@@ -13762,7 +13828,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       { icon: svg('<rect x="4" y="6" width="16" height="12" fill="currentColor" opacity="0.3"/>'), title: 'Solid', data: { fill: 'solid' }, onClick: () => { window._arrowFill = 'solid'; } },
       { icon: svg('<rect x="4" y="6" width="16" height="12" fill="url(#hatch)"/>'), title: 'Hatch', data: { fill: 'hatch' }, onClick: () => { window._arrowFill = 'hatch'; } },
     ]},
-    { colors: ['#000000','#e53935','#fb8c00','#fdd835','#43a047','#1e88e5','#8e24aa','#ffffff'], onPick: (c) => { window._color = c; } },
+    { colors: loadPalette().slice(0, 9), palette: true, onPick: (c) => { window._color = c; } },
   ]});
 
   wireToolbarButton(document.getElementById('tbArrow'), (e) => { setTool('arrow'); penTB.close(); hiTB.close(); arrowTB.toggle(e.currentTarget); });
