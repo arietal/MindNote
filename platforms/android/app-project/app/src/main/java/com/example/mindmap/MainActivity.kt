@@ -29,6 +29,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
@@ -75,7 +76,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private val appHtmlUpdatesEnabled: Boolean
         get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-    private val appHtmlOverride by lazy { AtomicFile(File(noBackupFilesDir, "mindmap.html")) }
+    private val appHtmlOverride by lazy {
+        // Each APK version starts with its bundled editor until an override is loaded for it.
+        val version = PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0))
+        AtomicFile(File(noBackupFilesDir, "mindmap-$version.html"))
+    }
     private val recoveryFile by lazy { AtomicFile(File(noBackupFilesDir, "working-map.jmm")) }
     private val recoveryHandler = Handler(Looper.getMainLooper())
     private val recoveryTask = Runnable { checkpointWorkingMap() }
