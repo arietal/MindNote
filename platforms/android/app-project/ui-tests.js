@@ -2477,6 +2477,108 @@ async function run() {
     }
   });
 
+  test('canvas ink stays on a styled body in both views and after saving', async () => {
+    const preview = await browser.newPage({ viewport: { width: 520, height: 780 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Canvas ink', nodes: [{ id: 7265, titleHtml: 'Root' }] });
+      });
+      await preview.mouse.click(55, 176, { button: 'right' });
+      await preview.locator('.type-menu').getByRole('button', { name: 'Canvas', exact: true }).click();
+      const id = await preview.evaluate(() => {
+        panToNodeInstant(selected);
+        return selected.id;
+      });
+      await preview.locator('.node.selected > .titlebar > .rollup').tap();
+      await preview.waitForFunction(() => selected.el.querySelector('.canvas-viewport.open') && !selected._justSelected);
+      const dots = preview.locator('.node.selected > .titlebar > .dots');
+      await dots.tap();
+      await preview.locator('#menu').getByRole('button', { name: 'Background', exact: true }).tap();
+      await preview.getByRole('button', { name: 'Background color #e3f2fd' }).tap();
+      await preview.keyboard.press('Escape');
+      await dots.tap();
+      await preview.getByRole('button', { name: 'Annotate canvas' }).tap();
+
+      const touch = await preview.context().newCDPSession(preview);
+      const draw = async (x, y) => {
+        const view = await preview.locator('#inkOverlay').boundingBox();
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: view.x + x, y: view.y + y }] });
+        for (const distance of [15, 30, 45, 60]) {
+          await touch.send('Input.dispatchTouchEvent', {
+            type: 'touchMove', touchPoints: [{ x: view.x + x + distance, y: view.y + y + distance / 5 }]
+          });
+        }
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      const state = () => preview.evaluate(() => {
+        const bounds = inkOverlay.wrap.getBoundingClientRect();
+        return {
+          full: editorMaximized,
+          strokes: inkOverlay.strokes.map(stroke => stroke.pts[0]),
+          drawn: inkOverlay.penCtx.getImageData(0, 0, 95, 72).data.some((value, index) => index % 4 === 3 && value > 0),
+          target: document.elementFromPoint(bounds.left + 25, bounds.top + 30)?.id
+        };
+      });
+      await draw(24, 28);
+      const inline = await state();
+      assert.equal(inline.full, false);
+      assert.equal(inline.target, 'inkOverlay');
+      assert.equal(inline.drawn, true);
+      assert.equal(inline.strokes.length, 1);
+      await preview.locator('#tbUndo').tap();
+      assert.equal((await state()).drawn, false);
+      await preview.locator('#tbRedo').tap();
+      assert.deepEqual((await state()).strokes, inline.strokes);
+
+      await preview.locator('#tbMax').tap();
+      await preview.waitForFunction(() => editorMaximized && inkOverlay.wrap.offsetHeight > 300);
+      assert.deepEqual((await state()).strokes, inline.strokes);
+      await draw(43, 50);
+      await preview.locator('#tbMax').tap();
+      const restored = await state();
+      assert.equal(restored.full, false);
+      assert.equal(restored.target, 'inkOverlay');
+      assert.equal(restored.drawn, true);
+      assert.equal(restored.strokes.length, 2);
+      assert.deepEqual(restored.strokes[0], inline.strokes[0]);
+
+      await preview.locator('#tbDone').tap();
+      const ink = preview.locator('.canvas-viewport > .body-canvas > svg.body-ink');
+      assert.equal(await ink.locator('polyline').count(), 2);
+      assert.equal(await preview.locator('#inkOverlay').isVisible(), false);
+      await preview.locator('#tbUndo').tap();
+      assert.equal(await ink.count(), 0);
+      await preview.locator('#tbRedo').tap();
+      assert.equal(await ink.locator('polyline').count(), 2);
+
+      await preview.locator('#tbMax').tap();
+      await preview.locator('#editAnnotate').tap();
+      assert.equal((await state()).strokes.length, 2);
+      await preview.locator('#annText').tap();
+      await preview.locator('#tbMax').tap();
+      assert.equal(await ink.locator('polyline').count(), 2);
+
+      const left = (await ink.boundingBox()).x;
+      const body = await preview.locator('.canvas-viewport').boundingBox();
+      await preview.mouse.move(body.x + 50, body.y + 26);
+      await preview.mouse.down();
+      await preview.mouse.move(body.x + 76, body.y + 26, { steps: 5 });
+      await preview.mouse.up();
+      assert.ok(Math.abs((await ink.boundingBox()).x - left - 26) < 1);
+
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.equal(await ink.locator('polyline').count(), 2);
+      assert.equal(await preview.evaluate(id => {
+        const node = nodes.find(n => n.id === id);
+        return getComputedStyle(node.el.querySelector('.canvas-viewport')).backgroundColor;
+      }, id), 'rgb(227, 242, 253)');
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('floating text labels retain title visibility, compact preview, and frame shadow', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 620 } });
     try {

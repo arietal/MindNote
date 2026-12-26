@@ -298,8 +298,10 @@ SOFTWARE.
     position: relative;
   }
   .node svg.body-ink, .node svg.title-ink { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; }
+  .canvas-viewport > .body-canvas > svg.body-ink { width: 100%; height: 100%; overflow: visible; }
   .node[data-annotating] > svg.body-ink,
   .node[data-annotating] > .body > .body-content > svg.body-ink,
+  .node[data-annotating] > .canvas-viewport > .body-canvas > svg.body-ink,
   .node[data-annotating] > .titlebar > svg.title-ink { visibility: hidden; }
   .live-preview { position: relative; width: 100%; height: 100%; overflow: auto; overscroll-behavior: contain; }
   .note-attachment p { margin: 0 0 6px; overflow-wrap: anywhere; }
@@ -1830,6 +1832,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   }
   n.updatePillWidth = () => { if (n.rolledUp) applyWidth(calcPillWidth(n, title), true); };
   function setRolled(up, { animate = true } = {}) {
+    if (up && bodyAnnotationNode === n && n.bodyType === 'canvas') setEditorAnnotate(false);
     n.rolledUp = up;
     updateRollButtons([n]);
     rollup.classList.toggle('icon-unroll', up);
@@ -1874,7 +1877,10 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       if (n.tableSchema?.length) updateTableNodes(null, [n]);
       else showCachedPreview(n);
       if (n.contentElements.length) renderContentElements(n);
-      if (n.bodyType === 'canvas') enableBodyCanvas(n);
+      if (n.bodyType === 'canvas') {
+        enableBodyCanvas(n);
+        renderCanvasInk(n);
+      }
       if (n.attachment || n._source?.attachment) MindMap.renderAttachment(n, bodyContent);
       // Use saved manual height if set, otherwise measure content
       body.style.maxHeight = 'none';
@@ -3073,6 +3079,17 @@ function showNodeMenu(n, anchor) {
   const bgBtn = menuAction('Background', MENU_ICONS.background);
   bgBtn.onclick = (e) => { e.stopPropagation(); showBackgroundPicker(n, bgBtn); };
   menu.appendChild(bgBtn);
+  if (n.bodyType === 'canvas') {
+    const inkBtn = menuAction('Annotate canvas', MENU_ICONS.ink);
+    inkBtn.onclick = () => {
+      hideMenu();
+      if (tiptapEditor || (editingNode && editingNode !== n)) closeTiptapEditor({ reflow: false });
+      selectAndPan(n);
+      if (n.rolledUp) n.setRolled(false, { animate: false });
+      startCanvasAnnotation(n);
+    };
+    menu.appendChild(inkBtn);
+  }
   if (n.attachment || n._source?.attachment) {
     const fileBtn = menuAction('Attachment actions', MENU_ICONS.attachment);
     fileBtn.onclick = () => {
@@ -7249,7 +7266,11 @@ function layoutEditedTitle(node) {
   layoutAffectedBranches([node, ...projections]);
 }
 function closeTiptapEditor({ reflow = true } = {}) {
-  if (imageAnnotationNode) setEditorAnnotate(false);
+  if (bodyAnnotationNode) {
+    const canvasInk = bodyAnnotationNode.bodyType === 'canvas';
+    setEditorAnnotate(false);
+    if (canvasInk) restoreEditorSize();
+  }
   clearNoteImageControls();
   closeSubMenus();
   document.getElementById('linkDlg')?.remove();
@@ -7558,7 +7579,8 @@ function setMaximized(on) {
       if (editorSaved.viewport) restoreJmmViewport(editorSaved.viewport);
     }
     editorSaved = null;
-    if (!tiptapEditor) closeTiptapEditor();
+    if (bodyAnnotationNode?.bodyType === 'canvas') syncInkOverlay();
+    else if (!tiptapEditor) closeTiptapEditor();
     // Buttons go back into the canvas context
     if (typeof updateNodeButtons === 'function') updateNodeButtons();
   }
@@ -7738,15 +7760,28 @@ document.addEventListener('pointerdown', (e) => {
   }
 }, true);
 let editorAnnotating = false;
-let imageAnnotationNode = null;
+let bodyAnnotationNode = null;
+function beginBodyAnnotation(node) {
+  editingNode = bodyAnnotationNode = node;
+  editingField = 'body';
+  const overlay = ensureInkOverlay();
+  overlay.strokes = loadInk(node._source || node);
+  overlay.history = node.bodyType === 'canvas' ? { undo: [], redo: [] } : null;
+  selectedStrokes = [];
+  selectionBounds = null;
+}
+function startCanvasAnnotation(node) {
+  beginBodyAnnotation(node);
+  setEditorAnnotate(true);
+  // Position the pen after any opening transition or selection pan.
+  const body = node.el.querySelector(':scope > .body');
+  Promise.allSettled(body.getAnimations().map(animation => animation.finished)).then(syncInkOverlay);
+}
 function startImageAnnotation(node) {
   if (editingNode) closeTiptapEditor({ reflow: false });
   selectAndPan(node);
   if (node.rolledUp) node.setRolled(false, { animate: false });
-  editingNode = node;
-  imageAnnotationNode = node;
-  editingField = 'body';
-  ensureInkOverlay().strokes = loadInk(node._source || node);
+  beginBodyAnnotation(node);
   ensureImageInkDone();
   setEditorAnnotate(true);
 }
@@ -7759,16 +7794,41 @@ function ensureImageInkDone() {
   wireToolbarButton(done, () => closeTiptapEditor({ reflow: false }));
   document.getElementById('annBar').appendChild(done);
 }
-function commitImageAnnotation(node, host) {
+function canvasInkLayer(node) {
+  return node?.bodyType === 'canvas' ? node.el.querySelector(':scope > .canvas-viewport > .body-canvas') : null;
+}
+function renderCanvasInk(node) {
+  const layer = canvasInkLayer(node);
+  if (!layer) return;
+  const original = document.createElement('template');
+  original.innerHTML = (node._source || node).bodyHtml || '';
+  const ink = original.content.querySelector('svg.body-ink');
+  layer.parentElement.querySelector(':scope > .body-content > svg.body-ink')?.remove();
+  layer.querySelector(':scope > svg.body-ink')?.remove();
+  if (ink) layer.appendChild(ink);
+}
+function commitBodyAnnotation(node, host) {
   const owner = node._source || node;
   const strokes = inkOverlay?.strokes || [];
   if (!host) return;
+  const previous = owner.bodyHtml || '';
   const original = document.createElement('template');
-  original.innerHTML = owner.bodyHtml || '';
+  original.innerHTML = previous;
   original.content.querySelectorAll('svg.body-ink').forEach(element => element.remove());
-  owner.bodyHtml = inkToSvg(strokes, host.clientWidth, host.clientHeight) + original.innerHTML;
-  for (const view of [owner, ...nodes.filter(item => item._source === owner)]) {
-    if (!view.rolledUp) MindMap.renderAttachment(view, view.el.querySelector(':scope > .body > .body-content'));
+  const next = inkToSvg(strokes, host.clientWidth, host.clientHeight) + original.innerHTML;
+  const apply = html => {
+    owner.bodyHtml = html;
+    for (const view of [owner, ...nodes.filter(item => item._source === owner)]) {
+      if (view.bodyType === 'canvas') {
+        view.bodyHtml = html;
+        if (!view.rolledUp) renderCanvasInk(view);
+      } else if (!view.rolledUp) MindMap.renderAttachment(view, view.el.querySelector(':scope > .body > .body-content'));
+    }
+    markMapDirty();
+  };
+  apply(next);
+  if (node.bodyType === 'canvas' && previous !== next) {
+    pushHistory({ undo: () => apply(previous), redo: () => apply(next) });
   }
 }
 
@@ -7799,6 +7859,7 @@ function ensureInkOverlay() {
 }
 function inkHost() {
   if (!editingNode) return null;
+  if (bodyAnnotationNode?.bodyType === 'canvas') return editingNode.el.querySelector(':scope > .body > .body-content');
   // For boards, use the entire node element to cover the board area
   if (editingNode.type === 'board' || editingNode.cloud) {
     return editingNode.el;
@@ -7824,16 +7885,37 @@ function syncInkOverlay() {
   const viewport = (editorMaximized ? maxOverlay : canvas).getBoundingClientRect();
   const r = host.getBoundingClientRect();
   const [sx, sy] = inkHostScale(host, r);
-  const left = Math.max(viewport.left, r.left);
-  const top = Math.max(viewport.top, r.top);
-  const width = Math.max(0, Math.min(viewport.right, r.right) - left);
-  const height = Math.max(0, Math.min(viewport.bottom, r.bottom) - top);
+  const canvasLayer = canvasInkLayer(bodyAnnotationNode);
+  let left = Math.max(viewport.left, r.left), top = Math.max(viewport.top, r.top);
+  let right = Math.min(viewport.right, r.right), bottom = Math.min(viewport.bottom, r.bottom);
+  if (canvasLayer) {
+    for (let body = editingNode.el.closest('.body'); body; body = body.parentElement.closest('.body')) {
+      const scrollport = body.querySelector(':scope > .body-content');
+      const rect = scrollport.getBoundingClientRect();
+      const [scaleX, scaleY] = inkHostScale(scrollport, rect);
+      const x = rect.left + scrollport.clientLeft * scaleX;
+      const y = rect.top + scrollport.clientTop * scaleY;
+      left = Math.max(left, x);
+      top = Math.max(top, y);
+      right = Math.min(right, x + scrollport.clientWidth * scaleX);
+      bottom = Math.min(bottom, y + scrollport.clientHeight * scaleY);
+    }
+  }
+  const width = Math.max(0, right - left), height = Math.max(0, bottom - top);
   Object.assign(o.wrap.style, { display: 'block', left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
-  const sw = Math.max(host.scrollWidth, host.clientWidth), sh = Math.max(host.scrollHeight, host.clientHeight);
+  const sw = canvasLayer ? Math.ceil(width) : Math.max(host.scrollWidth, host.clientWidth);
+  const sh = canvasLayer ? Math.ceil(height) : Math.max(host.scrollHeight, host.clientHeight);
+  o.canvasTransform = null;
+  if (canvasLayer) {
+    const rect = canvasLayer.getBoundingClientRect();
+    const [scaleX, scaleY] = inkHostScale(canvasLayer, rect);
+    o.canvasTransform = [scaleX, 0, 0, scaleY, rect.left - left, rect.top - top];
+  }
   [o.pen, o.hi].forEach(c => {
     if (c.width !== sw || c.height !== sh) { c.width = sw; c.height = sh; }
-    c.style.width = sw * sx + 'px'; c.style.height = sh * sy + 'px';
-    c.style.transform = `translate(${r.left - left - host.scrollLeft * sx}px, ${r.top - top - host.scrollTop * sy}px)`;
+    c.style.width = (canvasLayer ? sw : sw * sx) + 'px';
+    c.style.height = (canvasLayer ? sh : sh * sy) + 'px';
+    c.style.transform = canvasLayer ? '' : `translate(${r.left - left - host.scrollLeft * sx}px, ${r.top - top - host.scrollTop * sy}px)`;
   });
   redrawInk();
 }
@@ -8280,7 +8362,13 @@ function drawSelectionHandles(ctx) {
 }
 function redrawInk() {
   const o = inkOverlay; if (!o) return;
-  [o.penCtx, o.hiCtx].forEach(ctx => { ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; });
+  [o.penCtx, o.hiCtx].forEach(ctx => {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    if (o.canvasTransform) ctx.setTransform(...o.canvasTransform);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+  });
   o.strokes.forEach(s => {
     if (s.pts.length < 2 && !s.shape) return;
     const ctx = s.tool === 'hi' ? o.hiCtx : o.penCtx;
@@ -8467,7 +8555,8 @@ function onOverlayDown(e) {
   if (e.pointerType === 'pen') stylusActive = true;
   if (isPalm(e)) { e.preventDefault(); e.stopPropagation(); return; }
   e.preventDefault(); e.stopPropagation();
-  const host = inkHost();
+  const canvasLayer = canvasInkLayer(bodyAnnotationNode);
+  const host = canvasLayer || inkHost();
   if (!host) return;
   const point = event => {
     const rect = host.getBoundingClientRect();
@@ -8575,7 +8664,7 @@ function onOverlayDown(e) {
   pushHistory({
     undo: () => { const i = inkOverlay.strokes.indexOf(stroke); if (i >= 0) inkOverlay.strokes.splice(i, 1); redrawInk(); if (editingNode) showInkPreview(editingNode); },
     redo: () => { if (inkOverlay.strokes.indexOf(stroke) < 0) inkOverlay.strokes.push(stroke); redrawInk(); if (editingNode) showInkPreview(editingNode); }
-  });
+  }, inkOverlay.history || history);
   const add = (ev) => {
     if (isPalm(ev)) return;
     stroke.pts.push(point(ev));
@@ -8647,7 +8736,7 @@ function onOverlayDown(e) {
               redrawInk();
               if (editingNode) showInkPreview(editingNode);
             }
-          });
+          }, inkOverlay.history || history);
         }
       }
     }, 500);
@@ -8674,8 +8763,12 @@ function onOverlayDown(e) {
   inkOverlay.wrap.addEventListener('pointerup', up);
 }
 function setEditorAnnotate(on) {
-  const endingImageInk = !on && imageAnnotationNode;
-  const imageHost = endingImageInk ? inkHost() : null;
+  const target = editingNode || selected;
+  if (on && !tiptapEditor && !bodyAnnotationNode && target?.bodyType === 'canvas' && !target.rolledUp) {
+    beginBodyAnnotation(target);
+  }
+  const canvasInk = bodyAnnotationNode?.bodyType === 'canvas';
+  const endingBodyInk = !on && bodyAnnotationNode;
   editorAnnotating = on;
   // Update toolbar control buttons
   const editText = document.getElementById('editText');
@@ -8688,6 +8781,8 @@ function setEditorAnnotate(on) {
   if (annPen) annPen.classList.toggle('active', on);
   const editBar = document.getElementById('editBar');
   const annBar = document.getElementById('annBar');
+  const done = document.getElementById('tbDone');
+  if (canvasInk && done) done.style.display = on ? 'inline-flex' : 'none';
   if (editBar) editBar.style.display = on ? 'none' : 'flex';
   if (annBar) annBar.style.display = on ? 'flex' : 'none';
   const pm = editingNode && editingNode.el.querySelector('.ProseMirror');
@@ -8702,13 +8797,14 @@ function setEditorAnnotate(on) {
     showInkPreview(editingNode);
   }
   if (editorMaximized && typeof fitMaximized === 'function') fitMaximized();
-  if (endingImageInk) {
-    commitImageAnnotation(endingImageInk, imageHost);
-    imageAnnotationNode = null;
-    editingNode = null;
+  if (endingBodyInk) {
+    commitBodyAnnotation(endingBodyInk, host);
+    bodyAnnotationNode = null;
+    if (!canvasInk || !editorMaximized) editingNode = null;
     inkOverlay.strokes = [];
-    document.getElementById('imageInkDone').hidden = true;
-    editBar.style.display = 'none';
+    inkOverlay.history = null;
+    if (!canvasInk) document.getElementById('imageInkDone').hidden = true;
+    if (!editingNode) editBar.style.display = 'none';
   }
   syncInkOverlay();
   if (editorMaximized && maxOverlay) {
@@ -8717,6 +8813,7 @@ function setEditorAnnotate(on) {
   }
 }
 function showInkPreview(node) {
+  if (bodyAnnotationNode?.bodyType === 'canvas') return;
   const host = inkHost() || node.el.querySelector('.body-content');
   if (!host || !inkOverlay) return;
   const cls = editingField === 'title' ? 'title-ink' : 'body-ink';
@@ -10729,26 +10826,26 @@ const editBar = document.getElementById('editBar');
 // History stack: command-based undo / redo
 // =============================================================================
 const history = { undo: [], redo: [], limit: 100 };
-function pushHistory(entry) {
-  history.undo.push(entry);
-  if (history.undo.length > history.limit) history.undo.shift();
-  history.redo.length = 0;
+function pushHistory(entry, stack = history) {
+  stack.undo.push(entry);
+  if (stack.undo.length > history.limit) stack.undo.shift();
+  stack.redo.length = 0;
 }
 function doUndo() {
-  if (editorAnnotating && history.undo.length) { const e = history.undo.pop(); e.undo(); history.redo.push(e); return; }
   if (tiptapEditor && !editorAnnotating && tiptapEditor.runCommand('undo')) { updateToolbarState(tiptapEditor); return; }
-  const e = history.undo.pop();
+  const stack = inkOverlay?.history || history;
+  const e = stack.undo.pop();
   if (!e) return;
   e.undo();
-  history.redo.push(e);
+  stack.redo.push(e);
 }
 function doRedo() {
-  if (editorAnnotating && history.redo.length) { const e = history.redo.pop(); e.redo(); history.undo.push(e); return; }
   if (tiptapEditor && !editorAnnotating && tiptapEditor.runCommand('redo')) { updateToolbarState(tiptapEditor); return; }
-  const e = history.redo.pop();
+  const stack = inkOverlay?.history || history;
+  const e = stack.redo.pop();
   if (!e) return;
   e.redo();
-  history.undo.push(e);
+  stack.undo.push(e);
 }
 function collectSubtree(n) {
   const out = [n];
@@ -12376,7 +12473,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   }
   function snapshotJmmMap() {
-    if (editingNode && (tiptapEditor || imageAnnotationNode)) closeTiptapEditor({ reflow: false });
+    if (editingNode && (tiptapEditor || bodyAnnotationNode)) closeTiptapEditor({ reflow: false });
     const records = [];
     const pending = nodes.filter(n => !n.parent).reverse();
     const seen = new Set();
