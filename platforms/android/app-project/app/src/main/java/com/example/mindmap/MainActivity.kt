@@ -50,10 +50,13 @@ class MainActivity : AppCompatActivity() {
         const val MAX_APP_HTML_BYTES = 8 * 1024 * 1024
         const val PENDING_EXPORT = "pendingExport"
         const val PENDING_JMM = "pendingJmm"
+        const val PICKED_JMM = "pickedJmm"
         const val PENDING_ATTACHMENT_EDIT = "pendingAttachmentEdit"
         const val JMM_LAYOUT_PREFS = "jmm_layout"
         const val RECOVERY_INTERVAL_MS = 750L
         const val RECOVERY_HTML_API = "window.MindMap.restoreNativeRecovery"
+        const val LIBRARY_HTML_API = "window.MindMap.enableNativeMapLibrary"
+        const val JMM_MIME = "application/vnd.mindmap.jmm"
         const val MAX_JMM_BYTES = 64 * 1024 * 1024
         const val MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
         const val TRANSFER_CHUNK_BYTES = 256 * 1024
@@ -82,6 +85,8 @@ class MainActivity : AppCompatActivity() {
         AtomicFile(File(noBackupFilesDir, "mindmap-$version.html"))
     }
     private val recoveryFile by lazy { AtomicFile(File(noBackupFilesDir, "working-map.jmm")) }
+    private val mapLibrary by lazy { MapLibrary(File(noBackupFilesDir, "map-library")) }
+    private val libraryPrefs by lazy { getSharedPreferences("map_library", MODE_PRIVATE) }
     private val recoveryHandler = Handler(Looper.getMainLooper())
     private val recoveryTask = Runnable { checkpointWorkingMap() }
     private var recoveryPage = 0
@@ -92,6 +97,8 @@ class MainActivity : AppCompatActivity() {
     private var recoveryAfterWrite = false
     private var pendingExport: File? = null
     private var pendingJmm: Uri? = null
+    private var pendingJmmFromPicker = false
+    private var handlingLibraryRequest = false
     private var preparingExport = false
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pickingJmm = false
@@ -127,8 +134,11 @@ class MainActivity : AppCompatActivity() {
 
     private val openJmmDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         pickingJmm = false
-        pendingJmm = uri
-        importPendingJmm()
+        if (uri != null) {
+            pendingJmm = uri
+            pendingJmmFromPicker = true
+            importPendingJmm()
+        }
     }
 
     private val openAttachmentDocument = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -147,6 +157,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         pendingExport = savedInstanceState?.getString(PENDING_EXPORT)?.let { File(cacheDir, it) }
         pendingJmm = savedInstanceState?.getString(PENDING_JMM)?.let(Uri::parse)
+        pendingJmmFromPicker = savedInstanceState?.getBoolean(PICKED_JMM) == true
         savedInstanceState?.getBundle(PENDING_ATTACHMENT_EDIT)?.let { state ->
             val file = File(File(cacheDir, ATTACHMENT_EDIT_CACHE), state.getString("file").orEmpty())
             val filename = state.getString("filename")
@@ -182,6 +193,8 @@ class MainActivity : AppCompatActivity() {
                     val command = request.url.schemeSpecificPart
                     if (command == "open-jmm") {
                         pickJmm(view)
+                    } else if (command == "map-library") {
+                        handleMapLibraryRequest(view)
                     } else if (command == "save-jmm") {
                         prepareExport(view, "window.MindMap.prepareNativeJmm()")
                     } else if (command == "pick-attachment" || command == "pick-pdf-attachment") {
@@ -259,12 +272,30 @@ class MainActivity : AppCompatActivity() {
             }
         })
         loadAppHtml()
-        if (savedInstanceState == null) handleRestoreAppHtml(intent)
+        if (savedInstanceState == null) {
+            receiveJmmIntent(intent)
+            handleRestoreAppHtml(intent)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        receiveJmmIntent(intent)
         handleRestoreAppHtml(intent)
+    }
+
+    private fun receiveJmmIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        if (uri.scheme != "content" || uri.authority == "$packageName.attachments" ||
+            checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            showMapMessage("MindNote needs permission to read this JMM file")
+            return
+        }
+        pendingJmm = uri
+        pendingJmmFromPicker = false
+        importPendingJmm()
     }
 
     private fun loadAppHtml() {
@@ -284,8 +315,8 @@ class MainActivity : AppCompatActivity() {
                 null
             }
         } else null
-        if (override == null || !override.contains(RECOVERY_HTML_API)) {
-            if (override != null) showMapMessage("The loaded app HTML is older. Using the bundled MindNote with recovery.")
+        if (override == null || !override.contains(LIBRARY_HTML_API)) {
+            if (override != null) showMapMessage("The loaded app HTML is older. Using the bundled MindNote with the map library.")
             webView.loadUrl(BUNDLED_URL)
         } else {
             webView.loadDataWithBaseURL(BUNDLED_URL, override, "text/html", "UTF-8", BUNDLED_URL)
@@ -317,6 +348,7 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         pendingExport?.let { outState.putString(PENDING_EXPORT, it.name) }
         pendingJmm?.let { outState.putString(PENDING_JMM, it.toString()) }
+        outState.putBoolean(PICKED_JMM, pendingJmmFromPicker)
         attachmentEdit?.let { draft ->
             outState.putBundle(PENDING_ATTACHMENT_EDIT, Bundle().apply {
                 putString("file", draft.file.name)
@@ -349,6 +381,10 @@ class MainActivity : AppCompatActivity() {
         restoringPage = page
         Thread {
             var supported = false
+            val active = libraryPrefs.getString("active", null)?.let(::documentId)
+            val session = libraryPrefs.getString("session", null)?.let(::documentId)
+            val sessionArgument = session?.let(JSONObject::quote) ?: "null"
+            var restored = false
             try {
                 supported = evaluateBundledJavascript(view, "typeof window.MindMap?.restoreNativeRecovery === 'function'", page) == "true"
                 if (supported) synchronized(recoveryLock) {
@@ -356,9 +392,11 @@ class MainActivity : AppCompatActivity() {
                     if (input != null) input.use {
                         evaluateBundledJavascript(view, "window.MindMap.beginNativeJmm()", page)
                         transferToEditor(view, it, MAX_JMM_BYTES, "Working map exceeds the size limit", "appendNativeJmmChunk", page)
-                        if (evaluateBundledJavascript(view, "window.MindMap.restoreNativeRecovery()", page) != "true") {
-                            throw IOException("Invalid working map checkpoint")
-                        }
+                        val expected = active?.let(JSONObject::quote) ?: "null"
+                        val latest = active?.let(mapLibrary::updatedAt) ?: 0L
+                        restored = evaluateBundledJavascript(view,
+                            "window.MindMap.restoreNativeRecovery($expected, $sessionArgument, $latest)", page) == "true"
+                        if (!restored && active == null) throw IOException("Invalid working map checkpoint")
                     }
                 }
             } catch (e: Exception) {
@@ -369,9 +407,29 @@ class MainActivity : AppCompatActivity() {
                         showMapMessage("Could not restore the previous working map")
                     }
                 }
-            } finally {
-                runOnUiThread {
-                    if (isFinishing || isDestroyed || page != recoveryPage) return@runOnUiThread
+            }
+            if (!restored && active != null) {
+                try {
+                    evaluateBundledJavascript(view, "window.MindMap.beginNativeJmm()", page)
+                    mapLibrary.read(active) {
+                        transferToEditor(view, it, MAX_JMM_BYTES, "JMM file exceeds the size limit", "appendNativeJmmChunk", page)
+                    }
+                    val metadata = JSONObject(evaluateBundledJavascript(view, "window.MindMap.stageNativeJmm('')", page))
+                    if (metadata.optString("documentId") != active) throw IOException("Invalid library map")
+                    val result = JSONObject(evaluateBundledJavascript(view,
+                        "window.MindMap.openNativeJmm(${storedJmmLayout(active)})", page))
+                    if (!result.optBoolean("opened")) throw IOException(result.optString("error"))
+                    restored = true
+                } catch (e: Exception) {
+                    android.util.Log.w("MindNote", "Could not restore the library map", e)
+                    showMapMessage("Could not reopen the last library map")
+                }
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed || page != recoveryPage) return@runOnUiThread
+                val id = if (restored && active != null) JSONObject.quote(active) else "null"
+                view.evaluateJavascript("window.MindMap.enableNativeMapLibrary($id, $sessionArgument)") {
+                    if (isFinishing || isDestroyed || page != recoveryPage) return@evaluateJavascript
                     bundledPageReady = true
                     recoveryAvailable = supported
                     view.visibility = View.VISIBLE
@@ -457,22 +515,86 @@ class MainActivity : AppCompatActivity() {
     private fun documentId(value: String): String? =
         value.takeIf(DOCUMENT_UUID::matches)?.lowercase()
 
+    private fun storedJmmLayout(id: String): String {
+        val layout = getSharedPreferences(JMM_LAYOUT_PREFS, MODE_PRIVATE).getString(id, null)
+        return if (layout != null) "JSON.parse(${JSONObject.quote(layout)})" else "null"
+    }
+
+    private fun handleMapLibraryRequest(view: WebView) {
+        if (!bundledPageReady || handlingLibraryRequest) return
+        handlingLibraryRequest = true
+        val page = recoveryPage
+        val attachmentPending = attachmentEdit != null
+        Thread {
+            val response = try {
+                val request = JSONObject(evaluateBundledJavascript(view, "window.MindMap.getNativeMapLibraryRequest()", page))
+                val id = documentId(request.optString("id"))
+                fun mapId() = id ?: throw IOException("Invalid map ID")
+                when (request.getString("action")) {
+                    "list" -> mapLibrary.catalog().toString()
+                    "read" -> {
+                        val key = mapId()
+                        mapLibrary.read(key) {
+                            transferToEditor(view, it, MAX_JMM_BYTES, "JMM file exceeds the size limit",
+                                "appendNativeLibraryChunk", page)
+                        }
+                        "({layout: ${storedJmmLayout(key)}})"
+                    }
+                    "save" -> {
+                        val size = request.optLong("size")
+                        if (size !in 0L..MAX_JMM_BYTES.toLong()) throw IOException("JMM file exceeds the size limit")
+                        val writer: ((OutputStream) -> Unit)? = if (size == 0L) null else { output ->
+                            writeEditorFile(view, output, size, "readNativeLibraryChunk", page)
+                        }
+                        mapLibrary.save(mapId(), request.getJSONObject("changes"), writer).toString()
+                    }
+                    "folder" -> {
+                        mapLibrary.addFolder(request.getJSONObject("folder"))
+                        "{}"
+                    }
+                    "activate" -> {
+                        if (attachmentPending) throw IOException("Close the attachment editor and let MindNote apply its changes before switching maps.")
+                        val session = documentId(request.getString("session")) ?: throw IOException("Invalid map session")
+                        storeJmmLayout(evaluateBundledJavascript(view, "window.MindMap.rememberJmmLayout()", page))
+                        if (!libraryPrefs.edit().putString("active", mapId()).putString("session", session).commit()) {
+                            throw IOException("Could not remember the active map")
+                        }
+                        "{}"
+                    }
+                    else -> throw IOException("Unknown map library action")
+                }
+            } catch (error: Exception) {
+                JSONObject().put("error", error.message ?: "Map library operation failed").toString()
+            }
+            runOnUiThread {
+                handlingLibraryRequest = false
+                if (!isDestroyed && page == recoveryPage && view.url?.substringBefore('#') == BUNDLED_URL) {
+                    view.evaluateJavascript("window.MindMap.finishNativeMapLibraryRequest($response)", null)
+                }
+            }
+        }.start()
+    }
+
     private fun saveJmmLayout(view: WebView, finished: () -> Unit = {}) {
         if (view.url?.substringBefore('#') != BUNDLED_URL) {
             finished()
             return
         }
         view.evaluateJavascript("window.MindMap?.rememberJmmLayout?.()") { result ->
-            runCatching {
-                if (result == null || result == "null") return@runCatching
-                val snapshot = JSONObject(result)
-                val id = documentId(snapshot.getString("documentId")) ?: return@runCatching
-                val layout = snapshot.getJSONObject("layout")
-                getSharedPreferences(JMM_LAYOUT_PREFS, MODE_PRIVATE).edit()
-                    .putString(id, layout.toString()).apply()
-            }.onFailure { android.util.Log.w("MindNote", "Could not store JMM layout", it) }
+            storeJmmLayout(result)
             finished()
         }
+    }
+
+    private fun storeJmmLayout(result: String?) {
+        runCatching {
+            if (result == null || result == "null") return
+            val snapshot = JSONObject(result)
+            val id = documentId(snapshot.getString("documentId")) ?: return
+            val layout = snapshot.getJSONObject("layout")
+            getSharedPreferences(JMM_LAYOUT_PREFS, MODE_PRIVATE).edit()
+                .putString(id, layout.toString()).apply()
+        }.onFailure { android.util.Log.w("MindNote", "Could not store JMM layout", it) }
     }
 
     private fun pickJmm(view: WebView) {
@@ -605,7 +727,9 @@ class MainActivity : AppCompatActivity() {
                 !html.contains("id=\"tbBack\"") || !html.contains("window.MindMap.prepareNativeJmm")) {
                 throw IOException("Select the MindNote mindmap.html file")
             }
-            if (!html.contains(RECOVERY_HTML_API)) throw IOException("Select a MindNote HTML version that supports map recovery")
+            if (!html.contains(RECOVERY_HTML_API) || !html.contains(LIBRARY_HTML_API)) {
+                throw IOException("Select a MindNote HTML version that supports the map library")
+            }
             data
         } catch (e: Exception) {
             showMapMessage("Could not load app HTML: ${e.message ?: "Could not read the selected file"}")
@@ -646,15 +770,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun importPendingJmm() {
         val uri = pendingJmm ?: return
-        if (!bundledPageReady || importingJmm || isFinishing || isDestroyed) return
+        if (!bundledPageReady || importingJmm || attachmentEdit != null || isFinishing || isDestroyed) return
         importingJmm = true
+        val fromPicker = pendingJmmFromPicker
+        pendingJmm = null
         val view = webView
         Thread {
             try {
                 val filename = runCatching { displayName(uri) }.getOrNull() ?: "Untitled.jmm"
-                if (filename.substringAfterLast('.', "").lowercase() in listOf("html", "htm")) {
+                if (fromPicker && filename.substringAfterLast('.', "").lowercase() in listOf("html", "htm")) {
                     offerAppHtmlUpdate(uri, filename)
                     return@Thread
+                }
+                if (!fromPicker && !filename.endsWith(".jmm", ignoreCase = true) && contentResolver.getType(uri) != JMM_MIME) {
+                    throw IOException("Select a JMM map")
                 }
                 evaluateBundledJavascript(view, "window.MindMap.beginNativeJmm()")
                 transferPickedFile(view, uri, MAX_JMM_BYTES, "JMM file exceeds the size limit", "appendNativeJmmChunk")
@@ -662,22 +791,22 @@ class MainActivity : AppCompatActivity() {
                     "window.MindMap.stageNativeJmm(${JSONObject.quote(filename)})"))
                 if (metadata.has("error")) throw IOException(metadata.getString("error"))
                 val id = documentId(metadata.optString("documentId"))
-                val savedLayout = id?.let { getSharedPreferences(JMM_LAYOUT_PREFS, MODE_PRIVATE).getString(it, null) }
-                val layout = if (savedLayout != null) "JSON.parse(${JSONObject.quote(savedLayout)})" else "null"
-                val result = JSONObject(evaluateBundledJavascript(view, "window.MindMap.openNativeJmm($layout)"))
-                if (!result.optBoolean("opened")) throw IOException(result.optString("error", "Could not load the map"))
-                runOnUiThread { checkpointWorkingMap(followCurrentWrite = true) }
+                val layout = id?.let(::storedJmmLayout) ?: "null"
+                if (evaluateBundledJavascript(view, "window.MindMap.importNativeLibraryMap($layout)") != "true") {
+                    throw IOException("Could not import the map")
+                }
             } catch (e: Exception) {
                 runOnUiThread {
                     if (!isDestroyed && view.url?.substringBefore('#') == BUNDLED_URL) {
                         view.evaluateJavascript("window.MindMap.clearNativeJmm()", null)
-                        showMapMessage("Could not open JMM: ${e.message ?: "Unknown error"}")
+                        view.evaluateJavascript("window.MindMap.mapLibraryImportFailed(${JSONObject.quote(e.message ?: "Unknown error")})", null)
+                        showMapMessage("Could not import JMM: ${e.message ?: "Unknown error"}")
                     }
                 }
             } finally {
                 runOnUiThread {
                     importingJmm = false
-                    if (pendingJmm == uri) pendingJmm = null
+                    importPendingJmm()
                 }
             }
         }.start()
@@ -778,6 +907,7 @@ class MainActivity : AppCompatActivity() {
         if (!isDestroyed && webView.url?.substringBefore('#') == BUNDLED_URL) {
             webView.evaluateJavascript("window.MindMap.clearNativeAttachmentEdit()", null)
         }
+        importPendingJmm()
     }
 
     private fun openAttachmentEditor(edit: AttachmentEdit) {

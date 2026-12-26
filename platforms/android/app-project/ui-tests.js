@@ -340,6 +340,12 @@ async function run() {
       };
       const chooseColor = () => props.getByRole('button', { name: 'Color', exact: true }).tap();
       await open();
+      const bounds = await props.boundingBox();
+      for (const tab of ['Layout', 'Data', 'Tasks', 'Appearance']) {
+        await props.getByRole('tab', { name: tab, exact: true }).tap();
+        assert.deepEqual(await props.boundingBox(), bounds);
+        assert.equal(await props.getByRole('tabpanel').count(), 1);
+      }
       await chooseColor();
       assert.equal(await picker.locator('[aria-pressed="true"]').getAttribute('data-color'), '#e3f2fd');
       await picker.locator('[data-color="#43a047"]').click({ delay: 580 });
@@ -1310,10 +1316,11 @@ async function run() {
       await assertAttached();
 
       const downloading = preview.waitForEvent('download');
-      await preview.getByRole('button', { name: 'Save JMM' }).tap();
+      await preview.getByRole('button', { name: 'Export JMM' }).tap();
       const download = await downloading;
       const picker = preview.waitForEvent('filechooser');
       await preview.locator('#tbBack').tap();
+      await preview.getByRole('button', { name: 'Import JMM' }).tap();
       await (await picker).setFiles({ name: download.suggestedFilename(), mimeType: 'application/vnd.mindmap.jmm',
         buffer: await readFile(await download.path()) });
       await preview.waitForFunction(() => nodes[0] !== root && nodes.find(node => node.name === 'total')?._formulaValue != null);
@@ -1698,7 +1705,93 @@ async function run() {
   });
 
   // === JMM Import ===
-  test('toolbar Left arrow opens the JMM picker from the main map on touch', async () => {
+  test('map library keeps maps, folders, tags and thumbnails across restarts and reimports', async () => {
+    const libraryPage = await browser.newPage({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
+    libraryPage.setDefaultTimeout(8000);
+    const manager = libraryPage.getByRole('dialog', { name: 'My maps' });
+    const button = name => manager.getByRole('button', { name, exact: true });
+    const openManager = async () => {
+      await libraryPage.locator('#tbBack').tap();
+      await manager.waitFor();
+      await libraryPage.waitForFunction(() => !document.getElementById('mapLibrary').hasAttribute('aria-busy'));
+    };
+    try {
+      await libraryPage.goto(MAP_URL);
+      await openManager();
+      await button('New folder').tap();
+      await manager.getByLabel('Folder name').fill('Projects');
+      await button('Create').tap();
+      await libraryPage.waitForFunction(() => document.querySelector('#mapLibraryFolder option:checked')?.text === 'Projects');
+      await button('New map').tap();
+      await manager.getByLabel('Map name').fill('Quarter plan');
+      await button('Create').tap();
+      await manager.waitFor({ state: 'hidden' });
+      await libraryPage.locator('#tbDocName').getByText('Quarter plan', { exact: true }).waitFor();
+      const original = await libraryPage.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+
+      await libraryPage.evaluate(() => {
+        nodes[0].setRolled(false, { animate: false });
+        openTiptapEditor(nodes[0], 'body');
+      });
+      await libraryPage.locator('.ProseMirror[contenteditable="true"]').fill('Saved automatically');
+      await libraryPage.locator('#tbDone').tap();
+      const saved = await libraryPage.evaluate(async id => {
+        const db = await new Promise(resolve => {
+          const request = indexedDB.open('mindnote-map-library', 1);
+          request.onsuccess = () => resolve(request.result);
+        });
+        try {
+          for (let attempt = 0; attempt < 80; attempt++) {
+            const archive = await new Promise(resolve => {
+              const request = db.transaction('archives').objectStore('archives').get(id);
+              request.onsuccess = () => resolve(request.result);
+            });
+            const file = archive && fflate.unzipSync(archive)['map.json'];
+            if (file && JSON.parse(fflate.strFromU8(file)).nodes[0].bodyHtml.includes('Saved automatically')) return true;
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          return false;
+        } finally { db.close(); }
+      }, original.documentId);
+      assert.equal(saved, true);
+
+      await libraryPage.reload();
+      await libraryPage.locator('#tbDocName').getByText('Quarter plan', { exact: true }).waitFor();
+      assert.match(await libraryPage.evaluate(() => nodes[0].bodyHtml), /Saved automatically/);
+      await openManager();
+      await button('Details for Quarter plan').tap();
+      await manager.getByLabel('Tags (comma separated)').fill('Review, Planning, review');
+      await button('Save details').tap();
+      await manager.getByRole('combobox', { name: 'Tag', exact: true }).selectOption('Review');
+      assert.equal(await manager.locator('article').count(), 1);
+      assert.match(await manager.locator('article img').getAttribute('src'), /^data:image\/png;base64,/);
+
+      await manager.getByRole('combobox', { name: 'Tag', exact: true }).selectOption('');
+      const replacement = { ...original, nodes: [{ ...original.nodes[0], bodyHtml: '<p>Imported revision</p>' }] };
+      const chooser = libraryPage.waitForEvent('filechooser');
+      await button('Import JMM').tap();
+      const confirming = libraryPage.waitForEvent('dialog');
+      await (await chooser).setFiles({
+        name: 'Updated.jmm', mimeType: 'application/vnd.mindmap.jmm', buffer: Buffer.from(JSON.stringify(replacement))
+      });
+      const confirm = await confirming;
+      assert.match(confirm.message(), /Quarter plan/);
+      await confirm.accept();
+      await manager.waitFor({ state: 'hidden' });
+      assert.match(await libraryPage.evaluate(() => nodes[0].bodyHtml), /Imported revision/);
+      assert.equal(await libraryPage.evaluate(() => nodes[0].rolledUp), false);
+      await openManager();
+      assert.match(await manager.locator('article').filter({ hasText: 'Quarter plan' }).textContent(), /Projects.*Review/);
+      await manager.getByRole('button', { name: 'Demo', exact: true }).tap();
+      await libraryPage.locator('#tbDocName').getByText('Demo', { exact: true }).waitFor();
+      await openManager();
+      await manager.locator('article').filter({ hasText: 'Quarter plan' }).locator('.map-library-open').tap();
+      assert.match(await libraryPage.evaluate(() => nodes[0].bodyHtml), /Imported revision/);
+      assert.equal(await libraryPage.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content).documentId), original.documentId);
+    } finally { await libraryPage.close(); }
+  });
+
+  test('toolbar Left arrow opens the map library from the main map on touch', async () => {
     const mapPage = await browser.newPage({
       viewport: { width: 412, height: 915 },
       isMobile: true,
@@ -1720,9 +1813,12 @@ async function run() {
       const chooseJmm = async () => {
         const chooser = mapPage.waitForEvent('filechooser');
         await back.tap();
+        await mapPage.getByRole('dialog', { name: 'My maps' }).waitFor();
+        await mapPage.getByRole('button', { name: 'Import JMM' }).tap();
         const opened = await chooser;
         assert.match(await opened.element().getAttribute('accept'), /\.jmm/);
         await opened.setFiles([]);
+        await mapPage.getByRole('button', { name: 'Close', exact: true }).tap();
       };
       await chooseJmm();
 
@@ -1774,6 +1870,7 @@ async function run() {
       };
       const picker = imported.waitForEvent('filechooser');
       await imported.locator('#tbBack').click();
+      await imported.getByRole('button', { name: 'Import JMM' }).click();
       await (await picker).setFiles({
         name: 'notes.jmm', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data))
       });
@@ -1878,7 +1975,7 @@ async function run() {
       });
 
       const downloading = source.waitForEvent('download');
-      await source.getByRole('button', { name: 'Save JMM' }).click();
+      await source.getByRole('button', { name: 'Export JMM' }).click();
       const download = await downloading;
       assert.equal(download.suggestedFilename(), 'Research notes.jmm');
       const bytes = await readFile(await download.path());
@@ -1907,6 +2004,7 @@ async function run() {
       await reopened.goto(MAP_URL);
       const picker = reopened.waitForEvent('filechooser');
       await reopened.locator('#tbBack').click();
+      await reopened.getByRole('button', { name: 'Import JMM' }).click();
       await (await picker).setFiles({
         name: download.suggestedFilename(),
         mimeType: 'application/vnd.mindmap.jmm',
@@ -1953,6 +2051,7 @@ async function run() {
       await otherClient.goto(MAP_URL);
       const otherPicker = otherClient.waitForEvent('filechooser');
       await otherClient.locator('#tbBack').tap();
+      await otherClient.getByRole('button', { name: 'Import JMM' }).tap();
       await (await otherPicker).setFiles({
         name: 'Shared research.jmm', mimeType: 'application/vnd.mindmap.jmm', buffer: bytes
       });
@@ -1974,8 +2073,10 @@ async function run() {
       saved.nodes[2].titleHtml = 'Notebook revised elsewhere';
       saved.nodes = saved.nodes.filter(n => n.id !== 740);
       saved.nodes.push({ id: 1020, parentId: 301, titleHtml: 'Added on another client' });
+      reopened.once('dialog', dialog => dialog.accept());
       const remotePicker = reopened.waitForEvent('filechooser');
       await reopened.locator('#tbBack').click();
+      await reopened.getByRole('button', { name: 'Import JMM' }).click();
       await (await remotePicker).setFiles({
         name: 'Synced copy.jmm', mimeType: 'application/vnd.mindmap.jmm', buffer: Buffer.from(JSON.stringify(saved))
       });
@@ -2028,7 +2129,7 @@ async function run() {
       const attachment = preview.locator('.node').filter({ hasText: 'Meeting notes.txt' });
       await attachment.getByRole('button', { name: 'Save attachment' }).waitFor();
       const mapDownload = preview.waitForEvent('download');
-      await preview.getByRole('button', { name: 'Save JMM' }).click();
+      await preview.getByRole('button', { name: 'Export JMM' }).click();
       const bytes = await readFile(await (await mapDownload).path());
       const archive = await preview.evaluate(bytes => {
         const entries = fflate.unzipSync(Uint8Array.from(bytes));
@@ -2080,6 +2181,7 @@ async function run() {
       await preview.waitForFunction(() => worldStack.length === 1);
       const openPicker = preview.waitForEvent('filechooser');
       await preview.locator('#tbBack').click();
+      await preview.getByRole('button', { name: 'Import JMM' }).click();
       await (await openPicker).setFiles({ name: 'Archive example.jmm', mimeType: 'application/zip', buffer: bytes });
       const note = preview.locator('.node').filter({ hasText: 'Archive details' });
       const restored = note.locator('.note-image-clip img');
@@ -3138,11 +3240,12 @@ async function run() {
       await preview.locator('#maxOverlay').waitFor({ state: 'hidden' });
 
       const downloading = preview.waitForEvent('download');
-      await preview.getByRole('button', { name: 'Save JMM' }).tap();
+      await preview.getByRole('button', { name: 'Export JMM' }).tap();
       const bytes = await readFile(await (await downloading).path());
       await preview.reload();
       const picker = preview.waitForEvent('filechooser');
       await preview.locator('#tbBack').tap();
+      await preview.getByRole('button', { name: 'Import JMM' }).tap();
       await (await picker).setFiles({ name: 'Canvas links.jmm', mimeType: 'application/zip', buffer: bytes });
       await preview.getByText('Destination', { exact: true }).waitFor();
       await visibleEdgePoint();
@@ -3708,10 +3811,11 @@ async function run() {
       assert.equal(await paragraph.textContent(), 'Before after');
 
       const save = preview.waitForEvent('download');
-      await preview.getByRole('button', { name: 'Save JMM' }).click();
+      await preview.getByRole('button', { name: 'Export JMM' }).click();
       const archive = await readFile(await (await save).path());
       const open = preview.waitForEvent('filechooser');
       await preview.locator('#tbBack').click();
+      await preview.getByRole('button', { name: 'Import JMM' }).click();
       await (await open).setFiles({ name: 'Attachment placement.jmm', mimeType: 'application/zip', buffer: archive });
       await preview.waitForFunction(() => nodes.some(n => n.attachment?.name === 'Body.txt'));
       assert.deepEqual(await placement(), inserted);
@@ -3888,6 +3992,7 @@ async function run() {
         }
         const picker = client.waitForEvent('filechooser');
         await client.locator('#tbBack').tap();
+        await client.getByRole('button', { name: 'Import JMM' }).tap();
         await (await picker).setFiles({
           name: 'Viewport updated.jmm',
           mimeType: 'application/vnd.mindmap.jmm',

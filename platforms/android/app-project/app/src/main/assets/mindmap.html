@@ -179,9 +179,10 @@ SOFTWARE.
   #nodeSettings [role="tablist"] { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-bottom: 1px solid #d6dee6; }
   #nodeSettings [role="tab"] { min-height: 42px; padding: 6px 2px; border: 0; border-bottom: 3px solid transparent; background: #fff; color: #344b61; font: inherit; font-size: 13px; cursor: pointer; }
   #nodeSettings [role="tab"][aria-selected="true"] { border-bottom-color: #1c65a1; background: #eef6fd; color: #174c79; font-weight: 600; }
-  #nodeSettings .properties-panels { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  #nodeSettings .properties-panels { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; overflow: hidden; }
   #nodeSettings [hidden] { display: none; }
-  #nodeSettings [role="tabpanel"] { padding: 14px 16px; min-height: 205px; }
+  #nodeSettings [role="tabpanel"] { grid-area: 1 / 1; padding: 14px 16px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  #nodeSettings [role="tabpanel"][hidden] { display: block; visibility: hidden; }
   #nodeSettings label { display: grid; gap: 5px; margin-bottom: 12px; font-size: 14px; }
   #nodeSettings label.property-check { display: flex; align-items: center; gap: 9px; min-height: 34px; margin-bottom: 2px; }
   #nodeSettings :is(input:not([type="checkbox"]), select) { width: 100%; min-height: 38px; box-sizing: border-box; padding: 6px 8px; border: 1px solid #b8c6d4; border-radius: 5px; background: #fff; color: #202a34; font: inherit; font-size: 16px; }
@@ -567,6 +568,43 @@ SOFTWARE.
   #breadcrumbBar button { flex-shrink: 0; background: none; border: none; cursor: pointer; color: #1976d2; padding: 2px 4px; font-size: 13px; white-space: nowrap; }
   .sep { width: 1px; height: 20px; background: #ccc; margin: 0 6px; flex-shrink: 0; }
   #canvas { top: 40px; }
+  #mapLibrary {
+    box-sizing: border-box; width: min(680px, calc(100% - 24px)); max-height: 88vh;
+    padding: 0; border: 1px solid #d6dfeb; border-radius: 16px;
+    color: #183047; background: #f5f8fc; box-shadow: 0 20px 70px #132d4850;
+  }
+  #mapLibrary::backdrop { background: #162a425e; }
+  .map-library-head, .map-library-content { padding: 16px 20px; }
+  .map-library-head { display: flex; gap: 14px; align-items: center; background: white; border-bottom: 1px solid #dfe6ee; }
+  .map-library-head h2 { flex: 1; margin: 0; font-size: 21px; }
+  #mapLibrary button, #mapLibrary input, #mapLibrary select {
+    min-height: 40px; box-sizing: border-box; font: inherit; color: inherit; border: 1px solid #cbd7e6;
+    border-radius: 8px; background: white; padding: 7px 11px;
+  }
+  #mapLibrary button { cursor: pointer; }
+  #mapLibrary button:focus-visible, #mapLibrary input:focus-visible, #mapLibrary select:focus-visible {
+    outline: 2px solid #1976d2; outline-offset: 2px;
+  }
+  #mapLibrary button.library-primary { background: #1963aa; color: white; border-color: #1963aa; }
+  .map-library-actions, .map-library-filters, .map-library-form { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+  .map-library-filters, #mapLibraryForm { margin-top: 12px; }
+  #mapLibraryForm[hidden] { display: none; }
+  .map-library-filters label, .map-library-form label { display: grid; gap: 4px; flex: 1 1 140px; min-width: 0; font-size: 13px; }
+  .map-library-filters select, .map-library-form input, .map-library-form select { width: 100%; }
+  #mapLibraryStatus { margin: 12px 0 0; font-size: 14px; }
+  #mapLibraryStatus:empty { display: none; }
+  #mapLibraryMaps { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 176px), 1fr)); gap: 12px; margin-top: 14px; }
+  .map-library-card { min-width: 0; border: 1px solid #dfe6ee; border-radius: 10px; background: white; overflow: hidden; }
+  #mapLibrary .map-library-open { display: grid; gap: 8px; width: 100%; border: 0; border-radius: 0; text-align: left; padding: 9px; }
+  .map-library-open img, .map-library-thumbnail { width: 100%; aspect-ratio: 2 / 1; object-fit: contain; border-radius: 5px; background: #f1f5fa; }
+  .map-library-map-name, .map-library-map-details { overflow-wrap: anywhere; }
+  .map-library-map-name { font-weight: 650; }
+  .map-library-map-details { color: #425e79; font-size: 13px; }
+  #mapLibrary .map-library-edit { margin: 0 9px 9px; font-size: 13px; }
+  #mapLibrary[aria-busy="true"] .map-library-content { opacity: .66; }
+  @media (max-width: 450px) {
+    .map-library-head, .map-library-content { padding: 12px; }
+  }
 </style>
 </head>
 <body>
@@ -574,7 +612,7 @@ SOFTWARE.
   <button id="tbBack" title="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
   <span id="tbDocName" class="doc-name">Demo</span>
   <div style="flex:1"></div>
-  <button id="tbSaveJmm" title="Save JMM" aria-label="Save JMM"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg></button>
+  <button id="tbSaveJmm" title="Export JMM" aria-label="Export JMM"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-4-4 4 4 4-4M4 16v4h16v-4"/></svg></button>
   <button id="tbDone" title="Done" style="display:none"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></button>
   <button id="tbMax" title="Maximize" style="display:none"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M4 4l6 6M20 9V4h-5M20 4l-6 6M4 15v5h5M4 20l6-6M20 15v5h-5M20 20l-6-6"/></svg></button>
   <button id="tbUndo" title="Undo"><svg viewBox="0 0 24 24"><path d="M9 7H5v4M5 11a7 7 0 1 0 2-5L5 8"/></svg></button>
@@ -669,6 +707,26 @@ SOFTWARE.
 </div>
 
 <div id="debug" style="position:fixed;bottom:0;left:0;right:0;max-height:30%;overflow:auto;background:rgba(0,0,0,0.85);color:#f88;font:12px monospace;z-index:100;padding:6px;"></div>
+<dialog id="mapLibrary" aria-labelledby="mapLibraryTitle">
+  <header class="map-library-head">
+    <h2 id="mapLibraryTitle">My maps</h2><button id="mapLibraryClose" type="button" autofocus>Close</button>
+  </header>
+  <section class="map-library-content">
+    <div class="map-library-actions">
+      <button id="mapLibraryNew" type="button" class="library-primary">New map</button>
+      <button id="mapLibraryImport" type="button">Import JMM</button>
+      <button id="mapLibraryNewFolder" type="button">New folder</button>
+      <button id="mapLibraryKeep" type="button" hidden>Keep current map</button>
+    </div>
+    <div class="map-library-filters">
+      <label><span id="mapLibraryFolderLabel">Folder</span><select id="mapLibraryFolder" aria-labelledby="mapLibraryFolderLabel"></select></label>
+      <label><span id="mapLibraryTagLabel">Tag</span><select id="mapLibraryTag" aria-labelledby="mapLibraryTagLabel"></select></label>
+    </div>
+    <form id="mapLibraryForm" class="map-library-form" hidden></form>
+    <p id="mapLibraryStatus" role="status"></p>
+    <div id="mapLibraryMaps"></div>
+  </section>
+</dialog>
 <script>
 // Contenteditable editor with live formula recognition.
 window.TiptapBundle = {
@@ -3294,6 +3352,7 @@ function showNodeSettings(n) {
       tab.setAttribute('aria-selected', String(current));
       tab.tabIndex = current ? 0 : -1;
       panels[i].hidden = !current;
+      panels[i].inert = !current;
     });
     tabs[index].focus();
   }
@@ -5020,23 +5079,8 @@ function drawMinimap() {
   const w = mm.clientWidth, h = mm.clientHeight - head.offsetHeight;
   cnv.width = w; cnv.height = h;
   const ctx = cnv.getContext('2d');
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = '#fafafa';
-  ctx.fillRect(0, 0, w, h);
-  const visibleNodes = nodes.filter(n => !n._inBody && n.el?.parentElement === content && n.el.style.display !== 'none');
-  const b = nodeMapBounds(visibleNodes);
-  const mapW = (b.maxX - b.minX) || 1, mapH = (b.maxY - b.minY) || 1;
-  const scale = Math.min((w - 8) / mapW, (h - 8) / mapH);
-  const offX = (w - mapW * scale) / 2, offY = (h - mapH * scale) / 2;
+  const { scale, bounds: b, offX, offY } = paintMapOverview(ctx, w, h);
   cnv._minimap = { scale, bounds: b };
-  visibleNodes.forEach(n => {
-    const nx = (n.x - b.minX) * scale + offX;
-    const ny = (n.y - b.minY) * scale + offY;
-    const nw = Math.max(3, nodeW(n) * scale);
-    const nh = Math.max(2, nodeH(n) * scale);
-    ctx.fillStyle = n._isShadow ? 'rgba(144,202,249,0.5)' : (n.depthColor || '#4CAF50');
-    ctx.fillRect(nx, ny, nw, nh);
-  });
   const view = readJmmViewport();
   if (!view) return;
   const vw = canvas.clientWidth / view.zoom;
@@ -5046,6 +5090,24 @@ function drawMinimap() {
   ctx.strokeStyle = '#1976D2';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(offX + vx * scale, offY + vy * scale, vw * scale, vh * scale);
+}
+function paintMapOverview(ctx, w, h) {
+  ctx.fillStyle = '#fafafa';
+  ctx.fillRect(0, 0, w, h);
+  const visibleNodes = nodes.filter(n => !n._inBody && n.el?.parentElement === content && n.el.style.display !== 'none');
+  const b = nodeMapBounds(visibleNodes);
+  const mapW = (b.maxX - b.minX) || 1, mapH = (b.maxY - b.minY) || 1;
+  const scale = Math.min((w - 8) / mapW, (h - 8) / mapH);
+  const offX = (w - mapW * scale) / 2, offY = (h - mapH * scale) / 2;
+  visibleNodes.forEach(n => {
+    const nx = (n.x - b.minX) * scale + offX;
+    const ny = (n.y - b.minY) * scale + offY;
+    const nw = Math.max(3, nodeW(n) * scale);
+    const nh = Math.max(2, nodeH(n) * scale);
+    ctx.fillStyle = n._isShadow ? 'rgba(144,202,249,0.5)' : (n.depthColor || '#4CAF50');
+    ctx.fillRect(nx, ny, nw, nh);
+  });
+  return { scale, bounds: b, offX, offY };
 }
 function endPanMode() {
   panStart = null;
@@ -7538,6 +7600,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
       else layoutHierarchical(nodes[0]);
     };
     pushHistory({ undo: () => restore(prev), redo: () => restore(next) });
+    MindMap.saveLibraryEdit?.();
   }
 }
 
@@ -12320,9 +12383,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (tbText) tbText.style.display = (editingNode && editingNode.type !== 'board') ? 'inline-flex' : 'none';
   }
   // Main toolbar buttons — always use wireToolbarButton (see helper above)
-  // The left arrow opens a JMM package or a legacy JSON map.
-  const LAST_JSON_KEY = 'mindenote-last-json';
-  let lastJsonFile = null;
+  // JMM packages remain the import/export format for library maps.
   const JMM_MIME = 'application/vnd.mindmap.jmm';
   const MAX_JMM_BYTES = 64 * 1024 * 1024;
   const MAX_MAP_BYTES = 16 * 1024 * 1024;
@@ -12403,11 +12464,12 @@ function guardedObserver(name, callback, maxCalls = 50) {
   let recoveryRevision = 1;
   let savedRecoveryRevision = 0;
   let nativeRecovery = null;
-  window.MindMap.markRecoveryChanged = () => { recoveryRevision++; };
-  if (useNativeJmmSave) {
-    for (const event of ['pointerup', 'pointercancel', 'change', 'keydown']) {
-      document.addEventListener(event, MindMap.markRecoveryChanged, true);
-    }
+  window.MindMap.markRecoveryChanged = () => {
+    recoveryRevision++;
+    scheduleLibrarySave();
+  };
+  for (const event of ['pointerup', 'pointercancel', 'change', 'keydown', 'input']) {
+    document.addEventListener(event, MindMap.markRecoveryChanged, true);
   }
   function recoveryPoint(root, node, offset) {
     const path = [];
@@ -12439,10 +12501,12 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   }
   window.MindMap.prepareNativeRecovery = () => {
-    if (!initComplete || recoveryRevision === savedRecoveryRevision) return 0;
+    if (!initComplete || libraryBusy || recoveryRevision === savedRecoveryRevision) return 0;
     const snapshot = snapshotJmmMap({ finishEditing: false });
     const recovery = snapshot.map.recovery = {
       version: 1,
+      librarySession,
+      capturedAt: Date.now(),
       layout: getJmmLayout(snapshot.map.documentId),
       selected: [...multi].filter(node => nodes.includes(node)).map(node => node.id),
       fullScreen: []
@@ -12486,12 +12550,14 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (saved && nativeRecovery) savedRecoveryRevision = nativeRecovery.revision;
     nativeRecovery = null;
   };
-  window.MindMap.restoreNativeRecovery = () => {
+  window.MindMap.restoreNativeRecovery = (expectedId, expectedSession, libraryUpdatedAt) => {
     const pending = nativeImport;
     nativeImport = null;
     const map = readJmmArchive(joinNativeFileChunks(pending), true);
     const recovery = map.recovery;
     if (recovery?.version !== 1 || !Array.isArray(recovery.fullScreen) || !Array.isArray(recovery.selected)) return false;
+    if (expectedId && (map.documentId !== expectedId || recovery.librarySession !== expectedSession ||
+        recovery.capturedAt < libraryUpdatedAt)) return false;
     MindMap.offerJmmLayout(map.documentId, recovery.layout);
     loadJsonData(map);
     const byId = new Map(nodes.map(node => [node.id, node]));
@@ -13956,19 +14022,431 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const isZip = bytes[0] === 0x50 && bytes[1] === 0x4b;
     return isZip ? readJmmArchive(bytes) : JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   }
-  let jmmOpenRequest = 0;
+  const libraryDialog = document.getElementById('mapLibrary');
+  const libraryForm = document.getElementById('mapLibraryForm');
+  const libraryFolder = document.getElementById('mapLibraryFolder');
+  const libraryTag = document.getElementById('mapLibraryTag');
+  const libraryStatus = document.getElementById('mapLibraryStatus');
+  const libraryCards = document.getElementById('mapLibraryMaps');
+  const libraryKeep = document.getElementById('mapLibraryKeep');
+  let libraryQueue = Promise.resolve();
+  let libraryDb;
+  let libraryRequest;
+  let nativeLibraryEnabled = false;
+  let libraryActive = null;
+  let librarySession = null;
+  let librarySaved = null;
+  let libraryBusy = false;
+  let librarySaveTimer;
+  let librarySaveError = '';
+  let libraryCatalog = { maps: [], folders: [] };
+
+  function browserLibraryDb() {
+    libraryDb ??= new Promise((resolve, reject) => {
+      const request = indexedDB.open('mindnote-map-library', 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('maps', { keyPath: 'id' });
+        request.result.createObjectStore('archives');
+        request.result.createObjectStore('folders', { keyPath: 'id' });
+        request.result.createObjectStore('state');
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    }).catch(error => {
+      libraryDb = null;
+      throw error;
+    });
+    return libraryDb;
+  }
+  function idbResult(request) {
+    return new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+  async function browserLibrary(action, payload, bytes) {
+    const db = await browserLibraryDb();
+    const stores = {
+      list: ['maps', 'folders'], read: ['archives'], save: ['maps', 'archives'],
+      folder: ['folders'], activate: ['state'], active: ['state']
+    };
+    const writable = ['save', 'folder', 'activate'].includes(action);
+    const tx = db.transaction(stores[action], writable ? 'readwrite' : 'readonly');
+    const committed = new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onabort = () => reject(tx.error || new Error('Map library write canceled'));
+    });
+    async function accessStore() {
+      switch (action) {
+        case 'list': {
+          const [maps, folders] = await Promise.all([
+            idbResult(tx.objectStore('maps').getAll()), idbResult(tx.objectStore('folders').getAll())
+          ]);
+          return { maps, folders };
+        }
+        case 'read': {
+          const saved = await idbResult(tx.objectStore('archives').get(payload.id));
+          if (!saved) throw new Error('Map was not found');
+          return { bytes: saved };
+        }
+        case 'save': {
+          const maps = tx.objectStore('maps');
+          const entry = await idbResult(maps.get(payload.id));
+          if (!entry && !bytes) throw new Error('Map was not found');
+          const updated = { ...entry, ...payload.changes, id: payload.id };
+          maps.put(updated);
+          if (bytes) tx.objectStore('archives').put(bytes, payload.id);
+          return updated;
+        }
+        case 'folder':
+          tx.objectStore('folders').add(payload.folder);
+          break;
+        case 'activate':
+          tx.objectStore('state').put(payload.id, 'active');
+          break;
+        case 'active':
+          return idbResult(tx.objectStore('state').get('active'));
+      }
+    }
+    const [result] = await Promise.all([accessStore(), committed]);
+    return result;
+  }
+  function mapLibraryStorage(action, payload = {}, bytes) {
+    if (!nativeLibraryEnabled) return browserLibrary(action, payload, bytes);
+    return new Promise((resolve, reject) => {
+      const transfer = action === 'read' ? { chunks: [], size: 0 } : null;
+      libraryRequest = { request: { action, ...payload, size: bytes?.length || 0 }, bytes, transfer, resolve, reject };
+      location.href = 'mindnote:map-library';
+    });
+  }
+  window.MindMap.enableNativeMapLibrary = (id, session) => {
+    nativeLibraryEnabled = true;
+    libraryActive = mapDocumentId(id);
+    librarySession = mapDocumentId(session);
+    if (libraryActive) scheduleLibrarySave();
+  };
+  window.MindMap.getNativeMapLibraryRequest = () => libraryRequest?.request;
+  window.MindMap.readNativeLibraryChunk = offset => {
+    const bytes = libraryRequest?.bytes;
+    if (!bytes || offset < 0 || offset >= bytes.length) return null;
+    return jmmBase64(bytes.subarray(offset, offset + 256 * 1024));
+  };
+  window.MindMap.appendNativeLibraryChunk = encoded => appendNativeFileChunk(libraryRequest?.transfer, encoded, MAX_JMM_BYTES);
+  window.MindMap.finishNativeMapLibraryRequest = result => {
+    const pending = libraryRequest;
+    libraryRequest = null;
+    if (!pending) return;
+    if (result.error) pending.reject(new Error(result.error));
+    else pending.resolve(pending.transfer ? { ...result, bytes: joinNativeFileChunks(pending.transfer) } : result);
+  };
+  function queueLibraryOperation(operation) {
+    const result = libraryQueue.then(operation);
+    libraryQueue = result.catch(() => {});
+    return result;
+  }
+  function mapLibraryThumbnail() {
+    if (editorMaximized) return undefined;
+    const preview = document.createElement('canvas');
+    preview.width = 224;
+    preview.height = 112;
+    paintMapOverview(preview.getContext('2d'), preview.width, preview.height);
+    return preview.toDataURL();
+  }
+  async function saveCurrentLibraryMap({ keep = false, finishEditing = false } = {}) {
+    if (!keep && (!libraryActive || activeJmmId !== libraryActive)) return;
+    if (!finishEditing && editingNode) return;
+    const snapshot = snapshotJmmMap({ finishEditing });
+    const id = snapshot.map.documentId;
+    const thumbnail = mapLibraryThumbnail();
+    const data = JSON.stringify(snapshot.map);
+    const previous = librarySaved?.id === id ? librarySaved : null;
+    const contentChanged = data !== previous?.data;
+    if (!contentChanged && (!thumbnail || thumbnail === previous.thumbnail)) return;
+    const changes = { name: snapshot.map.name.slice(0, 160) };
+    if (thumbnail) changes.thumbnail = thumbnail;
+    if (contentChanged) changes.updatedAt = Date.now();
+    const bytes = contentChanged ? prepareJmmArchive(snapshot).bytes : undefined;
+    await mapLibraryStorage('save', { id, changes }, bytes);
+    librarySaved = { id, data, thumbnail: thumbnail || previous?.thumbnail };
+    librarySaveError = '';
+  }
+  function scheduleLibrarySave() {
+    if (!libraryActive || activeJmmId !== libraryActive) return;
+    clearTimeout(librarySaveTimer);
+    librarySaveTimer = setTimeout(MindMap.saveLibraryEdit, 450);
+  }
+  window.MindMap.saveLibraryEdit = () => {
+    if (!libraryActive || activeJmmId !== libraryActive) return;
+    clearTimeout(librarySaveTimer);
+    queueLibraryOperation(() => saveCurrentLibraryMap()).catch(error => {
+      librarySaveError = 'Could not save the current map. ' + error.message;
+      libraryStatus.textContent = librarySaveError;
+      console.error(error);
+    });
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && libraryActive) {
+      queueLibraryOperation(() => saveCurrentLibraryMap()).catch(console.error);
+    }
+  });
+  async function keepCurrentLibraryMap() {
+    const existing = libraryActive === activeJmmId && libraryActive;
+    await saveCurrentLibraryMap({ keep: true, finishEditing: true });
+    if (existing) return;
+    const session = createJmmId();
+    await mapLibraryStorage('activate', { id: activeJmmId, session });
+    libraryActive = activeJmmId;
+    librarySession = session;
+  }
+  async function switchLibraryMap(map, layout) {
+    const id = map.documentId;
+    if (layout) MindMap.offerJmmLayout(id, layout);
+    const session = createJmmId();
+    await mapLibraryStorage('activate', { id, session });
+    loadJsonData(map);
+    libraryActive = id;
+    librarySession = session;
+    librarySaved = { id, data: JSON.stringify(snapshotJmmMap({ finishEditing: false }).map) };
+    MindMap.markRecoveryChanged();
+  }
+  async function archiveLibraryImport(source, filename, layout) {
+    const map = sanitizeMap(source);
+    const id = map.documentId || createJmmId();
+    const name = map.name.trim() || filename.replace(/\.(?:jmm|json|zip)$/i, '') || 'Untitled';
+    const { maps } = await mapLibraryStorage('list');
+    const existing = maps.find(entry => entry.id === id);
+    if (existing && !window.confirm('Replace the contents of “' + existing.name + '” with this JMM?')) return;
+    if (activeJmmId !== id) await keepCurrentLibraryMap();
+    const archive = prepareJmmArchive({
+      filename,
+      map: {
+        schemaVersion: SCHEMA_VERSION, documentId: id, name, nextNodeId: map.nextNodeId,
+        nodes: map.nodes.map(({ html, ...node }) => node), background: map.background, mapInk: map.ink
+      }
+    });
+    const changes = { name: name.slice(0, 160), updatedAt: Date.now() };
+    if (!existing) changes.folderId = targetLibraryFolder();
+    await mapLibraryStorage('save', { id, changes }, archive.bytes);
+    await switchLibraryMap({ ...source, documentId: id, name }, layout);
+    libraryDialog.close();
+  }
+  window.MindMap.importNativeLibraryMap = layout => {
+    const pending = nativeImport;
+    nativeImport = null;
+    if (!pending || !pending.map) return false;
+    runLibraryTask(() => archiveLibraryImport(pending.map, pending.filename, layout));
+    return true;
+  };
+  window.MindMap.mapLibraryImportFailed = message => { libraryStatus.textContent = 'Could not import JMM. ' + message; };
   async function loadJsonFile(file) {
-    const request = ++jmmOpenRequest;
-    try {
+    await runLibraryTask(async () => {
       if (file.size > MAX_JMM_BYTES) throw new Error('JMM file exceeds the size limit');
       const bytes = new Uint8Array(await file.arrayBuffer());
-      if (request !== jmmOpenRequest) return;
-      openJmmFile(decodeJmmBytes(bytes), file.name);
-      lastJsonFile = file;
-      try { localStorage.setItem(LAST_JSON_KEY, file.name); } catch {}
-    } catch (err) {
-      if (request === jmmOpenRequest) alert('Failed to load map: ' + err.message);
+      await archiveLibraryImport(decodeJmmBytes(bytes), file.name);
+    });
+  }
+
+  function targetLibraryFolder() {
+    return mapDocumentId(libraryFolder.value);
+  }
+  function libraryFolderName(id) {
+    const path = [];
+    for (let folder = libraryCatalog.folders.find(item => item.id === id);
+      folder && path.length <= libraryCatalog.folders.length;
+      folder = libraryCatalog.folders.find(item => item.id === folder.parentId)) {
+      path.unshift(folder.name);
     }
+    return path.join(' / ');
+  }
+  function libraryFolderOptions(all) {
+    const folders = libraryCatalog.folders.map(folder => [libraryFolderName(folder.id), folder.id]);
+    folders.sort(([a], [b]) => a.localeCompare(b));
+    return [...(all ? [['All folders', '*']] : []), ['No folder', ''], ...folders];
+  }
+  function fillLibrarySelect(select, choices, value) {
+    select.replaceChildren(...choices.map(([label, id]) => new Option(label, id)));
+    select.value = choices.some(([, id]) => id === value) ? value : choices[0][1];
+  }
+  function renderLibraryMaps() {
+    const folder = libraryFolder.value;
+    const tag = libraryTag.value;
+    const maps = libraryCatalog.maps.filter(entry =>
+      (folder === '*' || (entry.folderId || '') === folder) && (!tag || entry.tags?.includes(tag)));
+    maps.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || a.name.localeCompare(b.name));
+    libraryCards.replaceChildren();
+    for (const entry of maps) {
+      const card = document.createElement('article');
+      card.className = 'map-library-card';
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'map-library-open';
+      open.onclick = () => runLibraryTask(async () => {
+        if (entry.id !== libraryActive || entry.id !== activeJmmId) {
+          await keepCurrentLibraryMap();
+          const { bytes, layout } = await mapLibraryStorage('read', { id: entry.id });
+          const map = decodeJmmBytes(bytes);
+          if (mapDocumentId(map.documentId) !== entry.id) throw new Error('Invalid library map');
+          await switchLibraryMap(map, layout);
+        }
+        libraryDialog.close();
+      });
+      const image = document.createElement(entry.thumbnail?.startsWith('data:image/png;base64,') ? 'img' : 'span');
+      image.className = 'map-library-thumbnail';
+      if (image.tagName === 'IMG') {
+        image.src = entry.thumbnail;
+        image.alt = '';
+        image.loading = 'lazy';
+      }
+      const name = document.createElement('span');
+      name.className = 'map-library-map-name';
+      name.textContent = entry.name;
+      open.append(image, name);
+      const details = [libraryFolderName(entry.folderId), ...(entry.tags || [])].filter(Boolean);
+      if (details.length) {
+        const text = document.createElement('span');
+        text.className = 'map-library-map-details';
+        text.textContent = details.join(' · ');
+        open.appendChild(text);
+      }
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'map-library-edit';
+      edit.textContent = 'Details';
+      edit.setAttribute('aria-label', 'Details for ' + entry.name);
+      edit.onclick = () => showLibraryForm('details', entry);
+      card.append(open, edit);
+      libraryCards.appendChild(card);
+    }
+    libraryStatus.textContent = librarySaveError || (maps.length ? '' : (libraryCatalog.maps.length ?
+      'No maps match these filters.' : 'Create a map or import a JMM to get started.'));
+  }
+  async function refreshLibrary() {
+    libraryCatalog = await mapLibraryStorage('list');
+    const folder = libraryFolder.options.length ? libraryFolder.value : '*';
+    fillLibrarySelect(libraryFolder, libraryFolderOptions(true), folder);
+    const tags = [...new Set(libraryCatalog.maps.flatMap(entry => entry.tags || []))].sort((a, b) => a.localeCompare(b));
+    fillLibrarySelect(libraryTag, [['All tags', ''], ...tags.map(tag => [tag, tag])], libraryTag.value);
+    libraryKeep.hidden = !!(libraryActive && libraryActive === activeJmmId);
+    renderLibraryMaps();
+  }
+  function runLibraryTask(task) {
+    return queueLibraryOperation(async () => {
+      libraryBusy = true;
+      libraryDialog.setAttribute('aria-busy', 'true');
+      const controls = [...libraryDialog.querySelectorAll('button, input, select')].filter(control => !control.disabled);
+      controls.forEach(control => { control.disabled = true; });
+      try {
+        await task();
+      } catch (error) {
+        if (!libraryDialog.open) libraryDialog.showModal();
+        libraryStatus.textContent = error.message || 'Map library operation failed';
+      } finally {
+        controls.forEach(control => { control.disabled = false; });
+        libraryBusy = false;
+        libraryDialog.removeAttribute('aria-busy');
+      }
+    });
+  }
+  function showLibraryForm(type, entry) {
+    if (libraryBusy) return;
+    libraryForm.hidden = false;
+    libraryForm.replaceChildren();
+    function field(label, control) {
+      const wrapper = document.createElement('label');
+      wrapper.append(label, control);
+      libraryForm.appendChild(wrapper);
+    }
+    const name = document.createElement('input');
+    name.maxLength = 120;
+    name.required = true;
+    if (type !== 'details') field(type === 'folder' ? 'Folder name' : 'Map name', name);
+    const folder = document.createElement('select');
+    if (entry) {
+      fillLibrarySelect(folder, libraryFolderOptions(false), entry.folderId || '');
+      field('Move to folder', folder);
+    }
+    const tags = document.createElement('input');
+    if (entry) {
+      tags.maxLength = 320;
+      tags.value = (entry.tags || []).join(', ');
+      field('Tags (comma separated)', tags);
+    }
+    const save = document.createElement('button');
+    save.type = 'submit';
+    save.className = 'library-primary';
+    save.textContent = entry ? 'Save details' : 'Create';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.textContent = 'Cancel';
+    cancel.onclick = () => { libraryForm.hidden = true; };
+    libraryForm.append(save, cancel);
+    (entry ? folder : name).focus();
+    libraryForm.onsubmit = event => {
+      event.preventDefault();
+      if (libraryBusy) return;
+      runLibraryTask(async () => {
+        const label = name.value.trim();
+        if (!entry && !label) throw new Error('Enter a name.');
+        if (type === 'folder') {
+          const parentId = targetLibraryFolder();
+          if (libraryCatalog.folders.some(item => item.parentId === parentId && item.name.toLowerCase() === label.toLowerCase())) {
+            throw new Error('A folder with this name already exists here.');
+          }
+          const id = createJmmId();
+          await mapLibraryStorage('folder', { folder: { id, name: label, parentId } });
+          libraryFolder.add(new Option(label, id));
+          libraryFolder.value = id;
+        } else if (entry) {
+          const unique = new Map();
+          for (const tag of tags.value.split(',').map(value => value.trim()).filter(Boolean)) {
+            const key = tag.toLowerCase();
+            if (!unique.has(key)) unique.set(key, tag);
+          }
+          const changes = { folderId: mapDocumentId(folder.value), tags: [...unique.values()] };
+          await mapLibraryStorage('save', { id: entry.id, changes });
+        } else {
+          const source = {
+            schemaVersion: SCHEMA_VERSION, documentId: createJmmId(), name: label,
+            nodes: [{ id: 1, parentId: null, titleHtml: escapeHtml(label) }], nextNodeId: 2
+          };
+          await archiveLibraryImport(source, label + '.jmm');
+          return;
+        }
+        libraryForm.hidden = true;
+        await refreshLibrary();
+      });
+    };
+  }
+  function openMapLibrary() {
+    if (useNativeJmmSave && !nativeLibraryEnabled) {
+      openJsonPicker();
+      return;
+    }
+    libraryForm.hidden = true;
+    if (!libraryDialog.open) libraryDialog.showModal();
+    runLibraryTask(refreshLibrary);
+  }
+  document.getElementById('mapLibraryClose').onclick = () => libraryDialog.close();
+  document.getElementById('mapLibraryNew').onclick = () => showLibraryForm('map');
+  document.getElementById('mapLibraryNewFolder').onclick = () => showLibraryForm('folder');
+  document.getElementById('mapLibraryImport').onclick = openJsonPicker;
+  libraryKeep.onclick = () => runLibraryTask(async () => {
+    await keepCurrentLibraryMap();
+    await refreshLibrary();
+  });
+  libraryFolder.onchange = libraryTag.onchange = renderLibraryMaps;
+  libraryDialog.oncancel = event => { if (libraryBusy) event.preventDefault(); };
+  libraryDialog.addEventListener('keydown', event => event.stopPropagation());
+  if (!useNativeJmmSave) {
+    queueLibraryOperation(async () => {
+      const id = await mapLibraryStorage('active');
+      if (!mapDocumentId(id) || activeJmmId) return;
+      const { bytes } = await mapLibraryStorage('read', { id });
+      const map = decodeJmmBytes(bytes);
+      if (mapDocumentId(map.documentId) !== id || activeJmmId) return;
+      loadJsonData(map);
+      libraryActive = id;
+    }).catch(console.error);
   }
   wireToolbarButton(document.getElementById('tbSaveJmm'), saveJmm);
 
@@ -13992,6 +14470,10 @@ function guardedObserver(name, callback, maxCalls = 50) {
   wireToolbarButton(tbBackBtn, (e) => {
     const longPress = (e.type === 'touchend' || e.detail > 0) && backHeld;
     backHeld = false;
+    if (libraryDialog.open) {
+      if (!libraryBusy) libraryDialog.close();
+      return;
+    }
     const dialog = document.querySelector('#colorEditor[open]') || document.querySelector('#colorPickerMenu[open]')
       || document.querySelector('#nodeSettings[open]');
     if (dialog) { dialog.close(); return; }
@@ -14009,7 +14491,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     } else if (worldStack.length > 1) {
       popWorld();
     } else {
-      openJsonPicker();
+      openMapLibrary();
     }
   });
   wireToolbarButton(document.getElementById('tbUndo'), () => { if (window.MindMap) MindMap.undo(); });
@@ -14266,6 +14748,7 @@ function navSibling(n, delta) {
 }
 
 document.addEventListener('keydown', (e) => {
+  if (document.getElementById('mapLibrary').open) return;
   // Escape while editing = same as touching outside
   if (e.key === 'Escape') {
     e.preventDefault();
