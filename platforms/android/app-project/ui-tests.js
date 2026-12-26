@@ -494,6 +494,73 @@ async function run() {
     }
   });
 
+  test('resize handles stay clear and respond to touch while annotating', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 700 }, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const touch = await preview.context().newCDPSession(preview);
+      const grip = preview.locator('.node.selected > .body > .resize');
+      const hitTarget = (x, y) => preview.evaluate(({ x, y }) => {
+        const hit = document.elementFromPoint(x, y);
+        return hit?.id || hit?.className;
+      }, { x, y });
+      const draw = async () => {
+        const box = await preview.locator('#inkOverlay').boundingBox();
+        await preview.mouse.move(box.x + 25, box.y + 35);
+        await preview.mouse.down();
+        await preview.mouse.move(box.x + 85, box.y + 48, { steps: 5 });
+        await preview.mouse.up();
+      };
+      const state = () => preview.evaluate(() => ({
+        width: selected.bodyW, height: selected.bodyH,
+        annotationActive: editorAnnotating && editingNode === selected,
+        strokes: inkOverlay.strokes.map(stroke => stroke.pts)
+      }));
+      for (const bodyType of ['canvas', 'richtext']) {
+        await preview.evaluate(bodyType => {
+          loadJsonData({ schemaVersion: 2, name: 'Resize ink', nodes: [
+            { id: 4142, titleHtml: 'Root' },
+            { id: 4143, parentId: 4142, titleHtml: 'Drawing', bodyType,
+              bodyHtml: '<p>Note</p>', rolledUp: false, bodyW: 280, bodyH: 155 }
+          ] });
+          const note = nodes[1];
+          select(note);
+          panToNodeInstant(note);
+          if (bodyType === 'canvas') startCanvasAnnotation(note);
+          else {
+            openTiptapEditor(note, 'body');
+            setEditorAnnotate(true);
+          }
+        }, bodyType);
+        await draw();
+        const before = await state();
+        const box = await grip.boundingBox();
+        const start = { x: box.x + 9, y: box.y + 9 };
+        assert.equal(await hitTarget(start.x, start.y), 'resize', bodyType);
+        assert.equal(await hitTarget(box.x - 5, start.y), 'inkOverlay', bodyType);
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+        for (const step of [1, 2, 3]) {
+          await touch.send('Input.dispatchTouchEvent', {
+            type: 'touchMove', touchPoints: [{ x: start.x + step * 15, y: start.y + step * 12 }]
+          });
+        }
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await preview.waitForFunction(width => !resizing && selected.bodyW > width + 10, before.width);
+        const after = await state();
+        assert.ok(after.height > before.height + 10, bodyType);
+        assert.equal(after.annotationActive, true, bodyType);
+        assert.deepEqual(after.strokes, before.strokes, bodyType);
+        const resized = await grip.boundingBox();
+        assert.equal(await hitTarget(resized.x + 9, resized.y + 9), 'resize', bodyType);
+        await draw();
+        assert.equal((await state()).strokes.length, before.strokes.length + 1, bodyType);
+      }
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('checked left siblings align as their pill widths grow', async () => {
     const mapPage = await browser.newPage({ viewport: { width: 880, height: 640 } });
     try {

@@ -63,7 +63,7 @@ SOFTWARE.
   .node.selected.rolled.has-body > .titlebar { border-bottom-color: var(--node-depth-color, #4CAF50); }
   .node.dragging { z-index: 8; }
   .drop-highlight { outline: 3px solid #e1a923; outline-offset: 2px; }
-  .node .resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: se-resize; background: linear-gradient(135deg, transparent 50%, #aaa 50%); border-radius: 0 0 14px 0; z-index: 4; }
+  .node .resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: se-resize; touch-action: none; background: linear-gradient(135deg, transparent 50%, #aaa 50%); border-radius: 0 0 14px 0; z-index: 4; }
   .node .fold { position: absolute; left: -22px; top: 9px; width: 18px; height: 18px; background: #888; border-radius: 50%; text-align: center; line-height: 18px; font-size: 11px; color: #fff; z-index: 3; }
   .node-btn { position: absolute; width: 22px; height: 22px; border-radius: 50%; background: #fff; color: #333; border: 1px solid #ccc; font-size: 14px; z-index: 20; display: none; line-height: 20px; text-align: center; padding: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .edit-bar { position: fixed; top: 40px; left: 0; right: 0; display: none; gap: 2px; z-index: 1000; background: #fff; padding: 4px 6px; flex-wrap: nowrap; overflow-x: scroll; overflow-y: hidden; border-bottom: 1px solid #ddd; touch-action: pan-x; -webkit-overflow-scrolling: touch; }
@@ -2084,6 +2084,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       resizeHandle.removeEventListener('pointerup', onUp);
       resizeHandle.removeEventListener('pointercancel', onUp);
       layoutPreservingNode(n);
+      if (editorAnnotating) syncInkOverlay();
       queueJmmLayoutSave();
     };
     resizeHandle.addEventListener('pointermove', onMove);
@@ -7942,7 +7943,23 @@ function syncInkOverlay() {
     c.style.height = height * scaleY + 'px';
     c.style.transform = translation;
   });
+  const handle = editingNode.el.querySelector(':scope > .body.open > .resize');
+  o.wrap.style.clipPath = clipAroundResizeHandle(o.wrap, handle);
   redrawInk();
+}
+function clipAroundResizeHandle(overlay, handle) {
+  const grip = handle?.getBoundingClientRect();
+  if (!grip?.width || !grip.height) return '';
+  const rect = overlay.getBoundingClientRect();
+  const left = Math.max(rect.left, grip.left), top = Math.max(rect.top, grip.top);
+  const right = Math.min(rect.right, grip.right), bottom = Math.min(rect.bottom, grip.bottom);
+  if (left >= right || top >= bottom) return '';
+  // An even-odd cutout excludes both paint and pointer input over the grip.
+  const x1 = (left - rect.left) / rect.width * 100 + '%';
+  const y1 = (top - rect.top) / rect.height * 100 + '%';
+  const x2 = (right - rect.left) / rect.width * 100 + '%';
+  const y2 = (bottom - rect.top) / rect.height * 100 + '%';
+  return `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${x1} ${y1}, ${x2} ${y1}, ${x2} ${y2}, ${x1} ${y2}, ${x1} ${y1})`;
 }
 function inkHostScale(host, rect) {
   return [rect.width / host.offsetWidth || 1, rect.height / host.offsetHeight || 1];
