@@ -85,7 +85,7 @@ async function run() {
   });
 
   // === Selection & Buttons ===
-  test('selection preserves default and manually resized note bodies', async () => {
+  test('selection and title editing preserve resized note bodies', async () => {
     const mapPage = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     mapPage.setDefaultTimeout(6000);
     try {
@@ -130,6 +130,15 @@ async function run() {
       assert.deepEqual(await measureBody(), manualSize);
       await title.click();
       await mapPage.waitForTimeout(400);
+      assert.deepEqual(await measureBody(), manualSize);
+
+      await title.dblclick();
+      const titleEditor = title.locator('.ProseMirror[contenteditable="true"]');
+      await titleEditor.press('End');
+      await mapPage.keyboard.insertText(' with a title that wraps onto several lines');
+      assert.deepEqual(await measureBody(), manualSize);
+      await mapPage.getByRole('button', { name: 'Done', exact: true }).click();
+      await title.getByText('Unrolled note with a title that wraps onto several lines', { exact: true }).waitFor();
       assert.deepEqual(await measureBody(), manualSize);
 
       const rollup = note.locator('.rollup');

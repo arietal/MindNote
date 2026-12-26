@@ -6629,18 +6629,23 @@ function openTiptapEditor(n, field, draft = null) {
         window._pendingFormulas = formulaMatch || [];
         updateToolbarState(editor);
         if (editingNode && editingField === 'title' && !editingNode.el.classList.contains('maximized')) {
-          const oldW = nodeW(editingNode);
           const host = editingNode.el.querySelector('.title');
-          const live = host ? host.textContent || '' : '';
-          const progressW = editingNode.checkProgress ? 68 : 0;
-          const checkW = (editingNode.checkEnabled && !editingNode.checkProgress) ? CHK_W : 0;
-          const extras = progressW + checkW;
-          const MAX_PILL = 240;
-          // Prefer wrapping: cap width, let height grow
-          const measured = measureTextWidth(live || ' ');
-          const newW = Math.min(MAX_PILL, Math.max(MIN_PILL, Math.ceil(measured) + PILL_PAD + PILL_BTN + PILL_GAP + extras));
-          editingNode.el.style.transition = 'none';
-          editingNode.el.style.width = newW + 'px';
+          // An unrolled title shares the width of its body.
+          if (editingNode.rolledUp) {
+            const oldW = nodeW(editingNode);
+            const progressW = editingNode.checkProgress ? 68 : 0;
+            const checkW = (editingNode.checkEnabled && !editingNode.checkProgress) ? CHK_W : 0;
+            const extras = progressW + checkW;
+            const MAX_PILL = 240;
+            const measured = measureTextWidth(host?.textContent || ' ');
+            const newW = Math.min(MAX_PILL, Math.max(MIN_PILL, Math.ceil(measured) + PILL_PAD + PILL_BTN + PILL_GAP + extras));
+            editingNode.el.style.transition = 'none';
+            editingNode.el.style.width = newW + 'px';
+            if (editingNode.side === 'left' && newW !== oldW) {
+              editingNode.x -= (newW - oldW);
+              setNodePos(editingNode);
+            }
+          }
           // Height follows content (multi-line and annotations)
           if (host) {
             const bar = host.closest('.titlebar');
@@ -6649,10 +6654,6 @@ function openTiptapEditor(n, field, draft = null) {
               const natural = host.scrollHeight;
               bar.style.minHeight = Math.max(36, natural + 16) + 'px';
             }
-          }
-          if (editingNode.side === 'left' && newW !== oldW) {
-            editingNode.x -= (newW - oldW);
-            setNodePos(editingNode);
           }
           // Capture visual position before any changes
           const beforeRect = editingNode.el.getBoundingClientRect();
