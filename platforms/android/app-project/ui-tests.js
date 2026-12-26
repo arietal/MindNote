@@ -2738,7 +2738,8 @@ async function run() {
       await back.tap();
       assert.equal(await active(), 7290);
       await overlay.getByText('Inner Canvas', { exact: true }).waitFor();
-      await preview.keyboard.press('Escape');
+      // Android system Back invokes the toolbar's click handler directly.
+      await back.evaluate(button => button.click());
       await overlay.waitFor({ state: 'hidden' });
       assert.equal(await active(), undefined);
       assert.deepEqual(await geometry(), initialGeometry);

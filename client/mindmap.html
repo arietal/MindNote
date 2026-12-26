@@ -6477,8 +6477,10 @@ function wireToolbarButton(btn, action) {
     action(e);
   }, { passive: false });
   btn.onclick = (e) => {
-    // Skip only if touchend already handled this exact gesture
-    if (btn._touchHandled) { btn._touchHandled = false; return; }
+    if (btn._touchHandled) {
+      btn._touchHandled = false;
+      if (e.pointerType === 'touch' || e.sourceCapabilities?.firesTouchEvents) return;
+    }
     e.preventDefault();
     e.stopPropagation();
     action(e);
@@ -13721,9 +13723,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     backPressedAt = null;
     backHeld = false;
   });
-  // Start the file chooser from the button's own click activation.
-  tbBackBtn.onclick = (e) => {
-    const longPress = e.detail > 0 && backHeld;
+  wireToolbarButton(tbBackBtn, (e) => {
+    const longPress = (e.type === 'touchend' || e.detail > 0) && backHeld;
     backHeld = false;
     const dialog = document.querySelector('#colorEditor[open]') || document.querySelector('#colorPickerMenu[open]')
       || document.querySelector('#nodeSettings[open]');
@@ -13744,7 +13745,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     } else {
       openJsonPicker();
     }
-  };
+  });
   wireToolbarButton(document.getElementById('tbUndo'), () => { if (window.MindMap) MindMap.undo(); });
   wireToolbarButton(document.getElementById('tbRedo'), () => { if (window.MindMap) MindMap.redo(); });
   wireToolbarButton(document.getElementById('tbMinimap'), () => {
