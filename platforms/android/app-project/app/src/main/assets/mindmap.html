@@ -4773,9 +4773,9 @@ document.addEventListener('visibilitychange', () => {
 });
 canvas.addEventListener('scroll', queueJmmLayoutSave, { passive: true });
 let culled = [];
-function nodeMapBounds() {
+function nodeMapBounds(mapNodes = nodes) {
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  nodes.forEach(n => {
+  mapNodes.forEach(n => {
     if (!n.el || n.el.style.display === 'none' || n._inBody) return;
     const w = n.type === 'board' ? Math.max(nodeW(n), n.boardW || 0) : nodeW(n);
     const h = n.type === 'board' ? Math.max(nodeH(n), n.boardH || 0) : nodeH(n);
@@ -5023,13 +5023,13 @@ function drawMinimap() {
   ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = '#fafafa';
   ctx.fillRect(0, 0, w, h);
-  const b = content._bounds || nodeMapBounds();
+  const visibleNodes = nodes.filter(n => !n._inBody && n.el?.parentElement === content && n.el.style.display !== 'none');
+  const b = nodeMapBounds(visibleNodes);
   const mapW = (b.maxX - b.minX) || 1, mapH = (b.maxY - b.minY) || 1;
   const scale = Math.min((w - 8) / mapW, (h - 8) / mapH);
   const offX = (w - mapW * scale) / 2, offY = (h - mapH * scale) / 2;
-  cnv._minimapScale = scale;
-  nodes.forEach(n => {
-    if (!n.el || n.el.style.display === 'none') return;
+  cnv._minimap = { scale, bounds: b };
+  visibleNodes.forEach(n => {
     const nx = (n.x - b.minX) * scale + offX;
     const ny = (n.y - b.minY) * scale + offY;
     const nw = Math.max(3, nodeW(n) * scale);
@@ -5061,6 +5061,12 @@ function applyTransform() {}
   const resize = document.getElementById('minimapResize');
   let dragging = false, moving = false, resizing = false;
   let startX, startY, startLeft, startTop, startW, startH;
+  function panCenter(center, delta, viewSpan, min, max) {
+    if (!delta) return center;
+    const middle = (min + max) / 2;
+    const range = Math.max(0, (max - min - viewSpan) / 2);
+    return Math.max(middle - range, Math.min(middle + range, center + delta));
+  }
   cnv.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
     dragging = true;
@@ -5081,10 +5087,14 @@ function applyTransform() {}
   mm.addEventListener('pointermove', (e) => {
     if (dragging) {
       const dx = e.clientX - startX, dy = e.clientY - startY;
-      if (cnv._minimapScale) {
-        const scrollScale = pinchScale / cnv._minimapScale;
-        canvas.scrollLeft += dx * scrollScale;
-        canvas.scrollTop += dy * scrollScale;
+      const view = readJmmViewport();
+      const minimap = cnv._minimap;
+      if (view && minimap?.scale) {
+        const { minX, minY, maxX, maxY } = minimap.bounds;
+        const centerX = panCenter(view.centerX, dx / minimap.scale, canvas.clientWidth / view.zoom, minX, maxX);
+        const centerY = panCenter(view.centerY, dy / minimap.scale, canvas.clientHeight / view.zoom, minY, maxY);
+        scrollCanvasTo(canvas.scrollLeft + (centerX - view.centerX) * view.zoom,
+          canvas.scrollTop + (centerY - view.centerY) * view.zoom, { extendOrigin: true });
       }
       startX = e.clientX; startY = e.clientY;
       drawMinimap();

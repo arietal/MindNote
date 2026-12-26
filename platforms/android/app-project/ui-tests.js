@@ -1024,6 +1024,59 @@ async function run() {
     }
   });
 
+  test('minimap dragging respects the map bounds when zoomed out', async () => {
+    const preview = await browser.newPage({ viewport: { width: 720, height: 560 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Minimap bounds', nodes: [
+          { id: 4282, titleHtml: 'Root', x: 200, y: 200 },
+          { id: 4283, parentId: 4282, titleHtml: 'Distant note', x: 1900, y: 1450 },
+          { id: 4284, parentId: 4282, titleHtml: 'Folded branch', x: 400, y: 370, folded: true },
+          { id: 4285, parentId: 4284, titleHtml: 'Hidden left note', side: 'left', x: -850, y: 370 }
+        ] });
+        restoreJmmViewport({ zoom: 0.65, originX: 1050, originY: 800, centerX: 900, centerY: 800 });
+      });
+      await preview.getByRole('button', { name: 'Minimap', exact: true }).tap();
+      const drag = async (dx, dy) => {
+        const box = await preview.locator('#minimapCanvas').boundingBox();
+        const x = box.x + box.width / 2, y = box.y + box.height / 2;
+        await preview.mouse.move(x, y);
+        await preview.mouse.down();
+        await preview.mouse.move(x + dx, y + dy, { steps: 4 });
+        await preview.mouse.up();
+      };
+      const read = () => preview.evaluate(() => {
+        const view = readJmmViewport();
+        const bounds = nodeMapBounds(nodes.filter(node => node.el.isConnected));
+        return { ...view, bounds, width: canvas.clientWidth / view.zoom };
+      });
+      const before = await read();
+      assert.equal(before.bounds.minX, 200);
+      await drag(-75, 0);
+      const left = await read();
+      assert.ok(Math.abs(left.centerX - left.width / 2 - left.bounds.minX) * left.zoom <= 1,
+        `Viewport left edge ${left.centerX - left.width / 2} should match map left edge ${left.bounds.minX}`);
+      assert.equal(left.centerY, before.centerY);
+
+      await drag(75, 0);
+      const right = await read();
+      assert.ok(Math.abs(right.centerX + right.width / 2 - right.bounds.maxX) * right.zoom <= 1);
+
+      await preview.evaluate(() => {
+        const { minX, maxX, minY, maxY } = nodeMapBounds(nodes.filter(node => node.el.isConnected));
+        restoreJmmViewport({ zoom: 0.3, originX: 0, originY: 0,
+          centerX: (minX + maxX) / 2 + 240, centerY: (minY + maxY) / 2 + 250 });
+      });
+      await drag(-60, 25);
+      const fit = await read();
+      assert.ok(Math.abs(fit.centerX - (fit.bounds.minX + fit.bounds.maxX) / 2) * fit.zoom <= 1);
+      assert.ok(Math.abs(fit.centerY - (fit.bounds.minY + fit.bounds.maxY) / 2) * fit.zoom <= 1);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('Tab selects the new child in the current shadow branch at zoom', async () => {
     const mapPage = await browser.newPage({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true });
     try {
