@@ -302,6 +302,8 @@ SOFTWARE.
   .node.maximized[hidden] { display: none !important; }
 #maxOverlay { position: fixed; left: 0; right: 0; top: 105px; bottom: 0; z-index: 150; background: #fff; display: none; flex-direction: column; box-sizing: border-box; overflow: hidden; }
 #maxOverlay.open { display: flex; }
+  .full-screen-motion { position: fixed; overflow: hidden; contain: layout paint; pointer-events: none; z-index: 160; }
+  .full-screen-motion-frame { position: absolute; box-sizing: border-box; border: 2px solid transparent; }
   .node.maximized > .body.open { border-radius: 0; border-left: none; border-right: none; border-bottom: none; }
   .node.maximized > .titlebar { display: none !important; }
   .node.maximized[data-field="title"] > .titlebar { display: flex !important; height: auto; min-height: 0; flex: 1; border-bottom: none; padding: 12px; align-items: flex-start; }
@@ -7518,7 +7520,7 @@ document.querySelectorAll('button[data-cmd="redo"]').forEach(b => b.onclick = (e
 let editorMaximized = false;
 let editorSaved = null;
 let maxOverlay = null;
-let fullScreenAnimation = null;
+let fullScreenMotion = null;
 const maxToolbars = ['mainBar', 'editBar', 'annBar', 'penBar', 'penStyleBar'].map(id => document.getElementById(id));
 const maxHeaderResize = new ResizeObserver(fitMaximized);
 
@@ -7541,10 +7543,45 @@ function ensureMaxOverlay() {
   return maxOverlay;
 }
 
-function animateFullScreenView(view) {
-  fullScreenAnimation?.cancel();
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  fullScreenAnimation = view.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+function animateFullScreenView(view, inlineRect, fullRect, opening) {
+  fullScreenMotion?.remove();
+  fullScreenMotion = null;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || !inlineRect.width || !inlineRect.height) return;
+
+  const viewport = view.getBoundingClientRect();
+  const motion = document.createElement('div');
+  motion.className = 'full-screen-motion';
+  motion.setAttribute('aria-hidden', 'true');
+  Object.assign(motion.style, {
+    left: `${viewport.left}px`, top: `${viewport.top}px`, width: `${viewport.width}px`, height: `${viewport.height}px`
+  });
+  const frame = document.createElement('div');
+  frame.className = 'full-screen-motion-frame';
+  motion.appendChild(frame);
+  document.body.appendChild(motion);
+  fullScreenMotion = motion;
+
+  // Animate a paint-only layer so touch and ink use the live view's final geometry.
+  const bounds = rect => ({
+    left: `${rect.left - viewport.left}px`, top: `${rect.top - viewport.top}px`,
+    width: `${rect.width}px`, height: `${rect.height}px`
+  });
+  if (opening) frame.style.boxShadow = '0 0 0 150vmax #edf2f7';
+  const start = opening ? {
+    ...bounds(inlineRect), borderRadius: '12px', borderColor: '#2780ba'
+  } : {
+    ...bounds(fullRect), borderRadius: '0px', borderColor: '#2780ba', backgroundColor: '#edf2f7dd'
+  };
+  const end = opening ? {
+    ...bounds(fullRect), borderRadius: '0px', borderColor: 'transparent'
+  } : {
+    ...bounds(inlineRect), borderRadius: '12px', borderColor: 'transparent', backgroundColor: '#edf2f700'
+  };
+  const animation = frame.animate([start, end], { duration: 300, easing: 'ease-out', fill: 'both' });
+  animation.onfinish = () => {
+    motion.remove();
+    if (fullScreenMotion === motion) fullScreenMotion = null;
+  };
 }
 
 // Full-screen replaces the canvas. #maxOverlay becomes the only content
@@ -7575,6 +7612,7 @@ function setMaximized(on, target = editingNode || selected) {
   if (on) {
     if (!target?.el.isConnected || (editorSaved && (target === editorSaved.node || !editorSaved.element.contains(target.el)))) return;
     const { el } = target;
+    const inlineRect = el.getBoundingClientRect();
     const body = el.querySelector(':scope > .body');
     const typedTable = target.tableSchema?.length ? 'table' : 'table.typed-table';
     const tableWidth = body?.querySelector(`:scope > .body-content ${typedTable}`)?.offsetWidth;
@@ -7605,7 +7643,7 @@ function setMaximized(on, target = editingNode || selected) {
     if (editBar && !editorAnnotating) editBar.style.display = 'flex';
     select(target);
     fitMaximized();
-    animateFullScreenView(overlay);
+    animateFullScreenView(overlay, inlineRect, overlay.getBoundingClientRect(), true);
     maxToolbars.forEach(bar => maxHeaderResize.observe(bar, { box: 'border-box' }));
     const breadcrumb = document.getElementById('breadcrumbBar');
     if (breadcrumb) maxHeaderResize.observe(breadcrumb, { box: 'border-box' });
@@ -7626,6 +7664,7 @@ function setMaximized(on, target = editingNode || selected) {
   } else {
     if (!editorSaved) return;
     const { node, element: el, placeholder, previous, viewport, worldDepth } = editorSaved;
+    const fullRect = maxOverlay.getBoundingClientRect();
     if (bodyAnnotationNode === node && hasTextBody(node)) setEditorAnnotate(false);
     editorSaved = previous;
     editorMaximized = !!previous;
@@ -7667,7 +7706,7 @@ function setMaximized(on, target = editingNode || selected) {
       updateMaximizeButton();
       updateNodeButtons();
     }
-    animateFullScreenView(previous ? maxOverlay : canvas);
+    animateFullScreenView(previous ? maxOverlay : canvas, el.getBoundingClientRect(), fullRect, false);
   }
 }
 function restoreEditorSize(node) {

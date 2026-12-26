@@ -2832,8 +2832,12 @@ async function run() {
         window.viewAnimations = [];
         const animate = Element.prototype.animate;
         Element.prototype.animate = function(keyframes, options) {
-          if (this.id === 'maxOverlay' || this.id === 'canvas') window.viewAnimations.push(this.id);
-          return animate.call(this, keyframes, options);
+          const animation = animate.call(this, keyframes, options);
+          if (this.classList.contains('full-screen-motion-frame')) {
+            window.viewAnimations.push(animation);
+            if (window.viewAnimations.length === 1) animation.pause();
+          }
+          return animation;
         };
         loadJsonData({ schemaVersion: 2, name: 'Nested views', nodes: [
           { id: 7290, titleHtml: 'Outer Canvas', bodyType: 'canvas', rolledUp: false, bodyW: 415, bodyH: 320 },
@@ -2856,6 +2860,24 @@ async function run() {
       await button.tap();
       assert.equal(await active(), 7290);
       assert.equal(await button.isVisible(), false);
+      const opening = await preview.evaluate(() => {
+        const animation = window.viewAnimations[0];
+        const frame = animation.effect.target;
+        const measure = time => {
+          animation.currentTime = time;
+          return frame.getBoundingClientRect().width;
+        };
+        const start = measure(0);
+        const middle = measure(150);
+        const end = measure(300);
+        const title = nodes[1].el.querySelector('.title');
+        const rect = title.getBoundingClientRect();
+        const keepsHitTarget = title.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+        animation.finish();
+        return { start, middle, end, keepsHitTarget };
+      });
+      assert.ok(opening.start < opening.middle && opening.middle < opening.end);
+      assert.equal(opening.keepsHitTarget, true);
       await overlay.getByText('Inner Canvas', { exact: true }).tap();
       assert.equal(await button.getAttribute('title'), 'Maximize');
       await button.tap();
@@ -2880,8 +2902,11 @@ async function run() {
       assert.equal(await active(), undefined);
       assert.deepEqual(await geometry(), initialGeometry);
       assert.deepEqual(await preview.evaluate(() => nodes.slice(1).map(node => node.el.closest('.body-canvas').parentElement.parentElement === node.parent.el)), [true, true]);
-      const transitions = () => preview.evaluate(() => window.viewAnimations);
-      assert.deepEqual(await transitions(), ['maxOverlay', 'maxOverlay', 'maxOverlay', 'maxOverlay', 'maxOverlay', 'canvas']);
+      const transitions = () => preview.evaluate(() => window.viewAnimations.map(animation => {
+        const [start, end] = animation.effect.getKeyframes();
+        return parseFloat(end.width) - parseFloat(start.width);
+      }));
+      assert.deepEqual((await transitions()).map(Math.sign), [1, 1, 1, -1, -1, -1]);
       await preview.emulateMedia({ reducedMotion: 'reduce' });
       await preview.evaluate(() => select(nodes[0]));
       await button.tap();
