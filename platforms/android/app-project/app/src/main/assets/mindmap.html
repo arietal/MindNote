@@ -64,6 +64,7 @@ SOFTWARE.
   .node.dragging { z-index: 8; }
   .drop-highlight { outline: 3px solid #e1a923; outline-offset: 2px; }
   .node .resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: se-resize; touch-action: none; background: linear-gradient(135deg, transparent 50%, #aaa 50%); border-radius: 0 0 14px 0; z-index: 4; }
+  .node.side-left > .body > .resize { left: 0; right: auto; cursor: sw-resize; background: linear-gradient(225deg, transparent 50%, #aaa 50%); border-radius: 0 0 0 14px; }
   .node .fold { position: absolute; left: -22px; top: 9px; width: 18px; height: 18px; background: #888; border-radius: 50%; text-align: center; line-height: 18px; font-size: 11px; color: #fff; z-index: 3; }
   .node-btn { position: absolute; width: 22px; height: 22px; border-radius: 50%; background: #fff; color: #333; border: 1px solid #ccc; font-size: 14px; z-index: 20; display: none; line-height: 20px; text-align: center; padding: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .edit-bar { position: fixed; top: 40px; left: 0; right: 0; display: none; gap: 2px; z-index: 1000; background: #fff; padding: 4px 6px; flex-wrap: nowrap; overflow-x: scroll; overflow-y: hidden; border-bottom: 1px solid #ddd; touch-action: pan-x; -webkit-overflow-scrolling: touch; }
@@ -2034,14 +2035,17 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     resizing = true;
     const startX = e.clientX, startY = e.clientY;
     const startW = el.offsetWidth, startH = parseFloat(getComputedStyle(body).height);
+    const fromLeft = n.side === 'left';
+    const directionX = fromLeft ? -1 : 1;
+    const startNodeRight = n.x + startW;
     const scale = el.getBoundingClientRect().width / startW || 1;
     const layer = n._inBody && el.parentElement?.classList.contains('body-canvas') ? el.parentElement : null;
     const containingBody = layer?.parentElement;
     const scrollport = containingBody?.querySelector(':scope > .body-content') || canvas;
     const canvasOwner = containingBody?.classList.contains('canvas-viewport') ? layoutRootFor(n)?.parent : null;
+    const surface = layer || content;
     const scrollPosition = () => {
-      if (!layer) return { x: canvas.scrollLeft, y: canvas.scrollTop };
-      const rect = layer.getBoundingClientRect();
+      const rect = surface.getBoundingClientRect();
       return { x: -rect.left, y: -rect.top };
     };
     const startScroll = scrollPosition();
@@ -2051,13 +2055,14 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     let pointer = e;
     const resize = (autoPan = true) => {
       raf = 0;
-      const { right, bottom, scaleX, scaleY } = resizeViewportBounds(scrollport, containingBody);
-      const x = Math.min(pointer.clientX, Math.max(startX, right - 8));
+      const { left, right, bottom, scaleX, scaleY } = resizeViewportBounds(scrollport, containingBody);
+      const x = fromLeft ? Math.max(pointer.clientX, Math.min(startX, left + 8))
+        : Math.min(pointer.clientX, Math.max(startX, right - 8));
       const y = Math.min(pointer.clientY, Math.max(startY, bottom - 8));
       const scroll = scrollPosition();
       const dx = x - startX + scroll.x - startScroll.x;
       const dy = y - startY + scroll.y - startScroll.y;
-      const w = Math.max(100, startW + dx / scale);
+      const w = Math.max(100, startW + directionX * dx / scale);
       const h = Math.max(40, startH + dy / scale);
       el.style.width = w + 'px';
       n.bodyW = w;
@@ -2065,10 +2070,15 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       body.style.maxHeight = h + 'px';
       body.style.height = h + 'px';
       n.bodyH = h;
+      if (fromLeft) {
+        n.x = startNodeRight - w;
+        setNodePos(n);
+      }
       if (editorAnnotating) syncInkOverlay();
       if (autoPan) {
         const edgeSpeed = (value, start, edge) => value > start ? Math.max(0, Math.min(14, (value - edge + 32) / 2)) : 0;
-        const panX = edgeSpeed(pointer.clientX, startX, right);
+        const edgeX = fromLeft ? left : right;
+        const panX = directionX * edgeSpeed(directionX * pointer.clientX, directionX * startX, directionX * edgeX);
         const panY = edgeSpeed(pointer.clientY, startY, bottom);
         if (panX || panY) {
           if (canvasOwner) {
@@ -2076,12 +2086,15 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
             canvasOwner.innerPanY = (canvasOwner.innerPanY ?? 0) - panY / scaleY;
             positionCanvasBodyViewport(canvasOwner, layer);
           } else if (layer) {
-            keepDocumentTextClear(layer);
-            scrollport.scrollBy(panX / scaleX, panY / scaleY);
+            const scrollX = panX / scaleX;
+            const extendOrigin = Math.max(0, -scrollport.scrollLeft - scrollX);
+            const minOriginX = extendOrigin ? (layer._documentOriginX || 0) + extendOrigin : 0;
+            keepDocumentTextClear(layer, minOriginX);
+            scrollport.scrollBy(scrollX, panY / scaleY);
             positionDocumentBodyCanvas(layer, scrollport);
           } else {
             sizeContent({ preserveView: true });
-            canvas.scrollBy(panX, panY);
+            scrollCanvasTo(canvas.scrollLeft + panX, canvas.scrollTop + panY, { extendOrigin: fromLeft });
             if (minimapVisible) drawMinimap();
           }
           const next = scrollPosition();
@@ -2111,6 +2124,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       resizeHandle.removeEventListener('pointermove', onMove);
       resizeHandle.removeEventListener('pointerup', onUp);
       resizeHandle.removeEventListener('pointercancel', onUp);
+      if (fromLeft && n.isFloatingRoot && !n.parent && nodes[0]) n._rootDx = n.x - nodes[0].x;
       layoutPreservingNode(n);
       if (editorAnnotating) syncInkOverlay();
       queueJmmLayoutSave();
@@ -2353,6 +2367,7 @@ function shiftSubtree(n, dx, dy) {
 let suppressContentPos = false;
 function setNodePos(n, gpu = useGPU()) {
   if (!n.el) return;
+  n.el.classList.toggle('side-left', n.side === 'left');
   // Same positioning for main map and nested maps.
   // Nested maps use local x/y relative to their body-canvas (which clips them).
   const useTransform = gpu && !n._inBody && !n.el.parentElement?.classList.contains('body-canvas');
@@ -9197,20 +9212,23 @@ function positionDocumentBodyCanvas(layer, host) {
 function resizeViewportBounds(scrollport, containingBody) {
   const rect = scrollport.getBoundingClientRect();
   const [scaleX, scaleY] = inkHostScale(scrollport, rect);
-  let right = rect.left + (scrollport.clientLeft + scrollport.clientWidth) * scaleX;
+  let left = rect.left + scrollport.clientLeft * scaleX;
+  let right = left + scrollport.clientWidth * scaleX;
   let bottom = rect.top + (scrollport.clientTop + scrollport.clientHeight) * scaleY;
   if (containingBody) {
     const viewport = (editorMaximized ? maxOverlay : canvas).getBoundingClientRect();
+    left = Math.max(left, viewport.left);
     right = Math.min(right, viewport.right);
     bottom = Math.min(bottom, viewport.bottom);
     for (let ancestor = containingBody.parentElement.closest('.body'); ancestor; ancestor = ancestor.parentElement.closest('.body')) {
       const frame = ancestor.getBoundingClientRect();
       const [sx, sy] = inkHostScale(ancestor, frame);
+      left = Math.max(left, frame.left + ancestor.clientLeft * sx);
       right = Math.min(right, frame.left + (ancestor.clientLeft + ancestor.clientWidth) * sx);
       bottom = Math.min(bottom, frame.top + (ancestor.clientTop + ancestor.clientHeight) * sy);
     }
   }
-  return { right, bottom, scaleX, scaleY };
+  return { left, right, bottom, scaleX, scaleY };
 }
 
 function bodyDragScrollStart(event, body) {
@@ -9262,7 +9280,7 @@ function revealBodyNode(node) {
   if (selected === node) updateNodeButtons();
 }
 
-function keepDocumentTextClear(layer) {
+function keepDocumentTextClear(layer, minOriginX = 0) {
   const body = layer.parentElement;
   const owner = nodes.find(node => node.el === body?.parentElement);
   if (!owner || owner.rolledUp || !['richtext', 'document'].includes(owner.bodyType)) return;
@@ -9310,7 +9328,7 @@ function keepDocumentTextClear(layer) {
     space.setAttribute('aria-hidden', 'true');
     host.appendChild(space);
   }
-  const originX = Math.ceil(-left);
+  const originX = Math.ceil(Math.max(-left, minOriginX));
   const originChange = originX - (layer._documentOriginX || 0);
   layer._documentOriginX = originX;
   space.style.width = Math.ceil(Math.max(0, right + originX + 4 - space.offsetLeft)) + 'px';

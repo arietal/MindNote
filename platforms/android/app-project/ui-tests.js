@@ -467,6 +467,59 @@ async function run() {
       circle: 'circle', rotated: 'circle', hook: null, arc: null, scribble: null });
   });
 
+  test('a left-side body resizes from its bottom-left corner and keeps its right edge', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Left resize grip', nodes: [
+          { id: 4137, titleHtml: 'Root', x: 500, y: 250 },
+          { id: 4138, parentId: 4137, side: 'left', titleHtml: 'Left note', x: 250, y: 250,
+            bodyHtml: '<p>Left body</p>', rolledUp: false, bodyW: 210, bodyH: 120 },
+          { id: 4139, parentId: 4137, side: 'right', titleHtml: 'Right note', x: 700, y: 250,
+            bodyHtml: '<p>Right body</p>', rolledUp: false, bodyW: 210, bodyH: 120 }
+        ] });
+        select(nodes[1]);
+        panToNodeInstant(nodes[1]);
+      });
+      const leftBody = preview.locator('.node.selected > .body.open');
+      const grip = leftBody.locator(':scope > .resize');
+      const rightBody = preview.locator('.node').filter({ hasText: 'Right note' }).locator(':scope > .body.open');
+      const [body, handle, right, rightHandle] = await Promise.all([
+        leftBody.boundingBox(), grip.boundingBox(), rightBody.boundingBox(), rightBody.locator(':scope > .resize').boundingBox()
+      ]);
+      assert.ok(Math.abs(handle.x - body.x) <= 3, 'The left resize grip should sit at the left edge');
+      assert.ok(Math.abs(handle.y + handle.height - body.y - body.height) <= 3, 'The resize grip should sit at the bottom edge');
+      assert.ok(Math.abs(rightHandle.x + rightHandle.width - right.x - right.width) <= 3);
+
+      const geometry = () => preview.evaluate(() => {
+        const note = nodes.find(n => n.id === 4138);
+        return [note.x + note.bodyW, note.bodyW, note.bodyH];
+      });
+      const [rightEdge, width, height] = await geometry();
+      const x = handle.x + handle.width / 2;
+      const y = handle.y + handle.height / 2;
+      await preview.mouse.move(x, y);
+      await preview.mouse.down();
+      await preview.mouse.move(x - 55, y + 25, { steps: 5 });
+      await preview.mouse.up();
+      assert.deepEqual(await geometry(), [rightEdge, width + 55, height + 25]);
+
+      const resized = await grip.boundingBox();
+      await preview.mouse.move(resized.x + resized.width / 2, resized.y + resized.height / 2);
+      await preview.mouse.down();
+      await preview.mouse.move(resized.x + resized.width / 2 + 200, resized.y + resized.height / 2, { steps: 5 });
+      await preview.mouse.up();
+      assert.deepEqual(await geometry(), [rightEdge, 100, height + 25]);
+
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.deepEqual(await geometry(), [rightEdge, 100, height + 25]);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('resizing a note at the bottom keeps panning while the handle stays in view', async () => {
     const mapPage = await browser.newPage({ viewport: { width: 750, height: 470 } });
     try {
