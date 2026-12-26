@@ -5024,11 +5024,10 @@ function drawMinimap() {
   ctx.fillStyle = '#fafafa';
   ctx.fillRect(0, 0, w, h);
   const b = content._bounds || nodeMapBounds();
-  const ox = content._offsetX || 0, oy = content._offsetY || 0;
   const mapW = (b.maxX - b.minX) || 1, mapH = (b.maxY - b.minY) || 1;
   const scale = Math.min((w - 8) / mapW, (h - 8) / mapH);
   const offX = (w - mapW * scale) / 2, offY = (h - mapH * scale) / 2;
-  cnv._mm = { scale, offX, offY, b, ox, oy };
+  cnv._minimapScale = scale;
   nodes.forEach(n => {
     if (!n.el || n.el.style.display === 'none') return;
     const nx = (n.x - b.minX) * scale + offX;
@@ -5038,13 +5037,15 @@ function drawMinimap() {
     ctx.fillStyle = n._isShadow ? 'rgba(144,202,249,0.5)' : (n.depthColor || '#4CAF50');
     ctx.fillRect(nx, ny, nw, nh);
   });
-  // Viewport rectangle
-  const vx = (canvas.scrollLeft - ox - b.minX) / 1;
-  const vy = (canvas.scrollTop - oy - b.minY) / 1;
-  const vw = canvas.clientWidth, vh = canvas.clientHeight;
+  const view = readJmmViewport();
+  if (!view) return;
+  const vw = canvas.clientWidth / view.zoom;
+  const vh = canvas.clientHeight / view.zoom;
+  const vx = view.centerX - vw / 2 - b.minX;
+  const vy = view.centerY - vh / 2 - b.minY;
   ctx.strokeStyle = '#1976D2';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(offX + (canvas.scrollLeft - ox - b.minX) * scale, offY + (canvas.scrollTop - oy - b.minY) * scale, vw * scale, vh * scale);
+  ctx.strokeRect(offX + vx * scale, offY + vy * scale, vw * scale, vh * scale);
 }
 function endPanMode() {
   panStart = null;
@@ -5080,10 +5081,10 @@ function applyTransform() {}
   mm.addEventListener('pointermove', (e) => {
     if (dragging) {
       const dx = e.clientX - startX, dy = e.clientY - startY;
-      const mmData = cnv._mm;
-      if (mmData && mmData.scale) {
-        canvas.scrollLeft += dx / mmData.scale;
-        canvas.scrollTop += dy / mmData.scale;
+      if (cnv._minimapScale) {
+        const scrollScale = pinchScale / cnv._minimapScale;
+        canvas.scrollLeft += dx * scrollScale;
+        canvas.scrollTop += dy * scrollScale;
       }
       startX = e.clientX; startY = e.clientY;
       drawMinimap();

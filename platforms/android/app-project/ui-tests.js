@@ -951,6 +951,79 @@ async function run() {
     }
   });
 
+  test('the minimap viewport follows wheel zoom, touch pinch and minimap drag', async () => {
+    const preview = await browser.newPage({ viewport: { width: 720, height: 560 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Minimap zoom', nodes: [
+          { id: 4280, titleHtml: 'Root', x: 200, y: 200 },
+          { id: 4281, parentId: 4280, titleHtml: 'Distant note', x: 1900, y: 1450 }
+        ] });
+        restoreJmmViewport({ zoom: 1, originX: 0, originY: 0, centerX: 1000, centerY: 800 });
+        const ctx = document.getElementById('minimapCanvas').getContext('2d');
+        const strokeRect = ctx.strokeRect.bind(ctx);
+        ctx.strokeRect = (...rect) => {
+          ctx.viewportRect = rect;
+          strokeRect(...rect);
+        };
+      });
+      await preview.getByRole('button', { name: 'Minimap', exact: true }).tap();
+      const read = () => preview.evaluate(() => {
+        const minimap = document.getElementById('minimapCanvas');
+        const map = content.getBoundingClientRect();
+        const bounds = nodeMapBounds();
+        const view = canvas.getBoundingClientRect();
+        const mapWidth = (bounds.maxX - bounds.minX) * pinchScale;
+        const mapHeight = (bounds.maxY - bounds.minY) * pinchScale;
+        const fit = Math.min((minimap.width - 8) / mapWidth, (minimap.height - 8) / mapHeight);
+        return {
+          zoom: pinchScale,
+          box: minimap.getContext('2d').viewportRect,
+          expected: [
+            (minimap.width - mapWidth * fit) / 2 + (view.left - map.left - bounds.minX * pinchScale) * fit,
+            (minimap.height - mapHeight * fit) / 2 + (view.top - map.top - bounds.minY * pinchScale) * fit,
+            canvas.clientWidth * fit,
+            canvas.clientHeight * fit
+          ]
+        };
+      });
+      const assertMatchesCanvas = ({ box, expected }) => {
+        assert.ok(box?.every((value, i) => Math.abs(value - expected[i]) < 0.5), JSON.stringify({ box, expected }));
+      };
+      const initial = await read();
+      assertMatchesCanvas(initial);
+      await preview.mouse.move(330, 260);
+      await preview.mouse.wheel(0, -200);
+      await preview.waitForFunction(() => pinchScale > 1);
+      const zoomedIn = await read();
+      assertMatchesCanvas(zoomedIn);
+      assert.ok(zoomedIn.box[2] < initial.box[2]);
+
+      const touch = await preview.context().newCDPSession(preview);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 230, y: 260 }, { x: 430, y: 260 }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 280, y: 260 }, { x: 380, y: 260 }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await preview.waitForFunction(() => pinchScale < 1);
+      const zoomedOut = await read();
+      assertMatchesCanvas(zoomedOut);
+      assert.ok(zoomedOut.box[2] > initial.box[2]);
+
+      const minimap = await preview.locator('#minimapCanvas').boundingBox();
+      const x = minimap.x + 55, y = minimap.y + 32;
+      await preview.mouse.move(x, y);
+      await preview.mouse.down();
+      await preview.mouse.move(x + 14, y + 10, { steps: 4 });
+      await preview.mouse.up();
+      const panned = await read();
+      assertMatchesCanvas(panned);
+      assert.ok(Math.abs(panned.box[0] - zoomedOut.box[0] - 14) < 1);
+      assert.ok(Math.abs(panned.box[1] - zoomedOut.box[1] - 10) < 1);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('Tab selects the new child in the current shadow branch at zoom', async () => {
     const mapPage = await browser.newPage({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true });
     try {
