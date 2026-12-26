@@ -561,6 +561,132 @@ async function run() {
     }
   });
 
+  test('ink clips inside board frames and rounded title frames', async () => {
+    const preview = await browser.newPage({ viewport: { width: 820, height: 650 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Ink frame', nodes: [
+          { id: 4145, titleHtml: 'Board', type: 'board', side: 'left', boardW: 285, boardH: 195,
+            cloud: { board: true, fill: '#ffffff', border: '#215bcf' } }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        drawClouds();
+        MindMap.setMode('annotate');
+        MindMap.setTool('pen');
+        MindMap.setColor('#ff0000');
+        MindMap.setWidth(18);
+      });
+      const outline = preview.locator('#clouds > path');
+      const frame = await outline.boundingBox();
+      const x = frame.x + 75, y = frame.y;
+      await preview.mouse.move(x, y + 30);
+      await preview.mouse.down();
+      await preview.mouse.move(x, y - 10, { steps: 8 });
+      await preview.mouse.up();
+      const stroke = preview.locator('#annLayer g[clip-path] > polyline');
+      assert.equal(await stroke.count(), 1);
+      const clip = preview.locator('#clip-4145 rect');
+      assert.equal(await clip.getAttribute('rx'), '4');
+      assert.equal(await clip.getAttribute('width'), '281');
+      const frameY = await outline.evaluate(path => {
+        const box = path.getBBox();
+        return new DOMPoint(box.x, box.y).matrixTransform(path.getScreenCTM()).y;
+      });
+      const screenshot = await preview.screenshot();
+      const colors = await preview.evaluate(async ({ bytes, x, y }) => {
+        const bitmap = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: 'image/png' }));
+        const sample = document.createElement('canvas');
+        sample.width = bitmap.width;
+        sample.height = bitmap.height;
+        const ctx = sample.getContext('2d');
+        ctx.drawImage(bitmap, 0, 0);
+        return [0, 8].map(dy => [...ctx.getImageData(Math.round(x), Math.round(y + dy), 1, 1).data]);
+      }, { bytes: [...screenshot], x, y: frameY });
+      assert.ok(colors[0][2] > colors[0][0], `Frame pixel ${colors[0]}`);
+      assert.ok(colors[1][0] > 230 && colors[1][1] < 30, `Ink pixel ${colors[1]}`);
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.equal(await stroke.count(), 1);
+      assert.equal(await clip.getAttribute('width'), '281');
+
+      await preview.evaluate(() => {
+        MindMap.setMode('select');
+        loadJsonData({ schemaVersion: 2, name: 'Title ink', nodes: [{ id: 4146, titleHtml: 'Rounded title' }] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        openTiptapEditor(nodes[0], 'title');
+        setEditorAnnotate(true);
+      });
+      assert.deepEqual(await preview.locator('.node.selected > .titlebar').evaluate(title => {
+        const { left, top, width, height } = title.getBoundingClientRect();
+        return [[left + .5, top + height / 2], [left + 2.5, top + 2.5], [left + width / 2, top + height / 2]]
+          .map(([x, y]) => document.elementFromPoint(x, y)?.id === 'inkOverlay');
+      }), [false, false, true]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('resizing a nested note pans its Canvas or scrolls its containing note', async () => {
+    const preview = await browser.newPage({ viewport: { width: 740, height: 620 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(6500);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const touch = await preview.context().newCDPSession(preview);
+      for (const [bodyType, fullScreen] of [['canvas', false], ['canvas', true], ['richtext', false]]) {
+        await preview.evaluate(type => {
+          loadJsonData({ schemaVersion: 2, name: 'Resize nested', nodes: [
+            { id: 4147, titleHtml: 'Owner', bodyType: type, bodyHtml: '<p>Owner text</p>', rolledUp: false, bodyW: 320, bodyH: 245 },
+            { id: 4148, parentId: 4147, inBody: true, isNestedMapRoot: true, titleHtml: 'Child', x: 100, y: 62,
+              bodyW: 155, bodyH: 108, rolledUp: false }
+          ] });
+          select(nodes[1]);
+          panToNodeInstant(nodes[0]);
+        }, bodyType);
+        if (fullScreen) {
+          await preview.evaluate(() => select(nodes[0]));
+          await preview.locator('#tbMax').tap();
+          await preview.locator('#maxOverlay.open').waitFor();
+          await preview.evaluate(() => select(nodes[1]));
+        }
+        const scroll = () => preview.evaluate(() => {
+          const owner = nodes[0];
+          const host = owner.el.querySelector(':scope > .body > .body-content');
+          return {
+            outer: [canvas.scrollLeft, canvas.scrollTop],
+            inner: owner.bodyType === 'canvas' ? [-(owner.innerPanX || 0), -(owner.innerPanY || 0)] : [host.scrollLeft, host.scrollTop],
+            child: [nodes[1].x, nodes[1].y, nodes[1].bodyW, nodes[1].bodyH]
+          };
+        });
+        const before = await scroll();
+        const viewport = await preview.locator('.node:has(> .body > .body-canvas) > .body > .body-content').boundingBox();
+        const handle = preview.locator('.node.selected > .body > .resize');
+        const grip = await handle.boundingBox();
+        const x = viewport.x + viewport.width - 4, y = viewport.y + viewport.height - 4;
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: grip.x + 9, y: grip.y + 9 }] });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] });
+        await preview.waitForFunction(() => {
+          const owner = nodes[0];
+          const host = owner.el.querySelector(':scope > .body > .body-content');
+          return owner.bodyType === 'canvas' ? owner.innerPanX < -7 && owner.innerPanY < -7 : host.scrollLeft > 7 && host.scrollTop > 7;
+        });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        const after = await scroll();
+        assert.deepEqual(after.outer, before.outer, bodyType);
+        assert.deepEqual(after.child.slice(0, 2), before.child.slice(0, 2), bodyType);
+        assert.ok(after.child[2] > before.child[2] && after.child[3] > before.child[3], bodyType);
+        assert.ok(after.inner.every(value => value > 7), bodyType);
+        const resized = await handle.boundingBox();
+        assert.ok(resized.x + 9 <= viewport.x + viewport.width && resized.y + 9 <= viewport.y + viewport.height, bodyType);
+      }
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('checked left siblings align as their pill widths grow', async () => {
     const mapPage = await browser.newPage({ viewport: { width: 880, height: 640 } });
     try {
@@ -2703,6 +2829,12 @@ async function run() {
       await preview.goto(MAP_URL);
       await preview.waitForFunction(() => initComplete);
       await preview.evaluate(() => {
+        window.viewAnimations = [];
+        const animate = Element.prototype.animate;
+        Element.prototype.animate = function(keyframes, options) {
+          if (this.id === 'maxOverlay' || this.id === 'canvas') window.viewAnimations.push(this.id);
+          return animate.call(this, keyframes, options);
+        };
         loadJsonData({ schemaVersion: 2, name: 'Nested views', nodes: [
           { id: 7290, titleHtml: 'Outer Canvas', bodyType: 'canvas', rolledUp: false, bodyW: 415, bodyH: 320 },
           { id: 7291, titleHtml: 'Inner Canvas', parentId: 7290, inBody: true, isNestedMapRoot: true,
@@ -2748,6 +2880,14 @@ async function run() {
       assert.equal(await active(), undefined);
       assert.deepEqual(await geometry(), initialGeometry);
       assert.deepEqual(await preview.evaluate(() => nodes.slice(1).map(node => node.el.closest('.body-canvas').parentElement.parentElement === node.parent.el)), [true, true]);
+      const transitions = () => preview.evaluate(() => window.viewAnimations);
+      assert.deepEqual(await transitions(), ['maxOverlay', 'maxOverlay', 'maxOverlay', 'maxOverlay', 'maxOverlay', 'canvas']);
+      await preview.emulateMedia({ reducedMotion: 'reduce' });
+      await preview.evaluate(() => select(nodes[0]));
+      await button.tap();
+      assert.equal(await active(), 7290);
+      await back.tap();
+      assert.equal((await transitions()).length, 6);
     } finally {
       await preview.close();
     }

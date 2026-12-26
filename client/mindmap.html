@@ -109,6 +109,7 @@ SOFTWARE.
     z-index: 2;
     box-shadow: 0 2px 8px rgba(0,0,0,.4);
   }
+  .titlebar:has(> #inkOverlay, .title-ink) { overflow: hidden; }
   /* Pill shapes */
   .node.shape-sharp .titlebar { border-radius: 4px; }
   .node.shape-ellipse .titlebar { border-radius: 50%; padding: 12px 20px; }
@@ -1647,6 +1648,9 @@ console.log('Tiptap with live formula recognition loaded');
 const BOARD_PAD = 20;
 const BOARD_MIN_W = 200;
 const BOARD_MIN_H = 60;
+const BOARD_FRAME_TOP = 22;
+const BOARD_FRAME_RADIUS = 6;
+const BOARD_INK_INSET = 2;
 // =============================================================================
 // State & debug
 // =============================================================================
@@ -2029,21 +2033,29 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     resizing = true;
     const startX = e.clientX, startY = e.clientY;
     const startW = el.offsetWidth, startH = parseFloat(getComputedStyle(body).height);
-    const startLeft = canvas.scrollLeft, startTop = canvas.scrollTop;
     const scale = el.getBoundingClientRect().width / startW || 1;
-    const canPan = !n._inBody;
+    const layer = n._inBody && el.parentElement?.classList.contains('body-canvas') ? el.parentElement : null;
+    const containingBody = layer?.parentElement;
+    const scrollport = containingBody?.querySelector(':scope > .body-content') || canvas;
+    const canvasOwner = containingBody?.classList.contains('canvas-viewport') ? layoutRootFor(n)?.parent : null;
+    const scrollPosition = () => {
+      if (!layer) return { x: canvas.scrollLeft, y: canvas.scrollTop };
+      const rect = layer.getBoundingClientRect();
+      return { x: -rect.left, y: -rect.top };
+    };
+    const startScroll = scrollPosition();
     nodes.forEach(nd => nd.el.style.transition = 'none');
     body.style.transition = 'none';
     let raf = 0;
     let pointer = e;
     const resize = (autoPan = true) => {
       raf = 0;
-      const view = canvas.getBoundingClientRect();
-      const right = view.left + canvas.clientWidth, bottom = view.top + canvas.clientHeight;
-      const x = canPan ? Math.min(pointer.clientX, Math.max(startX, right - 8)) : pointer.clientX;
-      const y = canPan ? Math.min(pointer.clientY, Math.max(startY, bottom - 8)) : pointer.clientY;
-      const dx = x - startX + (canPan ? canvas.scrollLeft - startLeft : 0);
-      const dy = y - startY + (canPan ? canvas.scrollTop - startTop : 0);
+      const { right, bottom, scaleX, scaleY } = resizeViewportBounds(scrollport, containingBody);
+      const x = Math.min(pointer.clientX, Math.max(startX, right - 8));
+      const y = Math.min(pointer.clientY, Math.max(startY, bottom - 8));
+      const scroll = scrollPosition();
+      const dx = x - startX + scroll.x - startScroll.x;
+      const dy = y - startY + scroll.y - startScroll.y;
       const w = Math.max(100, startW + dx / scale);
       const h = Math.max(40, startH + dy / scale);
       el.style.width = w + 'px';
@@ -2053,16 +2065,30 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       body.style.height = h + 'px';
       n.bodyH = h;
       if (editorAnnotating) syncInkOverlay();
-      if (canPan && autoPan) {
+      if (autoPan) {
         const edgeSpeed = (value, start, edge) => value > start ? Math.max(0, Math.min(14, (value - edge + 32) / 2)) : 0;
         const panX = edgeSpeed(pointer.clientX, startX, right);
         const panY = edgeSpeed(pointer.clientY, startY, bottom);
         if (panX || panY) {
-          sizeContent({ preserveView: true });
-          const left = canvas.scrollLeft, top = canvas.scrollTop;
-          canvas.scrollBy(panX, panY);
-          if (left !== canvas.scrollLeft || top !== canvas.scrollTop) raf = requestAnimationFrame(() => resize());
-          if (minimapVisible) drawMinimap();
+          if (canvasOwner) {
+            canvasOwner.innerPanX = (canvasOwner.innerPanX ?? 0) - panX / scaleX;
+            canvasOwner.innerPanY = (canvasOwner.innerPanY ?? 0) - panY / scaleY;
+            positionCanvasBodyViewport(canvasOwner, layer);
+          } else if (layer) {
+            keepDocumentTextClear(layer);
+            scrollport.scrollBy(panX / scaleX, panY / scaleY);
+            positionDocumentBodyCanvas(layer, scrollport);
+          } else {
+            sizeContent({ preserveView: true });
+            canvas.scrollBy(panX, panY);
+            if (minimapVisible) drawMinimap();
+          }
+          const next = scrollPosition();
+          if (scroll.x !== next.x || scroll.y !== next.y) {
+            if (selected) updateNodeButtons();
+            if (editorAnnotating) syncInkOverlay();
+            raf = requestAnimationFrame(() => resize());
+          }
         }
       }
     };
@@ -2503,12 +2529,9 @@ function addBoardHandle(n) {
   n.boardHandle = handle;
   function placeHandle() {
     const left = n.side === 'left';
-    const w = n.boardW || BOARD_MIN_W;
-    const h = n.boardH || BOARD_MIN_H;
-    const boardLeft = left ? n.x + nodeW(n) - w : n.x;
-    const boardTop = n.y - 22;
-    handle.style.left = (left ? boardLeft - 8 : boardLeft + w - 8) + 'px';
-    handle.style.top = (boardTop + h - 8) + 'px';
+    const { x, y, width, height } = boardFrameRect(n);
+    handle.style.left = (left ? x - 8 : x + width - 8) + 'px';
+    handle.style.top = (y + height - 8) + 'px';
     handle.style.cursor = left ? 'sw-resize' : 'se-resize';
   }
   n.placeBoardHandle = placeHandle;
@@ -2539,6 +2562,7 @@ function addBoardHandle(n) {
         n._frameX = rightEdge - newW;
       }
       placeHandle();
+      updateLayerTransform(n);
       drawClouds();
     };
     const onUp = (ev) => {
@@ -3584,6 +3608,12 @@ function subtreePoints(n, pad) {
   add(n);
   return pts;
 }
+function boardFrameRect(node) {
+  const width = node.boardW || BOARD_MIN_W;
+  const height = node.boardH || BOARD_MIN_H;
+  const x = node._frameX ?? (node.side === 'left' ? node.x + nodeW(node) - width : node.x);
+  return { x, y: node.y - BOARD_FRAME_TOP, width, height };
+}
 function drawClouds() {
   if (editorMaximized) return;
   const host = document.getElementById('cloudDotsHost');
@@ -3600,13 +3630,10 @@ function drawClouds() {
     const pad = 22;
     let pathD, topX, topY;
     if (n.type === 'board') {
-      const pad = 22;
       const left = n.side === 'left';
-      const w = n.boardW || BOARD_MIN_W;
-      const h = n.boardH || BOARD_MIN_H;
-      const x = n._frameX !== undefined ? n._frameX : (left ? n.x + nodeW(n) - w : n.x);
-      const y = n.y - pad;
-      pathD = `M ${x+6} ${y} H ${x+w-6} Q ${x+w} ${y} ${x+w} ${y+6} V ${y+h-6} Q ${x+w} ${y+h} ${x+w-6} ${y+h} H ${x+6} Q ${x} ${y+h} ${x} ${y+h-6} V ${y+6} Q ${x} ${y} ${x+6} ${y} Z`;
+      const { x, y, width: w, height: h } = boardFrameRect(n);
+      const r = BOARD_FRAME_RADIUS;
+      pathD = `M ${x+r} ${y} H ${x+w-r} Q ${x+w} ${y} ${x+w} ${y+r} V ${y+h-r} Q ${x+w} ${y+h} ${x+w-r} ${y+h} H ${x+r} Q ${x} ${y+h} ${x} ${y+h-r} V ${y+r} Q ${x} ${y} ${x+r} ${y} Z`;
       topX = left ? x + 8 : x + w - 28;
       topY = y + 4;
       if (n.cloud.wallpaper) {
@@ -5335,8 +5362,6 @@ function endDrag(ev) {
   if (!d.n.parent && d.n.isFloatingRoot && nodes[0]) {
     d.n._rootDx = d.n.x - nodes[0].x;
     d.n._rootDy = d.n.y - nodes[0].y;
-    d.n._anchorX = d.n.x;
-    d.n._anchorY = d.n.y;
   }
   if (d.n === nodes[0]) {
     // Keep independent roots in place on the next layout after moving the main branch.
@@ -7422,7 +7447,8 @@ function closeTiptapEditor({ reflow = true } = {}) {
     else propagateToShadows(node, 'body', node.bodyHtml);
   } else {
     const strokes = inkOverlay ? inkOverlay.strokes : [];
-    const ink = strokes.length ? inkToSvg(strokes, host.scrollWidth || 200, host.scrollHeight || 40, 'title-ink') : '';
+    const titlebar = node.el.querySelector(':scope > .titlebar');
+    const ink = inkToSvg(strokes, titlebar.clientWidth, titlebar.clientHeight, 'title-ink');
     node.titleHtml = ink + html;
     node.html = ink + html;
     node.text = text;
@@ -7492,6 +7518,7 @@ document.querySelectorAll('button[data-cmd="redo"]').forEach(b => b.onclick = (e
 let editorMaximized = false;
 let editorSaved = null;
 let maxOverlay = null;
+let fullScreenAnimation = null;
 const maxToolbars = ['mainBar', 'editBar', 'annBar', 'penBar', 'penStyleBar'].map(id => document.getElementById(id));
 const maxHeaderResize = new ResizeObserver(fitMaximized);
 
@@ -7512,6 +7539,12 @@ function ensureMaxOverlay() {
   maxOverlay.id = 'maxOverlay';
   document.body.appendChild(maxOverlay);
   return maxOverlay;
+}
+
+function animateFullScreenView(view) {
+  fullScreenAnimation?.cancel();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  fullScreenAnimation = view.animate([{ opacity: .55 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
 }
 
 // Full-screen replaces the canvas. #maxOverlay becomes the only content
@@ -7572,6 +7605,7 @@ function setMaximized(on, target = editingNode || selected) {
     if (editBar && !editorAnnotating) editBar.style.display = 'flex';
     select(target);
     fitMaximized();
+    animateFullScreenView(overlay);
     maxToolbars.forEach(bar => maxHeaderResize.observe(bar, { box: 'border-box' }));
     const breadcrumb = document.getElementById('breadcrumbBar');
     if (breadcrumb) maxHeaderResize.observe(breadcrumb, { box: 'border-box' });
@@ -7633,6 +7667,7 @@ function setMaximized(on, target = editingNode || selected) {
       updateMaximizeButton();
       updateNodeButtons();
     }
+    animateFullScreenView(previous ? maxOverlay : canvas);
   }
 }
 function restoreEditorSize(node) {
@@ -7921,6 +7956,7 @@ function ensureInkOverlay() {
 function inkHost() {
   if (!editingNode) return null;
   if (bodyAnnotationNode) return bodyAnnotationNode.el.querySelector(':scope > .body > .body-content');
+  if (editingField === 'title' && tiptapEditor) return editingNode.el.querySelector(':scope > .titlebar');
   // For boards, use the entire node element to cover the board area
   if (editingNode.type === 'board' || editingNode.cloud) {
     return editingNode.el;
@@ -7929,11 +7965,7 @@ function inkHost() {
   if (editorMaximized) {
     return editingNode.el.querySelector('.body-content') || editingNode.el;
   }
-  // Title edit: annotate the whole pill (titlebar), not the inset .title.
-  // Body edit: annotate the body-content.
-  return editingField === 'title'
-    ? editingNode.el.querySelector('.titlebar')
-    : editingNode.el.querySelector('.body-content');
+  return editingNode.el.querySelector(editingField === 'title' ? '.titlebar' : '.body-content');
 }
 function syncInkOverlay() {
   const host = inkHost();
@@ -7952,8 +7984,8 @@ function syncInkOverlay() {
   const canvasLayer = canvasInkLayer(bodyAnnotationNode);
   let width, height, scaleX = 1, scaleY = 1, translation = '';
   o.canvasTransform = null;
-  if (canvasLayer) {
-    // The node and its ancestors move and clip the canvas ink together.
+  if (canvasLayer || host.classList.contains('titlebar')) {
+    // Clip to the host's inner edge and move with its frame.
     if (o.wrap.parentElement !== host) {
       canvasInkResize.disconnect();
       host.appendChild(o.wrap);
@@ -7962,8 +7994,10 @@ function syncInkOverlay() {
     Object.assign(o.wrap.style, { display: 'block', position: 'absolute', inset: '0', width: 'auto', height: 'auto' });
     width = host.clientWidth;
     height = host.clientHeight;
-    const { innerZoom = 1, innerPanX = 0, innerPanY = 0 } = bodyAnnotationNode;
-    o.canvasTransform = [innerZoom, 0, 0, innerZoom, innerPanX, innerPanY];
+    if (canvasLayer) {
+      const { innerZoom = 1, innerPanX = 0, innerPanY = 0 } = bodyAnnotationNode;
+      o.canvasTransform = [innerZoom, 0, 0, innerZoom, innerPanX, innerPanY];
+    }
   } else {
     // Keep the text and image pen surface above their editors and clip it to the viewport.
     if (o.wrap.parentElement !== document.body) {
@@ -8667,9 +8701,10 @@ function onOverlayDown(e) {
   const canvasLayer = canvasInkLayer(bodyAnnotationNode);
   const host = canvasLayer || inkHost();
   if (!host) return;
+  const surface = host.classList.contains('titlebar') ? inkOverlay.wrap : host;
   const point = event => {
-    const rect = host.getBoundingClientRect();
-    const [sx, sy] = inkHostScale(host, rect);
+    const rect = surface.getBoundingClientRect();
+    const [sx, sy] = inkHostScale(surface, rect);
     return [(event.clientX - rect.left) / sx + host.scrollLeft, (event.clientY - rect.top) / sy + host.scrollTop];
   };
   const tool = window._tool || inkTool;
@@ -9117,6 +9152,25 @@ function positionDocumentBodyCanvas(layer, host) {
   // Keep the clip fixed to the scrollport while the canvas moves beneath it.
   layer.style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px)`;
   layer.style.transform = `translate(${dx}px, ${dy}px)`;
+}
+
+function resizeViewportBounds(scrollport, containingBody) {
+  const rect = scrollport.getBoundingClientRect();
+  const [scaleX, scaleY] = inkHostScale(scrollport, rect);
+  let right = rect.left + (scrollport.clientLeft + scrollport.clientWidth) * scaleX;
+  let bottom = rect.top + (scrollport.clientTop + scrollport.clientHeight) * scaleY;
+  if (containingBody) {
+    const viewport = (editorMaximized ? maxOverlay : canvas).getBoundingClientRect();
+    right = Math.min(right, viewport.right);
+    bottom = Math.min(bottom, viewport.bottom);
+    for (let ancestor = containingBody.parentElement.closest('.body'); ancestor; ancestor = ancestor.parentElement.closest('.body')) {
+      const frame = ancestor.getBoundingClientRect();
+      const [sx, sy] = inkHostScale(ancestor, frame);
+      right = Math.min(right, frame.left + (ancestor.clientLeft + ancestor.clientWidth) * sx);
+      bottom = Math.min(bottom, frame.top + (ancestor.clientTop + ancestor.clientHeight) * sy);
+    }
+  }
+  return { right, bottom, scaleX, scaleY };
 }
 
 function bodyDragScrollStart(event, body) {
@@ -11131,15 +11185,9 @@ canvas.addEventListener('pointerdown', (e) => {
   // Prevent native scroll for single-finger annotation
   if (e.cancelable) e.preventDefault();
   const pt = canvasLocal(e);
-  const pad = 22;
-  const left = selected.side === 'left';
-  const sibs = selected.parent ? selected.parent.children.filter(c => c.side === selected.side && c !== selected && c.el.style.display !== 'none') : [];
-  const sibRight = sibs.length ? sibs[0].x + nodeW(sibs[0]) : selected.x + nodeW(selected);
-  const bw = selected.boardW || BOARD_MIN_W;
-  const bh = selected.boardH || BOARD_MIN_H;
-  const bx = left ? sibRight - bw : selected.x;
-  const by = selected.y - pad;
-  if (pt.x < bx || pt.x > bx + bw || pt.y < by || pt.y > by + bh) { dbg('ann: miss ' + pt.x + ',' + pt.y + ' board=' + bx + ',' + by + ' ' + bw + 'x' + bh); return; }
+  const { x, y, width, height } = boardFrameRect(selected);
+  const inset = BOARD_INK_INSET;
+  if (pt.x < x + inset || pt.x > x + width - inset || pt.y < y + inset || pt.y > y + height - inset) return;
   dbg('ann: hit');
   e.stopPropagation();
   currentStroke = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
@@ -11290,15 +11338,9 @@ function updateLayerTransform(n) {
   const py = n.parent ? n.parent.y : 0;
   n.layer.setAttribute('transform', `translate(${n.x - px},${n.y - py})`);
   if (n.type === 'board') {
-    const pad = 22;
-    const left = n.side === 'left';
-    const anchorX = n._anchorX || n.x;
-    const anchorRight = anchorX + nodeW(n);
-    const w = n.boardW || BOARD_MIN_W;
-    const h = n.boardH || BOARD_MIN_H;
-    const clipX = left ? (anchorRight - n.x - w) : (anchorX - n.x);
-    const clipY = -pad;
-    let clip = n.layer.querySelector('clipPath');
+    const { x, y, width, height } = boardFrameRect(n);
+    const inset = BOARD_INK_INSET;
+    let clip = n.layer.querySelector(':scope > clipPath');
     if (!clip) {
       clip = document.createElementNS('http://www.w3.org/2000/svg', 'clipPath');
       clip.id = 'clip-' + n.id;
@@ -11308,10 +11350,11 @@ function updateLayerTransform(n) {
       n.layer.setAttribute('clip-path', 'url(#clip-' + n.id + ')');
     }
     const rect = clip.querySelector('rect');
-    rect.setAttribute('x', clipX);
-    rect.setAttribute('y', clipY);
-    rect.setAttribute('width', w);
-    rect.setAttribute('height', h);
+    rect.setAttribute('x', x - n.x + inset);
+    rect.setAttribute('y', y - n.y + inset);
+    rect.setAttribute('width', Math.max(0, width - 2 * inset));
+    rect.setAttribute('height', Math.max(0, height - 2 * inset));
+    rect.setAttribute('rx', BOARD_FRAME_RADIUS - inset);
   }
 }
 function updateTaskStatus(n) {
