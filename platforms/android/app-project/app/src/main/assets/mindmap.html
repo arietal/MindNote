@@ -3906,9 +3906,6 @@ function removeCrossEdge(fromNode, toNodeId) {
   fromNode.crossEdges = fromNode.crossEdges.filter(ce => ce.to !== toNodeId);
   drawEdges();
 }
-function getCrossEdgeTarget(ce) {
-  return nodes.find(n => n.id === ce.to);
-}
 let crossEdgeSource = null;
 function startCrossEdgeMode(sourceNode) {
   crossEdgeSource = sourceNode;
@@ -4483,6 +4480,30 @@ document.addEventListener('pointerdown', event => {
   }
 });
 
+function drawCrossEdges(svg, nodesInLayer) {
+  const nodesById = new Map(nodesInLayer.map(node => [node.id, node]));
+  for (const source of nodesInLayer) {
+    for (const link of source.crossEdges || []) {
+      const target = nodesById.get(link.to);
+      if (!target) continue;
+      const start = edgeBoundary(source, { x: target.x + nodeW(target) / 2, y: target.y + nodeH(target) / 2 });
+      const end = edgeBoundary(target, { x: source.x + nodeW(source) / 2, y: source.y + nodeH(source) / 2 });
+      const color = '#9C27B0';
+      const width = 2;
+      const path = edgeSvg('path', {
+        d: edgeLine([start, end]), stroke: color, 'stroke-width': width, 'stroke-dasharray': '8 4', fill: 'none',
+        'data-cross-from': source.id, 'data-cross-to': target.id
+      });
+      svg.appendChild(path);
+      renderInteractiveEdge(path, {
+        key: `cross-${source.id}-${target.id}`, from: source, to: target, start, end, color, width,
+        style: link.appearance || {}, update: appearance => { link.appearance = appearance; },
+        remove: () => removeCrossEdge(source, target.id)
+      }, nodesInLayer);
+    }
+  }
+}
+
 function drawBodyEdges() {
   document.querySelectorAll('.body-canvas').forEach(canvasLayer => {
     keepDocumentTextClear(canvasLayer);
@@ -4494,7 +4515,7 @@ function drawBodyEdges() {
       canvasLayer.insertBefore(svg, canvasLayer.firstChild);
     }
     svg.innerHTML = '';
-    const nodesIn = Array.from(canvasLayer.querySelectorAll(':scope > .node')).map(el => nodes.find(n => n.el === el)).filter(Boolean);
+    const nodesIn = nodes.filter(node => node.el.parentElement === canvasLayer && node.el.style.display !== 'none');
     nodesIn.forEach(n => {
       if (!n.parent || !n.parent._inBody) return;
       const p = n.parent;
@@ -4519,6 +4540,7 @@ function drawBodyEdges() {
         style: n.parentEdge || {}, update: appearance => { n.parentEdge = appearance; }
       }, nodesIn);
     });
+    drawCrossEdges(svg, nodesIn);
   });
 }
 function drawEdges() {
@@ -4626,31 +4648,7 @@ function drawEdges() {
     });
   });
   if (typeof drawBodyEdges === 'function') drawBodyEdges();
-  // Cross-edges (symbolic links)
-  visibleNodes.forEach(n => {
-    if (!n.crossEdges) return;
-    n.crossEdges.forEach(ce => {
-      const tgt = getCrossEdgeTarget(ce);
-      if (!tgt || tgt._inBody || !isVisible(tgt)) return;
-      const start = edgeBoundary(n, { x: tgt.x + nodeW(tgt) / 2, y: tgt.y + nodeH(tgt) / 2 });
-      const end = edgeBoundary(tgt, { x: n.x + nodeW(n) / 2, y: n.y + nodeH(n) / 2 });
-      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', edgeLine([start, end]));
-      path.setAttribute('stroke', '#9C27B0');
-      path.setAttribute('stroke-dasharray', '8 4');
-      path.setAttribute('stroke-width', '2');
-      path.setAttribute('fill', 'none');
-      path.style.cursor = 'pointer';
-      path.dataset.crossFrom = n.id;
-      path.dataset.crossTo = tgt.id;
-      edgesSvg.appendChild(path);
-      renderInteractiveEdge(path, {
-        key: `cross-${n.id}-${tgt.id}`, from: n, to: tgt, start, end,
-        color: path.getAttribute('stroke'), width: Number(path.getAttribute('stroke-width')),
-        style: ce.appearance || {}, update: appearance => { ce.appearance = appearance; }, remove: () => removeCrossEdge(n, tgt.id)
-      }, visibleNodes);
-    });
-  });
+  drawCrossEdges(edgesSvg, visibleNodes);
 }
 function getViewportSize() {
   const vv = window.visualViewport;

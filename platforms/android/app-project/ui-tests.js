@@ -2636,6 +2636,62 @@ async function run() {
     }
   });
 
+  test('links between Canvas nodes stay visible over the background after reopening', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 620 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(7000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Canvas links', nodes: [
+          { id: 7250, titleHtml: 'Canvas links', bodyType: 'canvas', rolledUp: false, bodyW: 480, bodyH: 240,
+            background: { type: 'color', color: '#e3f2fd' } },
+          { id: 7251, titleHtml: 'Source', parentId: 7250, inBody: true, isNestedMapRoot: true, x: 30, y: 70 },
+          { id: 7252, titleHtml: 'Destination', parentId: 7250, inBody: true, isNestedMapRoot: true, x: 290, y: 70 }
+        ] });
+        panToNodeInstant(nodes[0]);
+      });
+      await preview.getByText('Source', { exact: true }).tap();
+      await preview.waitForFunction(() => selected?.id === 7251 && !selected._justSelected);
+      await preview.locator('.body-canvas > .node.selected > .titlebar > .dots').tap();
+      await preview.getByRole('button', { name: 'Link to another node' }).tap();
+      await preview.getByText('Destination', { exact: true }).tap();
+      assert.equal(await preview.locator('#crossEdgeToast').textContent(), 'Linked!');
+
+      const edge = preview.locator('.canvas-viewport > .body-canvas > .body-edges [data-edge-key="cross-7251-7252"]');
+      const visibleEdgePoint = async () => {
+        assert.equal(await preview.locator('.canvas-viewport').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(227, 242, 253)');
+        assert.equal(await edge.count(), 1, 'The link is drawn in its own Canvas');
+        assert.equal(await edge.locator('path[data-cross-from]').getAttribute('stroke'), '#9C27B0');
+        const point = await edge.locator('.edge-hit').evaluate(path => {
+          const middle = path.getPointAtLength(path.getTotalLength() / 2);
+          const { x, y } = new DOMPoint(middle.x, middle.y).matrixTransform(path.getScreenCTM());
+          return document.elementFromPoint(x, y) === path ? { x, y } : null;
+        });
+        assert.ok(point, 'The edge can be selected above the background');
+        return point;
+      };
+      const point = await visibleEdgePoint();
+      await preview.touchscreen.tap(point.x, point.y);
+      await preview.locator('#edgeMenu').getByRole('button', { name: 'Label and style' }).waitFor();
+      await preview.evaluate(() => { select(nodes[0]); setMaximized(true); });
+      await visibleEdgePoint();
+      await preview.evaluate(() => setMaximized(false));
+
+      const downloading = preview.waitForEvent('download');
+      await preview.getByRole('button', { name: 'Save JMM' }).tap();
+      const bytes = await readFile(await (await downloading).path());
+      await preview.reload();
+      const picker = preview.waitForEvent('filechooser');
+      await preview.locator('#tbBack').tap();
+      await (await picker).setFiles({ name: 'Canvas links.jmm', mimeType: 'application/zip', buffer: bytes });
+      await preview.getByText('Destination', { exact: true }).waitFor();
+      await visibleEdgePoint();
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('Canvas body pans independently and restores its local viewport after reopening', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 620 }, isMobile: true, hasTouch: true });
     try {
