@@ -2472,7 +2472,7 @@ function select(n) {
   const tbMax = document.getElementById('tbMax');
   if (tbMax) {
     const unrolled = n && n.el && !n.el.classList.contains('rolled');
-    tbMax.style.display = unrolled ? 'inline-flex' : 'none';
+    tbMax.style.display = unrolled || editorSaved?.node?.bodyType === 'canvas' ? 'inline-flex' : 'none';
   }
   if (typeof redrawAnnotations === 'function') redrawAnnotations();
 }
@@ -7541,6 +7541,7 @@ function setMaximized(on) {
     const placeholder = document.createComment('full-screen note position');
     el.before(placeholder);
     editorSaved = {
+      node: maxNode,
       element: el,
       placeholder,
       viewport: readJmmViewport()
@@ -7605,10 +7606,10 @@ function restoreEditorSize() {
   if (editorMaximized) setMaximized(false);
 }
 wireToolbarButton(document.getElementById('tbMax'), () => {
-  const target = editingNode || selected;
+  const target = editingNode || editorSaved?.node || selected;
   window._maxDebug = { target: target?.text?.slice(0, 10), editing: !!editingNode, maximized: editorMaximized };
   if (!target || !target.el) return;
-  if (!editingNode) editingNode = target;
+  if (!editingNode && target.bodyType !== 'canvas') editingNode = target;
   setMaximized(!editorMaximized);
   window._maxDebug.after = editorMaximized;
   if (tiptapEditor) setTimeout(() => { try { tiptapEditor.commands.focus(); } catch(err) {} }, 0);
@@ -8832,7 +8833,7 @@ function onOverlayDown(e) {
   inkOverlay.wrap.addEventListener('pointerup', up);
 }
 function setEditorAnnotate(on) {
-  const target = editingNode || selected;
+  const target = editingNode || editorSaved?.node || selected;
   if (on && !tiptapEditor && !bodyAnnotationNode && target?.bodyType === 'canvas' && !target.rolledUp) {
     beginBodyAnnotation(target);
   }
@@ -8869,11 +8870,11 @@ function setEditorAnnotate(on) {
   if (endingBodyInk) {
     commitBodyAnnotation(endingBodyInk, host);
     bodyAnnotationNode = null;
-    if (!canvasInk || !editorMaximized) editingNode = null;
+    editingNode = null;
     inkOverlay.strokes = [];
     inkOverlay.history = null;
     if (!canvasInk) document.getElementById('imageInkDone').hidden = true;
-    if (!editingNode) editBar.style.display = 'none';
+    if (!canvasInk || !editorMaximized) editBar.style.display = 'none';
   }
   syncInkOverlay();
   if (editorMaximized && maxOverlay) {
@@ -9261,7 +9262,7 @@ function showPlusMenu(anchor) {
   if (!menu) return;
   menu.innerHTML = '';
   menu.classList.add('action-menu');
-  const owner = editingNode || selected;
+  const owner = editingNode || editorSaved?.node || selected;
   const spot = editingNode && editingField === 'body' && tiptapEditor ? attachmentCaretSpot(editingNode, tiptapEditor) : null;
   const insertAttachment = mimeType => MindMap.pickAttachment(owner, mimeType, { placement: 'floating', spot });
   const items = [
@@ -12163,7 +12164,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     annBar.classList.toggle('open', mode === 'annotate');
     if (mode !== 'annotate') penBar.classList.remove('open');
     const editBar = document.getElementById('editBar');
-    if (editBar) editBar.style.display = mode === 'annotate' ? 'none' : (editingNode ? 'flex' : 'none');
+    if (editBar) editBar.style.display = mode !== 'annotate' && (editingNode || editorMaximized) ? 'flex' : 'none';
     const tbText = document.getElementById('tbText');
     if (tbText) tbText.style.display = (editingNode && editingNode.type !== 'board') ? 'inline-flex' : 'none';
   }
@@ -14276,11 +14277,15 @@ function enableBodyCanvas(node) {
     const start = {
       id: event.pointerId, x: event.clientX, y: event.clientY,
       left: node.innerPanX ?? 0, top: node.innerPanY ?? 0,
-      scale: scale(), threshold: canvasDragThreshold(event), moved: false
+      pointerType: event.pointerType, scale: scale(), threshold: canvasDragThreshold(event), moved: false
     };
     pan = start;
     body.setPointerCapture(start.id);
   });
+  body.addEventListener('touchstart', event => {
+    // Match the main map: blank touches belong to app panning and long press.
+    if (pan?.pointerType === 'touch' && event.touches.length === 1) event.preventDefault();
+  }, { passive: false });
   body.addEventListener('pointermove', event => {
     if (!pan || pan.id !== event.pointerId) return;
     const dx = event.clientX - pan.x;

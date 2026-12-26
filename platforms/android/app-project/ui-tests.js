@@ -2699,7 +2699,8 @@ async function run() {
       await preview.waitForFunction(() => initComplete);
       await preview.evaluate(() => {
         loadJsonData({ schemaVersion: 2, name: 'Canvas view', nodes: [
-          { id: 7260, titleHtml: 'Sandbox', bodyType: 'canvas', rolledUp: false, bodyW: 420, bodyH: 270 },
+          { id: 7260, titleHtml: 'Sandbox', bodyType: 'canvas', rolledUp: false, bodyW: 420, bodyH: 270,
+            background: { type: 'color', color: '#e3f2fd' } },
           { id: 7261, titleHtml: 'Island', parentId: 7260, inBody: true, isNestedMapRoot: true, x: 70, y: 60 }
         ] });
         select(nodes[0]);
@@ -2732,25 +2733,54 @@ async function run() {
       assert.deepEqual(moved.inner, panned.inner);
       assert.ok(moved.island[0] > panned.island[0] + 30, JSON.stringify(moved));
 
-      await preview.evaluate(() => { select(nodes[0]); setMaximized(true); });
-      const max = await body.boundingBox();
       const touch = await preview.context().newCDPSession(preview);
-      const origin = { x: max.x + 360, y: max.y + 168 };
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [origin] });
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: origin.x + 58, y: origin.y + 30 }] });
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const touchPan = async () => {
+        const view = await body.boundingBox();
+        const start = { x: view.x + 325, y: view.y + 150 };
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: start.x + 58, y: start.y + 30 }] });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        return start;
+      };
+      await touchPan();
+      const touchPanned = await state();
+      assert.ok(touchPanned.inner[0] > moved.inner[0] + 45, JSON.stringify(touchPanned));
+      assert.deepEqual(touchPanned.outer, moved.outer);
+      assert.deepEqual(touchPanned.island, moved.island);
+
+      await preview.evaluate(() => select(nodes[0]));
+      await preview.locator('#tbMax').tap();
+      await preview.locator('#maxOverlay.open').waitFor();
+      const fullscreenBefore = await body.boundingBox();
+      await touchPan();
       const fullscreen = await state();
-      assert.ok(fullscreen.inner[0] > moved.inner[0] + 45, JSON.stringify(fullscreen));
+      assert.ok(fullscreen.inner[0] > touchPanned.inner[0] + 45, JSON.stringify(fullscreen));
+      assert.equal(await preview.locator('#editBar').isVisible(), true, 'Panning keeps the Canvas toolbar open');
+      assert.equal((await body.boundingBox()).y, fullscreenBefore.y, 'Panning keeps the viewport in place');
+
+      await preview.locator('#editAnnotate').tap();
+      await preview.locator('#inkOverlay').waitFor();
+      await preview.locator('#annText').tap();
+      const origin = await touchPan();
+      const afterInk = await state();
+      assert.ok(afterInk.inner[0] > fullscreen.inner[0] + 45, JSON.stringify(afterInk));
+      assert.equal(await preview.locator('#editBar').isVisible(), true);
       await preview.mouse.move(origin.x, origin.y);
       await preview.mouse.wheel(0, -120);
       await preview.waitForFunction(() => nodes[0].innerZoom > 1);
-      await preview.evaluate(() => setMaximized(false));
+      await preview.locator('#tbMax').tap();
+      await preview.locator('#maxOverlay').waitFor({ state: 'hidden' });
       const finalView = (await state()).inner;
       await preview.evaluate(() => {
         const map = JSON.parse(MindMap.prepareJmmSave().content);
         if ('innerPanX' in map.nodes[0] || 'innerZoom' in map.nodes[0]) throw new Error('Inner viewport exported');
         loadJsonData(map);
       });
+      assert.deepEqual((await state()).inner, finalView);
+      const reopened = await body.boundingBox();
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: reopened.x + 30, y: reopened.y + 35 }] });
+      await preview.locator('.type-menu').getByRole('button', { name: 'Canvas', exact: true }).waitFor();
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       assert.deepEqual((await state()).inner, finalView);
     } finally {
       await preview.close();
