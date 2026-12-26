@@ -3472,6 +3472,9 @@ async function run() {
       assert.equal(await edit.locator('.formula-editing').textContent(), '=FORMAT(');
       const help = mapPage.locator('.formula-format-help');
       assert.match(await help.textContent(), /zero-pad to four digits/);
+      const examples = await help.locator('code').allTextContents();
+      assert.ok(examples.includes('=FORMAT("{item}: ${price:.2f}", {item: "Coffee", price: 3.5})'));
+      assert.ok(examples.includes('=FORMAT("Total: {total:.2f}", {total: $amount})'));
       await mapPage.keyboard.type('"{:.2f}",$amount');
       await mapPage.locator('.formula-autocomplete').getByText('$amount2', { exact: true }).waitFor();
       await mapPage.keyboard.press('ArrowDown');

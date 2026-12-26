@@ -1295,6 +1295,8 @@ window.TiptapBundle = {
         this._formatHelp = document.createElement('div');
         this._formatHelp.className = 'formula-format-help';
         this._formatHelp.innerHTML = '<code>FORMAT("{0:.2f}, {1:04d}", 3.5, 7)</code> → 3.50, 0007<br>' +
+          '<code>=FORMAT("{item}: ${price:.2f}", {item: "Coffee", price: 3.5})</code> → Coffee: $3.50<br>' +
+          '<code>=FORMAT("Total: {total:.2f}", {total: $amount})</code> uses the node named <code>amount</code><br>' +
           '<code>{}</code> next argument · <code>{0}</code> first argument · <code>{name}</code> named field<br>' +
           '<code>{:.2f}</code> two decimals · <code>{:04d}</code> zero-pad to four digits';
         document.body.appendChild(this._formatHelp);
