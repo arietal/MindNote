@@ -702,7 +702,11 @@ async function run() {
       });
       await mapPage.waitForFunction(() => selected && !selected._justSelected);
       await mapPage.locator('.node.selected .dots').click();
-      await mapPage.locator('#menu button[title="Enable checkbox"]').click();
+      await mapPage.locator('#menu').getByRole('button', { name: 'Node properties' }).click();
+      const properties = mapPage.getByRole('dialog', { name: 'Node properties' });
+      await properties.getByRole('tab', { name: 'Tasks' }).click();
+      await properties.getByRole('checkbox', { name: 'Enable checkbox' }).check();
+      await properties.getByRole('button', { name: 'Apply', exact: true }).click();
       await mapPage.waitForFunction(() => {
         const { el } = selected;
         return el.offsetWidth === parseInt(el.style.width) && !el.getAnimations().some(a => a.playState === 'running');
@@ -1098,6 +1102,52 @@ async function run() {
     await page.waitForTimeout(100);
     const after = await fold.textContent();
     if (before === after) throw new Error('icon unchanged');
+  });
+
+  test('the Expenses total fold button follows the evaluated pill after a JMM round trip', async () => {
+    const preview = await browser.newPage({ viewport: { width: 430, height: 860 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const getPlacement = () => preview.evaluate(() => {
+        const total = nodes.find(node => node.name === 'total');
+        const pill = total.el.getBoundingClientRect();
+        const fold = total.el.querySelector(':scope > .fold').getBoundingClientRect();
+        return { gap: fold.left - pill.right, width: pill.width };
+      });
+      const assertAttached = async () => {
+        const { gap } = await getPlacement();
+        assert.ok(Math.abs(gap - 4) < 0.5, `Expected a 4px fold-button gap, got ${gap}px`);
+      };
+      await assertAttached();
+
+      const downloading = preview.waitForEvent('download');
+      await preview.getByRole('button', { name: 'Save JMM' }).tap();
+      const download = await downloading;
+      const picker = preview.waitForEvent('filechooser');
+      await preview.locator('#tbBack').tap();
+      await (await picker).setFiles({ name: download.suggestedFilename(), mimeType: 'application/vnd.mindmap.jmm',
+        buffer: await readFile(await download.path()) });
+      await preview.waitForFunction(() => nodes[0] !== root && nodes.find(node => node.name === 'total')?._formulaValue != null);
+      await assertAttached();
+
+      await preview.evaluate(() => panToNodeInstant(nodes.find(node => node.name === 'total')));
+      const fold = preview.locator('.node:has(> .titlebar > .formula-value[data-formula="=SUM($expenses:1)"]) > .fold');
+      await fold.tap();
+      assert.equal(await preview.evaluate(() => nodes.find(node => node.name === 'total').children[0].el.isConnected), false);
+      await fold.tap();
+      assert.equal(await preview.evaluate(() => nodes.find(node => node.name === 'total').children[0].el.isConnected), true);
+
+      const { width } = await getPlacement();
+      await preview.evaluate(() => {
+        nodes.find(node => node.name === 'expenses').children[0].titleHtml = '12345678901234';
+        evaluateFormulas();
+      });
+      await preview.waitForFunction(width => nodes.find(node => node.name === 'total').el.getBoundingClientRect().width > width + 30, width);
+      await assertAttached();
+    } finally {
+      await preview.close();
+    }
   });
 
   // === Roll/Unroll ===

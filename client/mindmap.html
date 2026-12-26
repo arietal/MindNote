@@ -2124,8 +2124,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     foldBtn.style.display = n.children.some(child => sharesParentCanvas(child, n)) ? 'block' : 'none';
     const leftSide = n.side === 'left';
     foldBtn.textContent = n.folded ? (leftSide ? '◀' : '▶') : '▼';
-    const pillW = parseInt(n.el.style.width) || titlebar?.offsetWidth || 100;
-    foldBtn.style.left = leftSide ? (pillW + 4) + 'px' : '-22px';
+    foldBtn.style.left = leftSide ? 'calc(100% + 4px)' : '-22px';
     // Position fold at vertical center of titlebar, not fixed 18px
     const tbH = titlebar ? titlebar.offsetHeight : 36;
     foldBtn.style.top = Math.max(8, (tbH - 18) / 2) + 'px';
