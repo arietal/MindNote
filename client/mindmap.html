@@ -787,10 +787,14 @@ window.TiptapBundle = {
     ensureTrailingLine() {
       const last = this.pm.lastChild;
       if (last?.nodeType === Node.ELEMENT_NODE && last.matches('p, div') &&
-          (!last.innerHTML || last.innerHTML === '<br>')) return;
+          (!last.innerHTML || last.innerHTML === '<br>')) {
+        this._trailingParagraph = last;
+        return;
+      }
       const line = document.createElement('p');
       line.appendChild(document.createElement('br'));
       this.pm.appendChild(line);
+      this._trailingParagraph = line;
     }
     
     _checkFormulaClose() {
@@ -1480,7 +1484,12 @@ window.TiptapBundle = {
     
     commands = {
       insertContent: (text) => {
-        this.pm.innerHTML += text;
+        const trailing = this._trailingParagraph;
+        if (trailing && trailing === this.pm.lastChild && (!trailing.innerHTML || trailing.innerHTML === '<br>')) {
+          trailing.insertAdjacentHTML('beforebegin', text);
+        } else {
+          this.pm.insertAdjacentHTML('beforeend', text);
+        }
         this._decorateFormulas();
         if (this._onUpdate) this._onUpdate({ editor: this });
       },
@@ -5922,7 +5931,7 @@ function restoreMapGeometry(root, savedGeometry) {
   }
 }
 
-function layoutHierarchical(root, { savedGeometry, reflow = true, anchor, relatedRoots = [] } = {}) {
+function layoutHierarchical(root, { savedGeometry, reflow = true, anchor, relatedRoots = [], drawNestedEdges = false } = {}) {
   if (!root || layoutInProgress || (!savedGeometry && (drag || pinchActive))) return;
   layoutInProgress = true;
   try {
@@ -5955,7 +5964,7 @@ function layoutHierarchical(root, { savedGeometry, reflow = true, anchor, relate
     }
     const gpu = useGPU();
     nodes.forEach(n => setNodePos(n, gpu));
-    renderMapLayout(isNestedLayout || !!savedGeometry, initComplete && !savedGeometry);
+    renderMapLayout(drawNestedEdges || isNestedLayout || !!savedGeometry, initComplete && !savedGeometry);
   } finally { layoutInProgress = false; }
 }
 
@@ -7484,7 +7493,10 @@ function closeTiptapEditor({ reflow = true } = {}) {
   updateRollButtons();
   if (field === 'body' && !isQuery && typeof showCachedPreview === 'function') showCachedPreview(node);
   if (field === 'title' && node.titleHtml !== prev.titleHtml) layoutEditedTitle(node);
-  else if (nodes[0]) layoutHierarchical(layoutRootFor(node), { reflow });
+  else if (nodes[0]) {
+    const drawNestedEdges = field === 'body' && node.children.some(child => child._inBody);
+    layoutHierarchical(layoutRootFor(node), { reflow, drawNestedEdges });
+  }
   nodes.forEach(nd => { if (nd.el) nd.el.style.transition = ''; });
   if (node.updateFoldBtn) node.updateFoldBtn();
   if (isQuery) updateQueryNodes();
@@ -9277,7 +9289,7 @@ function keepDocumentTextClear(layer) {
   const boundary = Math.max(0, (bottom - rect.top) / scale + host.scrollTop);
   const free = boundary > 0 ? Math.ceil(boundary + 6) : 0;
   for (const object of objects) {
-    if (object.y < free) {
+    if (object.y < boundary) {
       shiftSubtree(object, 0, free - object.y);
       for (const item of collectSubtree(object)) setNodePos(item);
     }
