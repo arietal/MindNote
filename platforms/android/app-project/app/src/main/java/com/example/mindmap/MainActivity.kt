@@ -3,6 +3,7 @@ package com.example.mindmap
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
@@ -10,6 +11,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import android.util.AtomicFile
 import android.util.Base64
 import android.webkit.ConsoleMessage
 import android.webkit.MimeTypeMap
@@ -38,6 +40,8 @@ import kotlin.math.roundToInt
 class MainActivity : AppCompatActivity() {
     private companion object {
         const val BUNDLED_URL = "file:///android_asset/mindmap.html"
+        const val RESTORE_APP_HTML = "com.example.mindmap.RESTORE_APP_HTML"
+        const val MAX_APP_HTML_BYTES = 8 * 1024 * 1024
         const val PENDING_EXPORT = "pendingExport"
         const val PENDING_JMM = "pendingJmm"
         const val PENDING_ATTACHMENT_EDIT = "pendingAttachmentEdit"
@@ -61,6 +65,9 @@ class MainActivity : AppCompatActivity() {
     )
 
     private lateinit var webView: WebView
+    private val appHtmlUpdatesEnabled: Boolean
+        get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    private val appHtmlOverride by lazy { AtomicFile(File(noBackupFilesDir, "mindmap.html")) }
     private var pendingExport: File? = null
     private var pendingJmm: Uri? = null
     private var preparingExport = false
@@ -133,6 +140,7 @@ class MainActivity : AppCompatActivity() {
         webView = findViewById(R.id.webView)
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
+        webView.settings.allowFileAccess = false
         webView.settings.setSupportZoom(false)
         webView.settings.builtInZoomControls = false
         webView.settings.displayZoomControls = false
@@ -216,7 +224,6 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
         }
-        // Always start from the bundled asset; ignore any previously remembered file.
         webView.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
         webView.clearCache(true)
         getSharedPreferences("mindmap", MODE_PRIVATE).edit().remove("activeUri").apply()
@@ -231,11 +238,51 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
-        loadBundled()
+        loadAppHtml()
+        if (savedInstanceState == null) handleRestoreAppHtml(intent)
     }
 
-    private fun loadBundled() {
-        webView.loadUrl(BUNDLED_URL)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleRestoreAppHtml(intent)
+    }
+
+    private fun loadAppHtml() {
+        bundledPageReady = false
+        val override = if (appHtmlUpdatesEnabled) {
+            try {
+                appHtmlOverride.readFully().decodeToString(throwOnInvalidSequence = true)
+            } catch (_: java.io.FileNotFoundException) {
+                null
+            } catch (e: IOException) {
+                android.util.Log.w("MindNote", "Could not read the app HTML override", e)
+                showMapMessage("Could not read the loaded app HTML. Using the bundled copy.")
+                null
+            }
+        } else null
+        if (override == null) webView.loadUrl(BUNDLED_URL)
+        else webView.loadDataWithBaseURL(BUNDLED_URL, override, "text/html", "UTF-8", BUNDLED_URL)
+    }
+
+    private fun handleRestoreAppHtml(intent: Intent?) {
+        if (!appHtmlUpdatesEnabled || intent?.action != RESTORE_APP_HTML) return
+        if (!appHtmlOverride.baseFile.exists()) {
+            showMapMessage("MindNote is using the bundled app HTML")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Restore bundled app HTML?")
+            .setMessage("MindNote will reload. Save any open map before switching versions.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Restore") { _, _ ->
+                saveJmmLayout(webView) {
+                    if (!isFinishing && !isDestroyed) {
+                        appHtmlOverride.delete()
+                        loadAppHtml()
+                    }
+                }
+            }
+            .show()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -385,6 +432,67 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun offerAppHtmlUpdate(uri: Uri, filename: String) {
+        if (!appHtmlUpdatesEnabled) {
+            showMapMessage("This file is app HTML. Select a JMM map instead.")
+            return
+        }
+        val bytes = try {
+            val input = contentResolver.openInputStream(uri) ?: throw IOException("Could not read the file")
+            val data = input.use { stream ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(TRANSFER_CHUNK_BYTES)
+                while (true) {
+                    val count = stream.read(buffer)
+                    if (count == -1) break
+                    if (output.size() + count > MAX_APP_HTML_BYTES) throw IOException("App HTML can be up to 8 MiB")
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            }
+            val html = data.decodeToString(throwOnInvalidSequence = true).removePrefix("\uFEFF").trimStart()
+            if (!html.startsWith("<!DOCTYPE html>", ignoreCase = true) ||
+                !html.contains("id=\"tbBack\"") || !html.contains("window.MindMap.prepareNativeJmm")) {
+                throw IOException("Select the MindNote mindmap.html file")
+            }
+            data
+        } catch (e: Exception) {
+            showMapMessage("Could not load app HTML: ${e.message ?: "Could not read the selected file"}")
+            return
+        }
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            AlertDialog.Builder(this)
+                .setTitle("Load app HTML?")
+                .setMessage("$filename will run as MindNote. Only load a file you trust. MindNote will reload, so save any open map first.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Load") { _, _ -> installAppHtml(bytes) }
+                .show()
+        }
+    }
+
+    private fun installAppHtml(bytes: ByteArray) {
+        importingJmm = true
+        Thread {
+            val result = runCatching {
+                val output = appHtmlOverride.startWrite()
+                try {
+                    output.write(bytes)
+                    appHtmlOverride.finishWrite(output)
+                } catch (e: IOException) {
+                    appHtmlOverride.failWrite(output)
+                    throw e
+                }
+            }
+            runOnUiThread {
+                importingJmm = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { loadAppHtml() }
+                    .onFailure { showMapMessage("Could not store the selected app HTML") }
+            }
+        }.start()
+    }
+
     private fun importPendingJmm() {
         val uri = pendingJmm ?: return
         if (!bundledPageReady || importingJmm || isFinishing || isDestroyed) return
@@ -393,6 +501,10 @@ class MainActivity : AppCompatActivity() {
         Thread {
             try {
                 val filename = runCatching { displayName(uri) }.getOrNull() ?: "Untitled.jmm"
+                if (filename.substringAfterLast('.', "").lowercase() in listOf("html", "htm")) {
+                    offerAppHtmlUpdate(uri, filename)
+                    return@Thread
+                }
                 evaluateBundledJavascript(view, "window.MindMap.beginNativeJmm()")
                 transferPickedFile(view, uri, MAX_JMM_BYTES, "JMM file exceeds the size limit", "appendNativeJmmChunk")
                 val metadata = JSONObject(evaluateBundledJavascript(view,
