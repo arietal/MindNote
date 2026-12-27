@@ -4701,6 +4701,97 @@ async function run() {
     }
   });
 
+  test('PDF labels scale with the page across full-screen, pinch zoom and reopening', async () => {
+    const preview = await browser.newPage({ viewport: { width: 800, height: 720 }, hasTouch: true });
+    preview.setDefaultTimeout(10000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(content => {
+        loadJsonData({ schemaVersion: 2, name: 'PDF label scale', nodes: [
+          { id: 2550, titleHtml: 'Plan', bodyW: 330, bodyH: 280, rolledUp: false,
+            attachment: { name: 'Plan.pdf', mimeType: 'application/pdf', content } },
+          { id: 2551, parentId: 2550, type: 'floating', bodyType: 'richtext', inBody: true, isNestedMapRoot: true,
+            titleHidden: true, pillShape: 'unframed', bodyHtml: '<p>Scale this label</p>', rolledUp: false,
+            attachmentAnchor: { page: 1, x: 0.17, y: 0.23 } }
+        ] });
+        selectAndPan(nodes[0]);
+      }, pdfFixture([[612, 792]]).toString('base64'));
+      const label = preview.locator('.body-canvas > .node.title-hidden');
+      const pageImage = preview.getByRole('img', { name: 'Page 1 of 1 in Plan.pdf' });
+      const measure = () => label.evaluate(el => {
+        const stage = el.parentElement.parentElement.querySelector('.pdf-page').getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(el.querySelector(':scope > .body > .body-content p'));
+        return {
+          pageWidth: stage.width, labelWidth: box.width, labelHeight: box.height,
+          textWidth: text.getBoundingClientRect().width,
+          x: (box.left - stage.left) / stage.width, y: (box.top - stage.top) / stage.height
+        };
+      });
+      const compareScale = (before, after) => {
+        const scale = after.pageWidth / before.pageWidth;
+        for (const key of ['labelWidth', 'labelHeight', 'textWidth']) {
+          assert.ok(Math.abs(after[key] - before[key] * scale) < 2, JSON.stringify({ key, before, after }));
+        }
+        assert.ok(Math.abs(after.x - before.x) < 0.005 && Math.abs(after.y - before.y) < 0.005);
+      };
+      await pageImage.waitFor();
+      await preview.waitForFunction(() => document.querySelector('.body-canvas > .node[data-attachment-positioned]:not([data-outside-attachment])'));
+      const inline = await measure();
+      await preview.locator('#tbMax').click();
+      await preview.waitForFunction(() => editorMaximized && !document.querySelector('.full-screen-motion'));
+      const full = await measure();
+      assert.ok(full.pageWidth > inline.pageWidth * 1.5);
+      compareScale(inline, full);
+
+      await preview.locator('#editAnnotate').tap();
+      const overlay = preview.locator('#inkOverlay');
+      await overlay.waitFor();
+      const touch = await preview.context().newCDPSession(preview);
+      const box = await overlay.boundingBox();
+      const fingers = gap => [-gap, gap].map((offset, id) => ({
+        x: Math.round(box.x + box.width / 2) + offset, y: Math.round(box.y + 50), id
+      }));
+      const pinch = async (before, after) => {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: fingers(before).slice(0, 1) });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: fingers(before) });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: fingers(after) });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      await pinch(50, 75);
+      const zoomed = await measure();
+      assert.ok(Math.abs(zoomed.pageWidth / full.pageWidth - 1.5) < 0.02, JSON.stringify({ full, zoomed }));
+      compareScale(full, zoomed);
+      await pinch(75, 50);
+      await preview.locator('#imageInkDone').tap();
+
+      await preview.locator('#tbBack').click();
+      await preview.waitForFunction(() => !editorMaximized && !document.querySelector('.full-screen-motion'));
+      compareScale(inline, await measure());
+
+      const savedReference = await preview.evaluate(() => {
+        const size = MindMap.prepareNativeJmm();
+        const bytes = MindMap.readNativeExportChunk(0);
+        if (size > 256 * 1024) throw new Error('Unexpectedly large PDF fixture');
+        MindMap.beginNativeJmm();
+        MindMap.appendNativeJmmChunk(bytes);
+        MindMap.stageNativeJmm('PDF label scale.jmm');
+        MindMap.openNativeJmm(null);
+        selectAndPan(nodes[0]);
+        return nodes[0].pdfOverlayReferenceWidth;
+      });
+      assert.ok(Math.abs(savedReference - inline.pageWidth) < 1);
+      await pageImage.waitFor();
+      await preview.locator('#tbMax').click();
+      await preview.waitForFunction(() => editorMaximized && !document.querySelector('.full-screen-motion'));
+      compareScale(full, await measure());
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('attachment branches with empty bodies stay lipless and reachable in the scrolled preview', async () => {
     for (const pdf of [false, true]) {
       const preview = await browser.newPage({ viewport: { width: 393, height: 760 }, isMobile: true, hasTouch: true });

@@ -5854,7 +5854,9 @@ function drawBodyEdges() {
   document.querySelectorAll('.body-canvas').forEach(canvasLayer => {
     if (canvasLayer.closest('.reparent-drag-preview') || (editorSaved && !editorSaved.element.contains(canvasLayer))) return;
     keepDocumentTextClear(canvasLayer);
-    positionAttachmentNodes(canvasLayer);
+    const pdfHost = canvasLayer.parentElement.querySelector(':scope > .body-content.pdf-scroll');
+    if (pdfHost) positionDocumentBodyCanvas(canvasLayer, pdfHost, false);
+    else positionAttachmentNodes(canvasLayer);
     let svg = canvasLayer.querySelector(':scope > svg.body-edges');
     if (!svg) {
       svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -10880,17 +10882,37 @@ function ensureBodyCanvas(bodyEl) {
   }
   return canvasLayer;
 }
-function positionDocumentBodyCanvas(layer, host) {
+function pdfOverlayScale(layer, host) {
+  if (!host.classList.contains('pdf-scroll')) return 1;
+  const page = host.querySelector('.pdf-page');
+  if (!page?.offsetWidth) return 1;
+  const owner = nodes.find(node => node.el === layer.parentElement.parentElement);
+  if (!owner?.children.some(child => child.attachmentAnchor?.page && child.el.parentElement === layer)) return 1;
+  // PDF pages share a rendered width. Keep label sizes relative to that width in every view.
+  const width = parseFloat(getComputedStyle(page).width);
+  owner.pdfOverlayReferenceWidth ??= width;
+  return width / owner.pdfOverlayReferenceWidth;
+}
+
+function positionDocumentBodyCanvas(layer, host, redraw = true) {
+  const scale = pdfOverlayScale(layer, host);
+  const resized = scale !== (layer._pdfOverlayScale || 1);
+  layer._pdfOverlayScale = scale;
   const dx = (layer._documentOriginX || 0) - host.scrollLeft;
   const dy = -host.scrollTop;
-  const left = host.offsetLeft - layer.offsetLeft + host.clientLeft - dx;
-  const top = host.offsetTop - layer.offsetTop + host.clientTop - dy;
-  const right = layer.offsetWidth - left - host.clientWidth;
-  const bottom = layer.offsetHeight - top - host.clientHeight;
+  const left = (host.offsetLeft - layer.offsetLeft + host.clientLeft - dx) / scale;
+  const top = (host.offsetTop - layer.offsetTop + host.clientTop - dy) / scale;
+  const right = layer.offsetWidth - left - host.clientWidth / scale;
+  const bottom = layer.offsetHeight - top - host.clientHeight / scale;
   // Keep the clip fixed to the scrollport while the canvas moves beneath it.
   layer.style.clipPath = `inset(${top}px ${right}px ${bottom}px ${left}px)`;
-  layer.style.transform = `translate(${dx}px, ${dy}px)`;
-  if (positionAttachmentNodes(layer)) drawBodyEdges();
+  layer.style.transformOrigin = '0 0';
+  layer.style.transform = `translate(${dx}px, ${dy}px)${scale === 1 ? '' : ` scale(${scale})`}`;
+  const moved = positionAttachmentNodes(layer);
+  if ((moved || resized) && redraw) {
+    drawBodyEdges();
+    if (selected?.el.parentElement === layer) updateNodeButtons();
+  }
 }
 
 function attachmentPageRegion(owner, stage) {
@@ -10984,10 +11006,11 @@ function updateAttachmentScrollBounds(layer, branchNodes) {
     host.appendChild(space);
   }
   // Extend the scroll range for the branch and its selection controls without resizing the preview.
+  const scale = layer._pdfOverlayScale || 1;
   let right = 0, bottom = 0;
   for (const node of branchNodes) {
-    right = Math.max(right, node.x + layoutNodeWidth(node) + 34);
-    bottom = Math.max(bottom, node.y + nodeH(node) + 30);
+    right = Math.max(right, (node.x + layoutNodeWidth(node)) * scale + 34);
+    bottom = Math.max(bottom, (node.y + nodeH(node)) * scale + 30);
   }
   space.style.width = Math.ceil(right) + 'px';
   space.style.height = Math.ceil(bottom) + 'px';
@@ -14950,7 +14973,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
             record.bodyType = 'richtext';
             record.type = 'normal';
             record.titleHidden = false;
-            for (const key of ['shadowSourceId', 'convertibleShadow', 'attachment', 'inlineAttachments', 'imageCrop', 'pdfInk',
+            for (const key of ['shadowSourceId', 'convertibleShadow', 'attachment', 'inlineAttachments', 'imageCrop', 'pdfInk', 'pdfOverlayReferenceWidth',
               'pages', 'contentElements', 'boardInk', 'background', 'cloud', 'tableSchema', 'tableRows', 'query', 'shadowView']) delete record[key];
           }
           if (excluded.has(record.nodeLinkId)) delete record.nodeLinkId;
@@ -16507,6 +16530,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
         && Number.isSafeInteger(anchor.page) && anchor.page >= 0
         && [anchor.x, anchor.y].every(value => Number.isFinite(value) && value >= 0 && value <= 1)) {
       node.attachmentAnchor = { page: anchor.page, x: anchor.x, y: anchor.y };
+    }
+    if (Number.isFinite(raw.pdfOverlayReferenceWidth) && raw.pdfOverlayReferenceWidth >= 1) {
+      node.pdfOverlayReferenceWidth = raw.pdfOverlayReferenceWidth;
     }
     for (const key of ['mapLink', 'shadowSourceId', 'nodeLinkId']) {
       if (raw[key] != null) node[key] = mapNumber(raw[key]);
