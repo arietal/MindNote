@@ -1276,6 +1276,79 @@ async function run() {
     }
   });
 
+  test('annotation selection edits a whole stroke or just the ink inside the selection', async () => {
+    const preview = await browser.newPage({ viewport: { width: 520, height: 780 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [{ id: 7765, titleHtml: 'Select ink', bodyType: 'canvas', rolledUp: false,
+          bodyW: 350, bodyH: 295, bodyHtml: `<svg class="body-ink" width="350" height="295">
+            <line x1="30" y1="110" x2="235" y2="110" stroke="#1346aa" stroke-width="4"/>
+            <line x1="30" y1="170" x2="235" y2="170" stroke="#ad241f" stroke-width="4"/>
+          </svg>` }] });
+        select(nodes[0]); panToNodeInstant(nodes[0]); startCanvasAnnotation(nodes[0]);
+      });
+      const view = await preview.locator('#inkOverlay').boundingBox();
+      const touch = await preview.context().newCDPSession(preview);
+      const send = (type, point) => touch.send('Input.dispatchTouchEvent', { type,
+        touchPoints: point ? [{ x: view.x + point[0], y: view.y + point[1] }] : [] });
+      const draw = async (start, ...points) => {
+        await send('touchStart', start);
+        for (const point of points) await send('touchMove', point);
+        await send('touchEnd');
+      };
+      const read = () => preview.evaluate(() => selectedStrokes.map(stroke => [stroke.color, stroke.width]));
+      const settings = preview.getByRole('group', { name: 'Ink selection settings' });
+      const actionsButton = preview.getByRole('button', { name: 'Selected ink', exact: true });
+      const actions = preview.getByRole('group', { name: 'Selected ink actions' });
+      const choose = async (tool, mode) => {
+        await preview.locator(tool).tap();
+        await settings.getByRole('button', { name: mode, exact: true }).tap();
+      };
+      await choose('#tbLasso', 'Whole object');
+      await draw([180, 145], [210, 145], [210, 188], [180, 188]);
+      assert.deepEqual(await read(), [['#ad241f', 4]]);
+      await actionsButton.tap();
+      await actions.getByRole('button', { name: '8 px', exact: true }).tap();
+      assert.deepEqual(await read(), [['#ad241f', 8]]);
+      await actions.getByRole('button', { name: 'Delete selected ink' }).tap();
+      assert.deepEqual(await read(), []);
+      await preview.locator('#tbUndo').tap();
+      await preview.locator('#tbUndo').tap();
+      await draw([115, 110]);
+      assert.deepEqual(await read(), [['#1346aa', 4]]);
+
+      await choose('#tbSelect', 'Ink in area');
+      await draw([80, 85], [150, 130]);
+      assert.deepEqual(await read(), [['#1346aa', 4]]);
+      assert.equal(await preview.evaluate(() => inkOverlay.strokes.length), 2, 'Making the selection alone should leave the ink intact');
+      await draw([115, 110], [115, 210]);
+      const pixels = () => preview.evaluate(() => {
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.canvas.width = 350;
+        ctx.canvas.height = 295;
+        for (const stroke of inkOverlay.strokes) paintInkStroke(ctx, stroke);
+        return [[50, 110], [115, 110], [210, 110], [115, 210], [210, 210], [115, 170]]
+          .map(([x, y]) => ctx.getImageData(x, y, 1, 1).data[3] > 0);
+      });
+      const moved = [true, false, true, true, false, true];
+      assert.deepEqual(await pixels(), moved);
+      await preview.locator('#tbUndo').tap();
+      assert.deepEqual(await pixels(), [true, true, true, false, false, true]);
+      await preview.locator('#tbRedo').tap();
+      assert.deepEqual(await pixels(), moved);
+      await preview.evaluate(() => {
+        setEditorAnnotate(false);
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        select(nodes[0]); panToNodeInstant(nodes[0]); startCanvasAnnotation(nodes[0]);
+      });
+      assert.deepEqual(await pixels(), moved);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('a left-side body resizes from its bottom-left corner and keeps its right edge', async () => {
     const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     try {

@@ -1382,6 +1382,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #imageInkDone[hidden] { display: none; }
   .ann-bar button.active { background: #4CAF50; }
   .ann-bar button.active svg { stroke: #fff; }
+  .ann-bar button[hidden] { display: none; }
   .ann-bar svg { width: 16px; height: 16px; stroke: #333; fill: none; stroke-width: 2; }
   #breadcrumbBar { position: fixed; top: 77px; left: 0; right: 0; min-height: 28px; background: #fff; border-bottom: 1px solid #ddd; display: none; align-items: center; padding: 0 8px; gap: 4px; z-index: 190; font-size: 13px; overflow-x: auto; }
   #breadcrumbBar button { flex-shrink: 0; background: none; border: none; cursor: pointer; color: #1976d2; padding: 2px 4px; font-size: 13px; white-space: nowrap; }
@@ -1480,6 +1481,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   <button id="tbEraser" title="Eraser"><svg viewBox="0 0 24 24"><path d="M20 20H7L3 16l9-9 8 8-4 4z"/><path d="M6.5 13.5l4 4"/></svg></button>
   <button id="tbLasso" title="Lasso Select"><svg viewBox="0 0 24 24"><path d="M7 22a5 5 0 01-2-4"/><path d="M3.5 13a7 7 0 1112 5"/></svg></button>
   <button id="tbSelect" title="Rectangle Select"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" stroke-dasharray="3 2"/></svg></button>
+  <button id="tbInkActions" title="Selected ink" aria-label="Selected ink" hidden><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="white"/><circle cx="16" cy="12" r="2" fill="white"/><circle cx="10" cy="17" r="2" fill="white"/></svg></button>
   <div class="sep"></div>
   <button id="tbShapes" title="Shapes" aria-label="Shapes" aria-haspopup="true"><svg viewBox="0 0 24 24"><path d="M7 2l5 8H2zM3 14h8v8H3z"/><circle cx="17.5" cy="16.5" r="4"/></svg></button>
   <button id="tbFill" title="Fill"><svg viewBox="0 0 24 24"><path d="M19 11l-8-8-9 9 8 8 9-9z"/><path d="M5 13l6 6"/></svg></button>
@@ -4805,7 +4807,7 @@ function hexToRgba(hex, a) {
 // Use closeSubMenus() before opening a new one, and toggle on the trigger.
 // =============================================================================
 function closeSubMenus(except) {
-  for (const id of ['styleMenu', 'alignMenu', 'valignMenu', 'plusMenu', 'eraserContainer', 'shapesContainer']) {
+  for (const id of ['styleMenu', 'alignMenu', 'valignMenu', 'plusMenu', 'eraserContainer', 'shapesContainer', 'inkSelectContainer', 'inkActionsContainer']) {
     const menu = document.getElementById(id);
     if (menu && menu !== except) { menu.classList.remove('open'); menu.style.display = ''; }
   }
@@ -9471,7 +9473,7 @@ function beginBodyAnnotation(node) {
   const pdf = MindMap.isPdfNode(node);
   overlay.strokes = loadInk(node._source || node, pdf ? MindMap.readPdfInk(node) : undefined);
   overlay.history = MindMap.isAttachmentInkNode(node) || node.bodyType === 'canvas' || hasTextBody(node) ? { undo: [], redo: [] } : null;
-  selectedStrokes = [];
+  setInkSelection([]);
   selectionBounds = null;
 }
 function startCanvasAnnotation(node) {
@@ -9575,6 +9577,8 @@ let inkOverlay = null;
 const canvasInkResize = new ResizeObserver(syncInkOverlay);
 let inkTool = 'pen';
 let selectedStrokes = [];
+let inkSelectionMask = null;
+let inkSelectionMode = 'object';
 let selectionBounds = null;
 let selectionMode = null; // 'move', 'resize', 'rotate'
 let selectionStart = null;
@@ -10112,27 +10116,35 @@ function strokeBounds(s) {
   const xs = s.pts.map(p => p[0]), ys = s.pts.map(p => p[1]);
   return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
 }
-function strokesInRect(strokes, x1, y1, x2, y2) {
-  const minX = Math.min(x1, x2), maxX = Math.max(x1, x2);
-  const minY = Math.min(y1, y2), maxY = Math.max(y1, y2);
-  return strokes.filter(s => {
-    const b = strokeBounds(s);
-    if (!b) return false;
-    return b.minX >= minX && b.maxX <= maxX && b.minY >= minY && b.maxY <= maxY;
-  });
+function setInkSelection(strokes, mask = null) {
+  selectedStrokes = strokes;
+  inkSelectionMask = strokes.length ? mask : null;
 }
-function strokesInLasso(strokes, lassoPts) {
-  if (lassoPts.length < 3) return [];
-  function pointInPoly(x, y, poly) {
-    let inside = false;
-    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-      const xi = poly[i][0], yi = poly[i][1];
-      const xj = poly[j][0], yj = poly[j][1];
-      if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
-    }
-    return inside;
-  }
-  return strokes.filter(s => s.pts && s.pts.some(p => pointInPoly(p[0], p[1], lassoPts)));
+function sliceInk(stroke, mask, keep) {
+  return { ...stroke, erasures: [...stroke.erasures || [], keep ? { ...mask, keep: true } : mask] };
+}
+function editInkSelection(update) {
+  const overlay = inkOverlay;
+  if (!overlay || !selectedStrokes.length) return;
+  const before = overlay.strokes;
+  const selected = new Set(selectedStrokes);
+  const beforeMask = inkSelectionMask;
+  const result = [];
+  const after = before.flatMap(stroke => {
+    if (!selected.has(stroke)) return [stroke];
+    const edited = update(beforeMask ? sliceInk(stroke, beforeMask, true) : stroke);
+    if (edited) result.push(edited);
+    return [beforeMask && sliceInk(stroke, beforeMask, false), edited].filter(Boolean);
+  });
+  const apply = (strokes, selection, mask) => {
+    overlay.strokes = strokes;
+    setInkSelection(selection, mask);
+    refreshInkPreview();
+  };
+  const undo = () => apply(before, [...selected], beforeMask);
+  const redo = () => apply(after, result);
+  redo();
+  pushHistory({ undo, redo }, overlay.history || history);
 }
 function getSelectionBounds() {
   if (!selectedStrokes.length) return null;
@@ -10149,12 +10161,13 @@ function rotateInkPoint([x, y], [cx, cy], angle) {
 }
 function inkSelectionFrame() {
   const single = selectedStrokes.length === 1 ? selectedStrokes[0] : null;
-  const box = single?.bounds || getSelectionBounds();
+  const clipped = selectedStrokes.some(stroke => stroke.erasures?.some(mask => mask.keep));
+  const box = inkSelectionMask ? inkMaskBounds(inkSelectionMask) : clipped ? getClippedInkSelectionBounds() : single?.bounds || getSelectionBounds();
   if (!box) return null;
   const { minX, maxX, minY, maxY } = box;
   const center = [(minX + maxX) / 2, (minY + maxY) / 2];
   return {
-    box, center, angle: single?.rotation || 0,
+    box, center, angle: inkSelectionMask || clipped ? 0 : single?.rotation || 0,
     corners: [[minX - 4, minY - 4], [maxX + 4, minY - 4], [minX - 4, maxY + 4], [maxX + 4, maxY + 4]],
     rotateHandle: [center[0], minY - 20]
   };
@@ -10210,6 +10223,7 @@ function refreshInkPreview() {
 }
 function tryTransformInkSelection(event, point) {
   selectedStrokes = selectedStrokes.filter(stroke => inkOverlay.strokes.includes(stroke));
+  if (!selectedStrokes.length) inkSelectionMask = null;
   const frame = inkSelectionFrame();
   if (!frame) return false;
   const start = point(event);
@@ -10223,12 +10237,16 @@ function tryTransformInkSelection(event, point) {
   const rotating = grip === corners.length;
   const corner = rotating ? -1 : grip;
   const inside = local[0] >= box.minX - 4 && local[0] <= box.maxX + 4 && local[1] >= box.minY - 4 && local[1] <= box.maxY + 4;
-  if (!rotating && corner < 0 && !inside) { selectedStrokes = []; redrawInk(); return false; }
-  const originals = selectedStrokes.map(stroke => ({ stroke, before: inkGeometry(stroke), bounds: stroke.bounds || strokeBounds(stroke) }));
+  if (!rotating && corner < 0 && !inside) { setInkSelection([]); redrawInk(); return false; }
+  const overlay = inkOverlay;
+  const beforeList = overlay.strokes;
+  const beforeSelection = selectedStrokes;
+  const mask = inkSelectionMask;
+  let originals = beforeSelection.map(stroke => ({ stroke, before: inkGeometry(stroke), bounds: stroke.bounds || strokeBounds(stroke) }));
   const fixed = corners[3 - corner];
   const width = box.maxX - box.minX, height = box.maxY - box.minY;
   const singleShape = originals.length === 1 ? originals[0].stroke.shape : null;
-  const resizeAxes = corner >= 0 && originals.length === 1 && width > 0 && height > 0
+  const resizeAxes = corner >= 0 && originals.length === 1 && width > 0 && height > 0 && angle === (originals[0].stroke.rotation || 0)
     && singleShape !== 'line' && singleShape !== 'arrow';
   const diagonal = corner >= 0 && corners[corner].map((value, i) => value - fixed[i]);
   const toWorld = new DOMMatrix().translate(...center).rotate(angle * 180 / Math.PI).translate(-center[0], -center[1]);
@@ -10239,6 +10257,13 @@ function tryTransformInkSelection(event, point) {
     const current = point(ev);
     const [dx, dy] = current.map((value, i) => value - start[i]);
     if (!moved && Math.hypot(dx, dy) < 1) return;
+    if (!moved && mask) {
+      const selected = new Map(beforeSelection.map(stroke => [stroke, sliceInk(stroke, mask, true)]));
+      overlay.strokes = beforeList.flatMap(stroke => selected.has(stroke)
+        ? [sliceInk(stroke, mask, false), selected.get(stroke)] : [stroke]);
+      setInkSelection([...selected.values()]);
+      originals = originals.map(item => ({ ...item, stroke: selected.get(item.stroke), before: inkGeometry(selected.get(item.stroke)) }));
+    }
     moved = true;
     let transform;
     let erasureMatrix;
@@ -10287,6 +10312,20 @@ function tryTransformInkSelection(event, point) {
     redrawInk();
   }, commit => {
     if (!moved) return;
+    if (mask) {
+      const afterList = overlay.strokes;
+      const afterSelection = originals.map(item => item.stroke);
+      const restore = (strokes, selection, selectionMask) => {
+        overlay.strokes = strokes;
+        setInkSelection(selection, selectionMask);
+        refreshInkPreview();
+      };
+      const undo = () => restore(beforeList, beforeSelection, mask);
+      if (!commit) { undo(); return; }
+      refreshInkPreview();
+      pushHistory({ undo, redo: () => restore(afterList, afterSelection) }, overlay.history || history);
+      return;
+    }
     const apply = states => {
       originals.forEach(({ stroke }, i) => Object.assign(stroke, states[i]));
       refreshInkPreview();
@@ -10311,6 +10350,8 @@ function redrawInk() {
   o.strokes.forEach(s => paintInkStroke(s.tool === 'hi' ? o.hiCtx : o.penCtx, s));
   // Draw selection handles
   selectedStrokes = selectedStrokes.filter(stroke => o.strokes.includes(stroke));
+  if (!selectedStrokes.length) inkSelectionMask = null;
+  document.getElementById('tbInkActions').hidden = !selectedStrokes.length;
   if (selectedStrokes.length) {
     drawSelectionHandles(inkOverlay.penCtx);
   }
@@ -10328,13 +10369,18 @@ function squareEraserPolygons({ pts, size, rotation = 0 }) {
   if (pts.length === 1) return [corners(pts[0])];
   return pts.slice(1).map((point, i) => convexHull([...corners(pts[i]), ...corners(point)]));
 }
-function paintEraserTrail(ctx, erasure) {
+function paintInkMask(ctx, erasure) {
   const { pts, size, tip, transform } = erasure;
   ctx.save();
   if (transform) ctx.transform(...transform);
   ctx.beginPath();
   ctx.fillStyle = ctx.strokeStyle = '#000';
-  if (tip === 'square') {
+  if (tip === 'polygon') {
+    ctx.moveTo(...pts[0]);
+    for (const point of pts.slice(1)) ctx.lineTo(...point);
+    ctx.closePath();
+    ctx.fill('evenodd');
+  } else if (tip === 'square') {
     for (const [start, ...rest] of squareEraserPolygons(erasure)) {
       ctx.moveTo(...start);
       for (const point of rest) ctx.lineTo(...point);
@@ -10365,8 +10411,10 @@ function paintInkStroke(ctx, stroke) {
   layer.globalCompositeOperation = 'source-over';
   layer.lineCap = layer.lineJoin = 'round';
   paintInkObject(layer, stroke);
-  layer.globalCompositeOperation = 'destination-out';
-  for (const trail of stroke.erasures) paintEraserTrail(layer, trail);
+  for (const trail of stroke.erasures) {
+    layer.globalCompositeOperation = trail.keep ? 'destination-in' : 'destination-out';
+    paintInkMask(layer, trail);
+  }
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.drawImage(layer.canvas, 0, 0);
@@ -10384,11 +10432,34 @@ function inkExtent(stroke) {
   return { x: box.minX - padding, y: box.minY - padding,
     width: box.maxX - box.minX + 2 * padding, height: box.maxY - box.minY + 2 * padding };
 }
-function eraserHitsInk(stroke, box, trail) {
-  const [[x1, y1], [x2, y2] = [x1, y1]] = trail.pts;
-  const r = trail.size / 2 + 1;
-  const left = Math.max(box.x, Math.min(x1, x2) - r), right = Math.min(box.x + box.width, Math.max(x1, x2) + r);
-  const top = Math.max(box.y, Math.min(y1, y2) - r), bottom = Math.min(box.y + box.height, Math.max(y1, y2) + r);
+function inkMaskPoints({ pts, transform }) {
+  if (!transform) return pts;
+  const [a, b, c, d, e, f] = transform;
+  return pts.map(([x, y]) => [a * x + c * y + e, b * x + d * y + f]);
+}
+function inkMaskBounds(mask) {
+  const bounds = strokeBounds({ pts: inkMaskPoints(mask) });
+  const { tip, size = 0 } = mask;
+  const padding = tip === 'polygon' ? 0 : size / 2 + 1;
+  return { minX: bounds.minX - padding, minY: bounds.minY - padding,
+    maxX: bounds.maxX + padding, maxY: bounds.maxY + padding };
+}
+function getClippedInkSelectionBounds() {
+  const points = selectedStrokes.flatMap(stroke => {
+    const box = inkExtent(stroke);
+    const bounds = stroke.erasures?.filter(mask => mask.keep).map(inkMaskBounds) || [];
+    const left = Math.max(box.x, ...bounds.map(mask => mask.minX));
+    const right = Math.min(box.x + box.width, ...bounds.map(mask => mask.maxX));
+    const top = Math.max(box.y, ...bounds.map(mask => mask.minY));
+    const bottom = Math.min(box.y + box.height, ...bounds.map(mask => mask.maxY));
+    return [[left, top], [right, bottom]];
+  });
+  return strokeBounds({ pts: points });
+}
+function maskHitsInk(stroke, box, bounds, mask) {
+  if (!box) return false;
+  const left = Math.max(box.x, bounds.minX), right = Math.min(box.x + box.width, bounds.maxX);
+  const top = Math.max(box.y, bounds.minY), bottom = Math.min(box.y + box.height, bounds.maxY);
   if (right <= left || bottom <= top) return false;
   eraserHitContext ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   const ctx = eraserHitContext;
@@ -10399,10 +10470,17 @@ function eraserHitsInk(stroke, box, trail) {
   ctx.lineCap = ctx.lineJoin = 'round';
   paintInkStroke(ctx, stroke);
   ctx.globalCompositeOperation = 'destination-in';
-  paintEraserTrail(ctx, trail);
+  paintInkMask(ctx, mask);
   const rgba = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
   for (let i = 3; i < rgba.length; i += 4) if (rgba[i] > 0) return true;
   return false;
+}
+function selectInkWithMask(mask, direct = false) {
+  const box = inkMaskBounds(mask);
+  const strokes = inkOverlay.strokes.filter(stroke => maskHitsInk(stroke, inkExtent(stroke), box, mask));
+  const hit = direct && inkSelectionMode === 'object' ? strokes.slice(-1) : strokes;
+  setInkSelection(hit, inkSelectionMode === 'area' ? mask : null);
+  redrawInk();
 }
 function eraseInkGesture(event, point) {
   const overlay = inkOverlay;
@@ -10411,7 +10489,7 @@ function eraseInkGesture(event, point) {
   const erased = new Set();
   const trail = { pts: [], size: eraserSize, tip: eraserTip };
   const mode = eraserMode;
-  selectedStrokes = [];
+  setInkSelection([]);
   function apply(strokes) {
     overlay.strokes = strokes;
     redrawInk();
@@ -10422,9 +10500,10 @@ function eraseInkGesture(event, point) {
     const next = point(ev), previous = trail.pts.at(-1);
     if (previous && next[0] === previous[0] && next[1] === previous[1]) return;
     const segment = { ...trail, pts: previous ? [previous, next] : [next] };
+    const bounds = inkMaskBounds(segment);
     trail.pts.push(next);
     for (const { stroke, box } of candidates) {
-      if (!erased.has(stroke) && eraserHitsInk(stroke, box, segment)) erased.add(stroke);
+      if (!erased.has(stroke) && maskHitsInk(stroke, box, bounds, segment)) erased.add(stroke);
     }
     if (!erased.size) return;
     overlay.strokes = mode === 'object' ? before.filter(stroke => !erased.has(stroke))
@@ -10831,42 +10910,38 @@ function onOverlayDown(e) {
   const tool = window._tool || inkTool;
   if (tool === 'eraser') { eraseInkGesture(e, point); return; }
   if (tryTransformInkSelection(e, point)) return;
-  // Handle selection tools
   if (tool === 'select' || tool === 'lasso') {
-    const selectStroke = { tool: 'select', shape: tool, pts: [], color: '#2196F3', width: 1, alpha: 0.5 };
-    selectStroke.pts.push(point(e));
-    const move = (ev) => {
-      selectStroke.pts.push(point(ev));
-      // Draw selection preview
+    const origin = point(e);
+    const lasso = [origin];
+    let polygon;
+    trackOverlayPointer(e, ev => {
+      const [x, y] = point(ev);
+      if (!polygon && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) return;
+      lasso.push([x, y]);
+      polygon = tool === 'select' ? [origin, [x, origin[1]], [x, y], [origin[0], y]] : lasso;
       redrawInk();
       const ctx = inkOverlay.penCtx;
       ctx.save();
       ctx.strokeStyle = '#2196F3';
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 2]);
-      if (tool === 'select') {
-        const x1 = selectStroke.pts[0][0], y1 = selectStroke.pts[0][1];
-        const x2 = selectStroke.pts[selectStroke.pts.length - 1][0];
-        const y2 = selectStroke.pts[selectStroke.pts.length - 1][1];
-        ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
-      } else {
-        ctx.beginPath();
-        ctx.moveTo(selectStroke.pts[0][0], selectStroke.pts[0][1]);
-        selectStroke.pts.forEach(p => ctx.lineTo(p[0], p[1]));
-        ctx.stroke();
-      }
+      ctx.beginPath();
+      ctx.moveTo(...polygon[0]);
+      for (const vertex of polygon.slice(1)) ctx.lineTo(...vertex);
+      ctx.closePath();
+      ctx.stroke();
       ctx.restore();
-    };
-    trackOverlayPointer(e, move, commit => {
-      if (commit && tool === 'select' && selectStroke.pts.length >= 2) {
-        const x1 = selectStroke.pts[0][0], y1 = selectStroke.pts[0][1];
-        const x2 = selectStroke.pts[selectStroke.pts.length - 1][0];
-        const y2 = selectStroke.pts[selectStroke.pts.length - 1][1];
-        selectedStrokes = strokesInRect(inkOverlay.strokes, x1, y1, x2, y2);
-      } else if (commit && tool === 'lasso' && selectStroke.pts.length >= 3) {
-        selectedStrokes = strokesInLasso(inkOverlay.strokes, selectStroke.pts);
-      }
-      redrawInk();
+    }, commit => {
+      if (!commit) { redrawInk(); return; }
+      if (polygon?.length >= 3) { selectInkWithMask({ tip: 'polygon', pts: polygon }); return; }
+      if (polygon) { setInkSelection([]); redrawInk(); return; }
+      const [edge] = point({ clientX: e.clientX + (e.pointerType === 'touch' ? 9 : 5), clientY: e.clientY });
+      const radius = Math.abs(edge - origin[0]);
+      const tip = Array.from({ length: 16 }, (_, i) => {
+        const angle = i * Math.PI / 8;
+        return [origin[0] + radius * Math.cos(angle), origin[1] + radius * Math.sin(angle)];
+      });
+      selectInkWithMask({ tip: 'polygon', pts: tip }, true);
     });
     return;
   }
@@ -10968,7 +11043,7 @@ function onOverlayDown(e) {
       }
       recognized = snapshotShape();
       redrawInk();
-      selectionTimer = setTimeout(() => { selectedStrokes = [stroke]; redrawInk(); }, 350);
+      selectionTimer = setTimeout(() => { setInkSelection([stroke]); redrawInk(); }, 350);
     }, 500);
   }
   trackOverlayPointer(e, ev => {
@@ -10978,7 +11053,7 @@ function onOverlayDown(e) {
       if (!dragged && Math.hypot(x - sx, y - sy) < 3) return;
       dragged = true;
       clearTimeout(selectionTimer);
-      selectedStrokes = [stroke];
+      setInkSelection([stroke]);
       Object.assign(stroke, mapInkGeometry(recognized, new DOMMatrix().translate(x - sx, y - sy)));
       redrawInk();
     } else {
@@ -10994,7 +11069,7 @@ function onOverlayDown(e) {
     if (!recognized) return;
     const after = snapshotShape();
     const apply = state => { Object.assign(stroke, state); refreshInkPreview(); };
-    pushHistory({ undo: () => { selectedStrokes = []; apply(freehand); }, redo: () => apply(recognized) }, stack);
+    pushHistory({ undo: () => { setInkSelection([]); apply(freehand); }, redo: () => apply(recognized) }, stack);
     if (dragged) pushHistory({ undo: () => apply(recognized), redo: () => apply(after) }, stack);
     refreshInkPreview();
   });
@@ -11084,18 +11159,21 @@ function readInkErasures(wrapper) {
   catch { return []; }
   if (!Array.isArray(value)) return [];
   return value.flatMap(trail => {
-    if (!trail || !['round', 'square'].includes(trail.tip) || !Number.isFinite(trail.size) || trail.size <= 0
-        || !Array.isArray(trail.pts) || !trail.pts.length
+    if (!trail || !Array.isArray(trail.pts) || !trail.pts.length
         || !trail.pts.every(point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite))) return [];
     const transform = Array.isArray(trail.transform) && trail.transform.length === 6 && trail.transform.every(Number.isFinite)
       ? trail.transform : undefined;
+    if (trail.tip === 'polygon') return trail.pts.length >= 3
+      ? [{ tip: 'polygon', pts: trail.pts, keep: trail.keep === true, transform }] : [];
+    if (!['round', 'square'].includes(trail.tip) || !Number.isFinite(trail.size) || trail.size <= 0) return [];
     return [{ tip: trail.tip, size: trail.size, pts: trail.pts, rotation: Number.isFinite(trail.rotation) ? trail.rotation : 0, transform }];
   });
 }
 function maskedInkMarkup(markup, erasures, area) {
   if (!area || !erasures.length) return markup;
   const { x, y, width, height } = area;
-  const encoded = JSON.stringify(erasures.map(({ tip, size, pts, rotation = 0, transform }) => ({ tip, size, pts, rotation, transform })));
+  const encoded = JSON.stringify(erasures.map(({ tip, size, pts, rotation = 0, transform, keep }) =>
+    ({ tip, size, pts, rotation, transform, keep: keep || undefined })));
   const key = [x, y, width, height].join(',') + encoded;
   let hash = 2166136261;
   for (let i = 0; i < key.length; i++) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619);
@@ -11111,6 +11189,11 @@ function maskedInkMarkup(markup, erasures, area) {
     return `<polyline points="${trail.pts.map(point => point.join(',')).join(' ')}" fill="none" stroke="#000" stroke-width="${trail.size}" stroke-linecap="round" stroke-linejoin="round"/>`;
   }
   const holes = erasures.map(trail => {
+    if (trail.tip === 'polygon') {
+      const outline = `M ${inkMaskPoints(trail).map(point => point.join(',')).join(' L ')} Z`;
+      const outer = trail.keep ? `M ${x},${y} h ${width} v ${height} h ${-width} Z ` : '';
+      return `<path d="${outer}${outline}" fill="#000" fill-rule="evenodd"/>`;
+    }
     const hole = holeMarkup(trail);
     return trail.transform ? `<g transform="matrix(${trail.transform.join(' ')})">${hole}</g>` : hole;
   }).join('');
@@ -17871,8 +17954,6 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
     if (window.MindMap) MindMap.setTool(tool);
   }
-  wireToolbarButton(document.getElementById('tbLasso'), () => { setTool('lasso'); closeSubMenus(); });
-  wireToolbarButton(document.getElementById('tbSelect'), () => { setTool('select'); closeSubMenus(); });
   wireToolbarButton(document.getElementById('tbFill'), () => { setTool('fill'); closeSubMenus(); });
   const svg = (d) => `<svg viewBox="0 0 24 24" width="18" height="18">${d}</svg>`;
   const shapeChoices = [
@@ -17902,6 +17983,53 @@ function guardedObserver(name, callback, maxCalls = 50) {
     arrowTB.close();
     shapesTB.toggle(shapesButton);
   });
+
+  const inkSelectTB = createToolbar({ id: 'inkSelectContainer', rows: [
+    { label: 'Select ink', buttons: [
+      ['object', 'Whole object', '<path d="M4 4h16v16H4zM8 12l3 3 5-6"/>'],
+      ['area', 'Ink in area', '<path d="M4 4h16v16H4z" stroke-dasharray="2 2"/><path d="M8 12h8"/>']
+    ].map(([mode, label, icon]) => ({
+      title: label, icon: svg(icon) + `<span>${label}</span>`, data: { mode }, onClick: () => {
+        inkSelectionMode = mode;
+        inkSelectTB.close();
+      }
+    })) }
+  ] });
+  inkSelectTB.el.setAttribute('role', 'group');
+  inkSelectTB.el.setAttribute('aria-label', 'Ink selection settings');
+  for (const tool of ['lasso', 'select']) wireToolbarButton(toolBtns[tool], event => {
+    const anchor = event.currentTarget;
+    const alreadyOpen = popupIsOpenAt(inkSelectTB.el, anchor);
+    inkSelectTB.close();
+    setTool(tool);
+    for (const button of inkSelectTB.el.querySelectorAll('[data-mode]')) {
+      const active = button.dataset.mode === inkSelectionMode;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+    if (!alreadyOpen) inkSelectTB.toggle(anchor);
+  });
+
+  const inkActionsTB = createToolbar({ id: 'inkActionsContainer', rows: [
+    { buttons: [
+      { title: 'Color', icon: svg('<circle cx="12" cy="12" r="8"/>') + '<span>Color</span>', onClick: event => {
+        showColorPicker(event.currentTarget, selectedStrokes[0]?.color, color => editInkSelection(stroke => ({ ...stroke, color })));
+      } },
+      { title: 'Delete selected ink', icon: svg('<path d="M4 6h16M9 6V3h6v3M7 6l1 15h8l1-15M10 10v7m4-7v7"/>') + '<span>Delete</span>', onClick: () => {
+        inkActionsTB.close();
+        editInkSelection(() => null);
+      } }
+    ] },
+    { label: 'Thickness', buttons: [1, 2, 4, 8].map(width => ({
+      title: `${width} px`, label: `${width} px`, onClick: () => editInkSelection(stroke => ({ ...stroke, width }))
+    })) },
+    { label: 'Opacity', buttons: [20, 50, 100].map(value => ({
+      title: `${value}%`, label: `${value}%`, onClick: () => editInkSelection(stroke => ({ ...stroke, alpha: value / 100 }))
+    })) }
+  ] });
+  inkActionsTB.el.setAttribute('role', 'group');
+  inkActionsTB.el.setAttribute('aria-label', 'Selected ink actions');
+  wireToolbarButton(document.getElementById('tbInkActions'), event => inkActionsTB.toggle(event.currentTarget));
 
   function createInkToolbar({ id, tool, name, rows }) {
     const toolbar = createToolbar({ id, rows });

@@ -50,8 +50,9 @@ Edge labels and styles are map data. Manual control points are stored relative t
 
 ## Annotation selection and shapes
 
-- [ ] Give rectangle and freehand annotation selection a shared choice between whole objects and the ink covered by the selection. Hit-test the visible ink, including stroke width and erased regions. The selectable set consists of annotations on the current editing surface.
-- [ ] A selected annotation shape supports moving, resizing, rotating, editing its style and shape parameters, and deleting it. Preserve the original geometry on cancel and make edits undoable.
+- [x] Give rectangle and freehand lasso selection a shared choice between whole objects and the ink covered by the selection. A tap also selects ink under the pointer. Hit-test the visible ink, including stroke width and erased regions. The selectable set consists of annotations on the current editing surface.
+- [x] Move, resize, rotate, or delete the selection. Offer color, thickness, and opacity controls, with undo for each edit.
+- [ ] Expose shape-specific parameters, such as the selected arrow's head, body fill, and direction.
 - [x] Use one Shapes button for drawing. The initial picker includes Rectangle, Circle, Ellipse, Triangle, Diamond, Line, and Arrow. Reversing the drawing drag updates the shape before release.
 - [ ] Extend the picker with trapezoids, hexagons, pies, stars, outlined and filled block arrows, speech bubbles, and speech clouds. Add user-drawn outlines with straight or spline segments and editable control points.
 - [ ] For text-bearing shapes, reuse the floating node and TipTap body. Use the shape outline as the node frame, with a text area sized to fit the interior. The resulting object follows the existing node placement, editing, and selection rules.
@@ -62,3 +63,9 @@ Edge labels and styles are map data. Manual control points are stored relative t
 - [ ] Add a Canvas workspace for editable 3D spheres, cones, cylinders, boxes, and pyramids. Give each object independent scale and rotation controls on X, Y, and Z. Store the geometry, dimensions, and operations with the JMM. Keep camera and viewport preferences in the client layout.
 - [ ] Sketch closed 2D profiles on a work plane or a planar face. Support additive extrusion, subtractive extrusion, and union, difference, and intersection of solids. Keep sketches and operation parameters available for editing and formula references.
 - [ ] Use STL for mesh exchange. Preserve editable primitives, formulas, transforms, sketches, and operations in the JMM alongside any imported mesh assets.
+
+## Editor and properties controls
+
+- [ ] Reuse the font face and numeric font size controls in the Aa menu and Node properties, with the current choices visible in both places. Keep precise custom sizes available for automatic branch title sizing.
+- [ ] Give menu-like property dropdowns an icon and left-aligned label for each choice, with the selected choice visible. Start with node layout and edge geometry and styling.
+- [ ] Add an offline emoji picker to the text toolbar using Unicode's published emoji data. Insert standard Unicode at the caret using the current text size.
