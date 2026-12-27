@@ -2867,9 +2867,14 @@ async function run() {
       const step = properties.getByLabel('Decrease per level (px)');
       assert.equal(await start.inputValue(), '32');
       assert.equal(await step.inputValue(), '4');
+      assert.equal(await properties.getByRole('button', { name: '32 px', exact: true }).getAttribute('aria-pressed'), 'true');
+      await properties.getByRole('button', { name: '24 px', exact: true }).tap();
+      assert.equal(await start.inputValue(), '24');
       await start.fill('34');
       await step.fill('5');
-      await properties.getByLabel('Font face').selectOption('Georgia, serif');
+      const georgia = properties.getByRole('button', { name: 'Georgia', exact: true });
+      await georgia.tap();
+      assert.equal(await georgia.getAttribute('aria-pressed'), 'true');
       await apply();
       const expected = [34, 29, 24, 19, 15, 15, 15].map(size => [size, 'Georgia, serif']);
       assert.deepEqual(await styles(), expected);

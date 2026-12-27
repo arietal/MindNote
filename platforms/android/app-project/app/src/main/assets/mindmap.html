@@ -939,6 +939,8 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #nodeSettings fieldset { padding: 8px 10px 0; margin: 10px 0 0; border: 1px solid #d6dee6; border-radius: 6px; }
   #nodeSettings legend { padding: 0 4px; font-size: 14px; }
   #nodeSettings .property-font-sizes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  #nodeSettings .property-font-toolbar .style-menu { position: static; display: block; padding: 0; border: 0; box-shadow: none; }
+  #nodeSettings .property-font-toolbar button { min-width: 0; font-size: 12px; }
   #nodeSettings .property-colors:not([hidden]) { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
   #nodeSettings .property-preview { height: 32px; margin-bottom: 10px; border: 1px solid #d6dee6; border-radius: 4px; }
   #nodeSettings footer { display: flex; justify-content: end; gap: 8px; padding: 10px 16px; border-top: 1px solid #d6dee6; }
@@ -4518,10 +4520,8 @@ function showNodeSettings(n) {
                 <input name="fontStep" type="number" required min="1" max="${MAX_TITLE_FONT_SIZE - TITLE_FONT_SIZE}">
               </label>
             </div>
-            <label>Font face
-              <select name="fontFace">${TITLE_FONT_FAMILIES.map(({ label, value }) =>
-                `<option value="${value}">${label}</option>`).join('')}</select>
-            </label>
+            <input type="hidden" name="fontFace">
+            <div class="property-font-toolbar"></div>
           </fieldset>
           <label>Content block layout <select name="layout"><option value="flow">Flow</option><option value="absolute">Absolute</option></select></label>
           <button class="property-button" type="button" data-property-action="reflow">Apply and reflow</button>
@@ -4616,6 +4616,16 @@ function showNodeSettings(n) {
   fields.fontStart.value = font.startSize ?? DEFAULT_AUTO_FONT.startSize;
   fields.fontStep.value = font.step ?? DEFAULT_AUTO_FONT.step;
   fields.fontFace.value = font.family ?? DEFAULT_AUTO_FONT.family;
+  const titleFontControls = createToolbar({ host: dlg.querySelector('.property-font-toolbar'), rows: fontToolbarRows(
+    family => { fields.fontFace.value = family; refreshTitleFontControls(); },
+    size => { fields.fontStart.value = size; refreshTitleFontControls(); },
+    { minSize: TITLE_FONT_SIZE }
+  ) });
+  function refreshTitleFontControls() {
+    syncFontToolbar(titleFontControls.el, fields.fontFace.value, fields.fontStart.valueAsNumber);
+  }
+  fields.fontStart.addEventListener('input', refreshTitleFontControls);
+  refreshTitleFontControls();
   const showAutoFont = () => {
     fields.autoFont.hidden = fields.autoFont.disabled = fields.fontSizing.value !== 'auto';
   };
@@ -8020,6 +8030,7 @@ function createToolbar(opts) {
     }
     (row.buttons || []).forEach(b => {
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.innerHTML = b.icon || b.label || '';
       if (b.title) {
         btn.title = b.title;
@@ -8036,7 +8047,7 @@ function createToolbar(opts) {
     });
     menu.appendChild(seg);
   });
-  document.body.appendChild(menu);
+  (opts.host || document.body).appendChild(menu);
   return {
     el: menu,
     toggle(anchor) {
@@ -9350,6 +9361,28 @@ document.querySelectorAll('#editBar button[data-cmd]').forEach(btn => {
   wireToolbarButton(btn, () => MindMap.toolbarCmd(btn.dataset.cmd));
 });
 const svg = (d) => `<svg viewBox="0 0 24 24" width="16" height="16">${d}</svg>`;
+function fontToolbarRows(pickFace, pickSize, { minSize = 0, sizeRowId } = {}) {
+  const sizes = [10, 12, 14, 16, 18, 24, 32, 48];
+  return [
+    { label: 'Font face', exclusive: true, buttons: TITLE_FONT_FAMILIES.map(({ label, value }) => ({
+      label, title: label, data: { font: value }, onClick: () => pickFace(value)
+    })) },
+    { id: sizeRowId, label: 'Font size', exclusive: true, buttons: sizes.filter(size => size >= minSize).map(size => ({
+      label: String(size), title: `${size} px`, data: { fontSize: String(size) }, onClick: () => pickSize(size)
+    })) }
+  ];
+}
+function syncFontToolbar(toolbar, fontFace, fontSize, disabled = false) {
+  const fontKey = value => String(value || '').toLowerCase().replace(/["']/g, '').replace(/\s*,\s*/g, ',');
+  for (const button of toolbar.querySelectorAll('[data-font], [data-font-size]')) {
+    const family = button.dataset.font;
+    const active = family ? fontKey(family) === fontKey(fontFace) : Number(button.dataset.fontSize) === fontSize;
+    button.disabled = disabled;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+    if (family) button.style.fontFamily = family;
+  }
+}
 const styleTB = createToolbar({ id: 'styleMenu', rows: [
   { exclusive: true, buttons: [
     { label: 'Title', data: { style: 'h1' }, onClick: () => applyStyle('h1') },
@@ -9358,15 +9391,7 @@ const styleTB = createToolbar({ id: 'styleMenu', rows: [
     { label: 'Body', active: true, data: { style: 'p' }, onClick: () => applyStyle('p') },
     { label: 'Mono', data: { style: 'pre' }, onClick: () => applyStyle('pre') },
   ]},
-  { exclusive: true, buttons: TITLE_FONT_FAMILIES.map(({ label, value }) => ({
-    label, data: { font: value }, onClick: () => applyFont(value)
-  })) },
-  { id: 'styleFontSize', label: 'Font size', exclusive: true, buttons: [10, 12, 14, 16, 18, 24, 32, 48].map(size => ({
-    label: String(size),
-    title: `${size} px`,
-    data: { fontSize: String(size) },
-    onClick: () => applyFontSize(size)
-  })) },
+  ...fontToolbarRows(applyFont, applyFontSize, { sizeRowId: 'styleFontSize' }),
   { exclusive: true, buttons: [
     { icon: svg('<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="10" x2="15" y2="10"/><line x1="3" y1="14" x2="21" y2="14"/><line x1="3" y1="18" x2="15" y2="18"/>'), title: 'Align left', data: { align: 'left' }, onClick: () => applyAlign('left') },
     { icon: svg('<line x1="3" y1="6" x2="21" y2="6"/><line x1="6" y1="10" x2="18" y2="10"/><line x1="3" y1="14" x2="21" y2="14"/><line x1="6" y1="18" x2="18" y2="18"/>'), title: 'Align center', data: { align: 'center' }, onClick: () => applyAlign('center') },
@@ -9433,12 +9458,8 @@ function updateToolbarState(editor) {
   const fontSize = range ? editor.pendingFontSizeAt(range) ?? editor.selectionFontSize(range) : null;
   const sizeText = Number.isFinite(fontSize) ? `${Math.round(fontSize * 100) / 100} px` : range?.toString() ? 'Mixed' : '';
   if (currentFontSize.textContent !== sizeText) currentFontSize.textContent = sizeText;
-  fontSizeRow.querySelectorAll('[data-font-size]').forEach(button => {
-    const active = Number(button.dataset.fontSize) === fontSize;
-    button.disabled = autoTitle;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
-  });
+  const font = autoTitle ? getComputedStyle(editor.view.dom).fontFamily : range ? document.queryCommandValue('fontName') || 'sans-serif' : '';
+  syncFontToolbar(styleTB.el, font, fontSize, autoTitle);
   if (!range) return;
   const commandState = command => document.queryCommandState(command);
   document.querySelectorAll('#editBar button[data-cmd]').forEach(btn => {
@@ -9450,16 +9471,10 @@ function updateToolbarState(editor) {
   const block = document.queryCommandValue('formatBlock').toLowerCase() || 'p';
   const color = document.queryCommandValue('foreColor');
   const selectedColor = color ? toHex(color) : '#000000';
-  const fontName = value => value.toLowerCase().replace(/["']/g, '').replace(/\s*,\s*/g, ',');
-  const font = fontName(autoTitle ? getComputedStyle(editor.view.dom).fontFamily : document.queryCommandValue('fontName') || 'sans-serif');
   const cell = editorTableCell(editor);
   const vertical = cell?.style.verticalAlign || 'middle';
   document.getElementById('styleCellVAlign').style.display = cell ? '' : 'none';
   styleTB.el.querySelectorAll('[data-style]').forEach(button => button.classList.toggle('active', button.dataset.style === block));
-  styleTB.el.querySelectorAll('[data-font]').forEach(button => {
-    button.disabled = autoTitle;
-    button.classList.toggle('active', fontName(button.dataset.font) === font);
-  });
   styleTB.el.querySelectorAll('[data-align]').forEach(button => button.classList.toggle('active', commandState(textAlignCommands[button.dataset.align])));
   styleTB.el.querySelectorAll('[data-valign]').forEach(button => button.classList.toggle('active', button.dataset.valign === vertical));
   styleTB.el.querySelectorAll('[data-color]').forEach(swatch => swatch.classList.toggle('active', toHex(swatch.dataset.color) === selectedColor));

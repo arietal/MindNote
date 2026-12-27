@@ -67,6 +67,6 @@ Edge labels and styles are map data. Manual control points are stored relative t
 
 ## Editor and properties controls
 
-- [ ] Reuse the font face and numeric font size controls in the Aa menu and Node properties, with the current choices visible in both places. Keep precise custom sizes available for automatic branch title sizing.
+- [x] Reuse the font face and numeric font size controls in the Aa menu and Node properties, with the current choices visible in both places. Keep precise custom sizes available for automatic branch title sizing.
 - [ ] Give menu-like property dropdowns an icon and left-aligned label for each choice, with the selected choice visible. Start with node layout and edge geometry and styling.
 - [ ] Add an offline emoji picker to the text toolbar using Unicode's published emoji data. Insert standard Unicode at the caret using the current text size.
