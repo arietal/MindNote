@@ -1211,6 +1211,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .style-menu .seg button.active { background: #d0e8ff; }
   #shapesContainer .seg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; border: none; }
   #shapesContainer .seg button { justify-content: flex-start; gap: 8px; padding: 9px; border: none; border-radius: 5px; }
+  #inkSelectionBrushSizes[hidden] { display: none; }
   .style-menu .align-row { display: flex; gap: 6px; align-items: stretch; }
   .style-menu .align-row .seg { flex: 1; display: flex; align-items: stretch; height: 36px; }
   .style-menu .align-row .seg div { flex: 1; display: flex; align-items: center; justify-content: center; padding: 0; }
@@ -1481,6 +1482,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   <button id="tbEraser" title="Eraser"><svg viewBox="0 0 24 24"><path d="M20 20H7L3 16l9-9 8 8-4 4z"/><path d="M6.5 13.5l4 4"/></svg></button>
   <button id="tbLasso" title="Lasso Select"><svg viewBox="0 0 24 24"><path d="M7 22a5 5 0 01-2-4"/><path d="M3.5 13a7 7 0 1112 5"/></svg></button>
   <button id="tbSelect" title="Rectangle Select"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" stroke-dasharray="3 2"/></svg></button>
+  <button id="tbBrushSelect" title="Brush Select" aria-label="Brush Select"><svg viewBox="0 0 24 24"><path d="M7 17l3-3m0 0 8-10 3 3-10 8zM3 21c0-2 1-4 3-4s3 2 1 3c-1 1-3 1-4 1z"/></svg></button>
   <button id="tbInkActions" title="Selected ink" aria-label="Selected ink" hidden><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="white"/><circle cx="16" cy="12" r="2" fill="white"/><circle cx="10" cy="17" r="2" fill="white"/></svg></button>
   <div class="sep"></div>
   <button id="tbShapes" title="Shapes" aria-label="Shapes" aria-haspopup="true"><svg viewBox="0 0 24 24"><path d="M7 2l5 8H2zM3 14h8v8H3z"/><circle cx="17.5" cy="16.5" r="4"/></svg></button>
@@ -9579,6 +9581,7 @@ let inkTool = 'pen';
 let selectedStrokes = [];
 let inkSelectionMask = null;
 let inkSelectionMode = 'object';
+let inkSelectionBrushSize = 24;
 let selectionBounds = null;
 let selectionMode = null; // 'move', 'resize', 'rotate'
 let selectionStart = null;
@@ -10369,12 +10372,12 @@ function squareEraserPolygons({ pts, size, rotation = 0 }) {
   if (pts.length === 1) return [corners(pts[0])];
   return pts.slice(1).map((point, i) => convexHull([...corners(pts[i]), ...corners(point)]));
 }
-function paintInkMask(ctx, erasure) {
+function paintInkMask(ctx, erasure, color = '#000') {
   const { pts, size, tip, transform } = erasure;
   ctx.save();
   if (transform) ctx.transform(...transform);
   ctx.beginPath();
-  ctx.fillStyle = ctx.strokeStyle = '#000';
+  ctx.fillStyle = ctx.strokeStyle = color;
   if (tip === 'polygon') {
     ctx.moveTo(...pts[0]);
     for (const point of pts.slice(1)) ctx.lineTo(...point);
@@ -10439,10 +10442,12 @@ function inkMaskPoints({ pts, transform }) {
 }
 function inkMaskBounds(mask) {
   const bounds = strokeBounds({ pts: inkMaskPoints(mask) });
-  const { tip, size = 0 } = mask;
+  const { tip, size = 0, transform } = mask;
   const padding = tip === 'polygon' ? 0 : size / 2 + 1;
-  return { minX: bounds.minX - padding, minY: bounds.minY - padding,
-    maxX: bounds.maxX + padding, maxY: bounds.maxY + padding };
+  const padX = transform ? padding * Math.hypot(transform[0], transform[2]) : padding;
+  const padY = transform ? padding * Math.hypot(transform[1], transform[3]) : padding;
+  return { minX: bounds.minX - padX, minY: bounds.minY - padY,
+    maxX: bounds.maxX + padX, maxY: bounds.maxY + padY };
 }
 function getClippedInkSelectionBounds() {
   const points = selectedStrokes.flatMap(stroke => {
@@ -10942,6 +10947,26 @@ function onOverlayDown(e) {
   const tool = window._tool || inkTool;
   if (tool === 'eraser') { eraseInkGesture(e, point); return; }
   if (tryTransformInkSelection(e, point)) return;
+  if (tool === 'brush-select') {
+    const trail = { tip: 'round', pts: [point(e)], size: inkSelectionBrushSize };
+    function previewBrush() {
+      redrawInk();
+      const ctx = inkOverlay.penCtx;
+      ctx.save();
+      ctx.globalAlpha = .28;
+      paintInkMask(ctx, trail, '#2196f3');
+      ctx.restore();
+    }
+    previewBrush();
+    trackOverlayPointer(e, ev => {
+      trail.pts.push(point(ev));
+      previewBrush();
+    }, commit => {
+      if (commit) selectInkWithMask(trail);
+      else redrawInk();
+    });
+    return;
+  }
   if (tool === 'select' || tool === 'lasso') {
     const origin = point(e);
     const lasso = [origin];
@@ -11198,7 +11223,8 @@ function readInkErasures(wrapper) {
     if (trail.tip === 'polygon') return trail.pts.length >= 3
       ? [{ tip: 'polygon', pts: trail.pts, keep: trail.keep === true, transform }] : [];
     if (!['round', 'square'].includes(trail.tip) || !Number.isFinite(trail.size) || trail.size <= 0) return [];
-    return [{ tip: trail.tip, size: trail.size, pts: trail.pts, rotation: Number.isFinite(trail.rotation) ? trail.rotation : 0, transform }];
+    return [{ tip: trail.tip, size: trail.size, pts: trail.pts, rotation: Number.isFinite(trail.rotation) ? trail.rotation : 0,
+      transform, keep: trail.keep === true }];
   });
 }
 function maskedInkMarkup(markup, erasures, area) {
@@ -11220,14 +11246,18 @@ function maskedInkMarkup(markup, erasures, area) {
     }
     return `<polyline points="${trail.pts.map(point => point.join(',')).join(' ')}" fill="none" stroke="#000" stroke-width="${trail.size}" stroke-linecap="round" stroke-linejoin="round"/>`;
   }
-  const holes = erasures.map(trail => {
+  const holes = erasures.map((trail, index) => {
     if (trail.tip === 'polygon') {
       const outline = `M ${inkMaskPoints(trail).map(point => point.join(',')).join(' L ')} Z`;
       const outer = trail.keep ? `M ${x},${y} h ${width} v ${height} h ${-width} Z ` : '';
       return `<path d="${outer}${outline}" fill="#000" fill-rule="evenodd"/>`;
     }
     const hole = holeMarkup(trail);
-    return trail.transform ? `<g transform="matrix(${trail.transform.join(' ')})">${hole}</g>` : hole;
+    const region = trail.transform ? `<g transform="matrix(${trail.transform.join(' ')})">${hole}</g>` : hole;
+    if (!trail.keep) return region;
+    // Subtract the region outside a retained brush stroke.
+    const outside = `${id}-brush-${index}`;
+    return `<mask id="${outside}" maskUnits="userSpaceOnUse" ${bounds}><rect ${bounds} fill="#fff"/>${region}</mask><rect ${bounds} fill="#000" mask="url(#${outside})"/>`;
   }).join('');
   return `<g data-ink-erasures='${encoded}' data-ink-mask-area="${[x, y, width, height].join(' ')}"><mask id="${id}" maskUnits="userSpaceOnUse" ${bounds}><rect ${bounds} fill="#fff"/>${holes}</mask><g mask="url(#${id})">${markup}</g></g>`;
 }
@@ -17973,6 +18003,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     eraser: document.getElementById('tbEraser'), 
     lasso: document.getElementById('tbLasso'),
     select: document.getElementById('tbSelect'),
+    'brush-select': document.getElementById('tbBrushSelect'),
     fill: document.getElementById('tbFill')
   };
   const shapesButton = document.getElementById('tbShapes');
@@ -18025,17 +18056,29 @@ function guardedObserver(name, callback, maxCalls = 50) {
         inkSelectionMode = mode;
         inkSelectTB.close();
       }
+    })) },
+    { id: 'inkSelectionBrushSizes', label: 'Brush size', exclusive: true, buttons: [12, 24, 40].map(size => ({
+      title: `${size} px`, label: `${size} px`, data: { inkBrushSize: size }, onClick: () => {
+        inkSelectionBrushSize = size;
+        inkSelectTB.close();
+      }
     })) }
   ] });
   inkSelectTB.el.setAttribute('role', 'group');
   inkSelectTB.el.setAttribute('aria-label', 'Ink selection settings');
-  for (const tool of ['lasso', 'select']) wireToolbarButton(toolBtns[tool], event => {
+  for (const tool of ['lasso', 'select', 'brush-select']) wireToolbarButton(toolBtns[tool], event => {
     const anchor = event.currentTarget;
     const alreadyOpen = popupIsOpenAt(inkSelectTB.el, anchor);
     inkSelectTB.close();
     setTool(tool);
     for (const button of inkSelectTB.el.querySelectorAll('[data-mode]')) {
       const active = button.dataset.mode === inkSelectionMode;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+    document.getElementById('inkSelectionBrushSizes').hidden = tool !== 'brush-select';
+    for (const button of inkSelectTB.el.querySelectorAll('[data-ink-brush-size]')) {
+      const active = Number(button.dataset.inkBrushSize) === inkSelectionBrushSize;
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     }

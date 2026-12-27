@@ -50,7 +50,7 @@ Edge labels and styles are map data. Manual control points are stored relative t
 
 ## Annotation selection and shapes
 
-- [x] Give rectangle and freehand lasso selection a shared choice between whole objects and the ink covered by the selection. A tap also selects ink under the pointer. Hit-test the visible ink, including stroke width and erased regions. The selectable set consists of annotations on the current editing surface.
+- [x] Give rectangle, lasso, and brush selection a shared choice between whole objects and the ink covered by the selection. A tap also selects ink under the pointer. Hit-test the visible ink, including stroke width and erased regions. The selectable set consists of annotations on the current editing surface.
 - [x] Move, resize, rotate, or delete the selection. Offer color, thickness, and opacity controls, with undo for each edit.
 - [x] Let an active stylus take over from an unfinished touch stroke. Keep rejecting the held palm while the pen lifts between strokes. Resume touch drawing after both are off the surface.
 - [ ] Expose shape-specific parameters, such as the selected arrow's head, body fill, and direction.

@@ -1344,6 +1344,28 @@ async function run() {
         select(nodes[0]); panToNodeInstant(nodes[0]); startCanvasAnnotation(nodes[0]);
       });
       assert.deepEqual(await pixels(), moved);
+
+      await choose('#tbBrushSelect', 'Ink in area');
+      await draw([148, 148], [148, 190]);
+      assert.deepEqual(await read(), [['#ad241f', 4]]);
+      await draw([148, 170], [188, 232]);
+      const brushPixels = await preview.evaluate(async () => {
+        setEditorAnnotate(false);
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        const template = document.createElement('template');
+        template.innerHTML = nodes[0].bodyHtml;
+        const ink = template.content.querySelector('svg.body-ink');
+        ink.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        const image = new Image();
+        image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(ink.outerHTML);
+        await image.decode();
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.canvas.width = 350;
+        ctx.canvas.height = 295;
+        ctx.drawImage(image, 0, 0);
+        return [[115, 170], [148, 170], [188, 232], [130, 232]].map(([x, y]) => ctx.getImageData(x, y, 1, 1).data[3] > 0);
+      });
+      assert.deepEqual(brushPixels, [true, false, true, false]);
     } finally {
       await preview.close();
     }
