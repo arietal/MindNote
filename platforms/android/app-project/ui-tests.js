@@ -864,6 +864,57 @@ async function run() {
     }
   });
 
+  test('adding a checkbox reflows the branch at the final pill size', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1000, height: 720 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 8511, titleHtml: 'Root' },
+          { id: 8512, parentId: 8511, titleHtml: 'Set up the project' },
+          { id: 8513, parentId: 8511, titleHtml: 'Second task' },
+          { id: 8514, parentId: 8512, titleHtml: 'Child task' }
+        ] });
+        select(nodes[1]);
+        panToNodeInstant(nodes[1]);
+      });
+      const geometry = () => preview.evaluate(() => {
+        const [, task, sibling, child] = nodes;
+        const titlebar = task.el.querySelector(':scope > .titlebar');
+        return {
+          width: task.el.offsetWidth,
+          siblingGap: sibling.y - task.y - task.el.offsetHeight,
+          childOffset: child.y + child.el.offsetHeight / 2 - task.y - task.el.offsetHeight / 2,
+          foldOffset: task.el.querySelector(':scope > .fold').offsetTop,
+          titleHeight: titlebar.offsetHeight
+        };
+      });
+      const apply = async (enabled, progress) => {
+        await preview.evaluate(() => showNodeSettings(nodes[1]));
+        const properties = preview.getByRole('dialog', { name: 'Node properties' });
+        await properties.getByRole('tab', { name: 'Tasks' }).click();
+        const checkbox = properties.getByRole('checkbox', { name: 'Enable checkbox' });
+        const progressBar = properties.getByRole('checkbox', { name: 'Show as progress bar' });
+        if (enabled) await checkbox.check();
+        await progressBar.setChecked(progress);
+        if (!enabled) await checkbox.uncheck();
+        await properties.getByRole('button', { name: 'Apply', exact: true }).click();
+        const layout = await geometry();
+        assert.equal(layout.siblingGap, 24);
+        assert.equal(layout.childOffset, 0);
+        assert.ok(Math.abs(layout.foldOffset - (layout.titleHeight - 18) / 2) < 1);
+        return layout.width;
+      };
+      const initialWidth = (await geometry()).width;
+      const checkboxWidth = await apply(true, false);
+      assert.ok(checkboxWidth > initialWidth);
+      assert.ok(await apply(true, true) > checkboxWidth);
+      assert.equal(await apply(false, false), initialWidth);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('dragging empty canvas pans with mouse and touch', async () => {
     for (const touch of [false, true]) {
       const mapPage = await browser.newPage({ viewport: { width: 720, height: 520 }, isMobile: touch, hasTouch: touch });

@@ -3477,6 +3477,11 @@ function showNodeSettings(n) {
     n.dueDate = fields.due.value || null;
     updateNodeAppearance(n);
     updateCheckDisplay(n);
+    // Measure wrapping at the final pill width before placing the branch.
+    const transition = n.el.style.transition;
+    n.updatePillWidth(false);
+    n.updateFoldBtn();
+    n.el.style.transition = transition;
     layoutAffectedBranches([n]);
     dlg.close();
     if (action === 'force') layoutForce(nodes[0]);
