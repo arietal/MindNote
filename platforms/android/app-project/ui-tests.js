@@ -4349,7 +4349,7 @@ async function run() {
       await preview.getByRole('button', { name: 'View PDF', exact: true }).click();
       const reader = preview.locator('.pdf-view');
       const pageImage = number => reader.getByRole('img', { name: `Page ${number} of 2 in Brief.pdf` });
-      const pageInk = reader.locator('.pdf-page > svg.body-ink polyline');
+      const pageInk = number => reader.locator('.pdf-page').nth(number - 1).locator(':scope > svg.body-ink polyline');
       await pageImage(1).waitFor();
       const rendered = await pageImage(1).evaluate(canvas => {
         const context = canvas.getContext('2d');
@@ -4358,7 +4358,7 @@ async function run() {
       assert.deepEqual(rendered, [0, 0, 0, 255]);
 
       const draw = async (x, y) => {
-        await reader.getByRole('button', { name: 'Annotate PDF', exact: true }).click();
+        await preview.locator('#editAnnotate').click();
         const surface = reader.locator('#inkOverlay');
         const box = await surface.boundingBox();
         await preview.mouse.move(box.x + x, box.y + y);
@@ -4380,21 +4380,33 @@ async function run() {
       assert.match(recovery.ink[1], /<polyline/);
       assert.equal(recovery.draft, undefined);
 
-      await reader.getByRole('button', { name: 'Next PDF page' }).click();
+      await preview.locator('#imageInkDone').click();
+      const body = preview.locator('.node.selected > .body > .pdf-scroll');
+      const bodyBox = await body.boundingBox();
+      await preview.mouse.move(bodyBox.x + 70, bodyBox.y + 180);
+      await preview.mouse.wheel(0, 730);
+      await reader.getByText('2 / 2', { exact: true }).waitFor();
       await pageImage(2).waitFor();
-      assert.equal(await pageInk.count(), 0);
+      assert.equal(await pageInk(2).count(), 0);
       await draw(96, 39);
-      await reader.getByRole('button', { name: 'Done annotating', exact: true }).click();
-      const second = await pageInk.getAttribute('points');
+      await preview.locator('#imageInkDone').click();
+      const second = await pageInk(2).getAttribute('points');
+
+      const rollup = preview.locator('.node.selected > .titlebar > .rollup');
+      await rollup.click();
+      await reader.waitFor({ state: 'detached' });
+      await rollup.click();
+      await reader.getByText('2 / 2', { exact: true }).waitFor();
+      assert.equal(await pageInk(2).getAttribute('points'), second);
       await reader.getByRole('button', { name: 'Previous PDF page' }).click();
-      await pageImage(1).waitFor();
-      const first = await pageInk.getAttribute('points');
+      await reader.getByText('1 / 2', { exact: true }).waitFor();
+      const first = await pageInk(1).getAttribute('points');
       assert.notEqual(first, second);
 
       await preview.getByRole('button', { name: 'Maximize', exact: true }).click();
       await preview.locator('#maxOverlay .pdf-view').waitFor();
-      assert.equal(await pageInk.getAttribute('points'), first);
-      assert.equal(await pageInk.locator('..').getAttribute('viewBox'), '0 0 612 792');
+      assert.equal(await pageInk(1).getAttribute('points'), first);
+      assert.equal(await pageInk(1).locator('..').getAttribute('viewBox'), '0 0 612 792');
       await preview.locator('#tbBack').click();
       await preview.waitForFunction(() => !editorMaximized);
 
@@ -4417,13 +4429,18 @@ async function run() {
       await preview.getByRole('button', { name: 'Import JMM', exact: true }).click();
       await (await picker).setFiles({ name: 'PDF markup.jmm', buffer: bytes, mimeType: 'application/vnd.mindmap.jmm' });
       await preview.getByRole('dialog', { name: 'My maps' }).waitFor({ state: 'hidden' });
-      await preview.evaluate(() => MindMap.openPdfViewer(nodes.find(node => node.id === 2482)));
+      const rolled = await preview.evaluate(() => {
+        const shadow = nodes.find(node => node.id === 2482);
+        selectAndPan(shadow);
+        return shadow.rolledUp;
+      });
+      if (rolled) await preview.locator('.node.selected > .titlebar > .rollup').click();
       await pageImage(1).waitFor();
-      assert.equal(await pageInk.getAttribute('points'), first);
+      assert.equal(await pageInk(1).getAttribute('points'), first);
       await reader.getByRole('button', { name: 'Next PDF page' }).click();
-      await pageImage(2).waitFor();
-      assert.equal(await pageInk.getAttribute('points'), second);
-      assert.equal(await pageInk.locator('..').getAttribute('viewBox'), '0 0 792 612');
+      await reader.getByText('2 / 2', { exact: true }).waitFor();
+      assert.equal(await pageInk(2).getAttribute('points'), second);
+      assert.equal(await pageInk(2).locator('..').getAttribute('viewBox'), '0 0 792 612');
     } finally {
       await preview.close();
     }
@@ -4525,7 +4542,8 @@ async function run() {
         select(nodes[0]);
         panToNodeInstant(nodes[0]);
       });
-      await preview.getByRole('button', { name: 'Preview PDF' }).tap();
+      await preview.getByRole('button', { name: 'View PDF' }).tap();
+      await preview.getByRole('button', { name: 'Preview first page' }).tap();
       await preview.waitForFunction(() => window.pdfPreview);
       await preview.evaluate(() => {
         const [node, request] = window.pdfPreview;

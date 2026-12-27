@@ -1134,16 +1134,17 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #imageCropEditor footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; margin-top: 12px; }
   #imageCropEditor footer button { min-height: 32px; }
   .pdf-preview-card { padding: 4px 0; }
-  .pdf-preview-card iframe { display: block; width: 100%; min-height: 200px; border: none; }
   .pdf-preview-card img { display: block; max-width: 100%; max-height: 65dvh; margin: auto; }
   .pdf-view-open > :not(.pdf-view) { display: none !important; }
+  .node > .body.open > .body-content.pdf-scroll { overflow: auto; touch-action: pan-y; }
+  .pdf-pages { display: grid; gap: 10px; padding-block: 4px; }
   .pdf-view-tools { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; padding: 4px 0; background: #fff; }
   .pdf-view-tools button { min-height: 36px; }
   .pdf-view-tools span { font-variant-numeric: tabular-nums; }
   .pdf-view-status:empty { display: none; }
   .pdf-page { position: relative; isolation: isolate; overflow: hidden; width: 100%; max-width: 900px; margin: 0 auto; background: #fff; }
   .pdf-page-image, .pdf-page > .body-ink { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .node[data-annotating] .pdf-page > .body-ink { display: none !important; }
+  .pdf-page.pdf-inking > .body-ink { display: none !important; }
   .note-attachment-image img { display: block; width: 100%; height: 100%; object-fit: contain; }
   .attachment-more { position: absolute; top: 4px; right: 4px; min-width: 28px; min-height: 28px; border: 1px solid #b5c3d1; border-radius: 5px; background: #fff; color: #173c60; cursor: pointer; }
   #attachmentMenu { z-index: 1022; width: max-content; max-width: min(230px, calc(100vw - 8px)); }
@@ -2619,7 +2620,7 @@ let jmmLayoutTimer = null;
 const JMM_LAYOUT_PREFIX = 'mindnote-layout-v1:';
 const jmmLayoutCache = new Map();
 const JMM_LAYOUT_KEYS = ['x', 'y', 'side', 'folded', 'rolledUp', 'boardW', 'boardH', 'bodyW',
-  'bodyH', 'pillW', 'layoutMode', 'currentPage', '_manualSize', 'innerPanX', 'innerPanY', 'innerZoom'];
+  'bodyH', 'pillW', 'layoutMode', 'currentPage', '_manualSize', 'innerPanX', 'innerPanY', 'innerZoom', 'pdfPreview'];
 let multi = new Set();
 function syncMulti() {
   selectedCloud = null;
@@ -2831,7 +2832,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   function setRolled(up, { animate = true, panOnUnroll = false } = {}) {
     const revision = ++rollRevision;
     if (up && bodyAnnotationNode === n && (n.bodyType === 'canvas' || MindMap.isPdfNode(n))) setEditorAnnotate(false);
-    if (up && MindMap.isPdfNode(n)) MindMap.closePdfViewer(n);
+    if (up && MindMap.isPdfNode(n)) MindMap.closePdfViewer(n, { keepPreview: true });
     n.rolledUp = up;
     updateRollButtons([n]);
     rollup.classList.toggle('icon-unroll', up);
@@ -3142,6 +3143,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
           if (!c.el.parentNode) {
             nodeContainer(c).appendChild(c.el);
             fadeIn(c);
+            if (!c.rolledUp && c.pdfPreview?.open && MindMap.isPdfNode(c)) MindMap.openPdfViewer(c, { focus: false });
           }
           if (c.boardHandle && !c.boardHandle.parentNode) content.appendChild(c.boardHandle);
           c.el.style.display = '';
@@ -8649,6 +8651,7 @@ function layoutEditedTitle(node) {
 }
 function closeTiptapEditor({ reflow = true } = {}) {
   document.getElementById('scrollSpacer').style.minHeight = '';
+  const endingPdfInk = MindMap.isPdfNode(bodyAnnotationNode);
   if (bodyAnnotationNode) {
     const annotationNode = bodyAnnotationNode;
     setEditorAnnotate(false);
@@ -8676,6 +8679,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
   if (penContainer) { penContainer.classList.remove('open'); penContainer.style.display = ''; }
   const hiContainer = document.getElementById('hiContainer');
   if (hiContainer) { hiContainer.classList.remove('open'); hiContainer.style.display = ''; }
+    if (endingPdfInk || (MindMap.isPdfNode(selected) && !selected.rolledUp)) updateAdaptiveToolbar();
     return;
   }
   const node = editingNode;
@@ -9256,10 +9260,12 @@ function startImageAnnotation(node) {
   ensureImageInkDone();
   setEditorAnnotate(true);
 }
-function startPdfAnnotation(node) {
-  if (!MindMap.pdfAnnotationSurface(node) || bodyAnnotationNode === node) return;
+function startPdfAnnotation(node, page = MindMap.pdfAnnotationSurface(node)) {
+  if (!page || page.reader.inkPage === page) return;
   if (tiptapEditor || bodyAnnotationNode) closeTiptapEditor({ reflow: false });
   select(node);
+  page.reader.inkPage = page;
+  page.stage.classList.add('pdf-inking');
   beginBodyAnnotation(node);
   ensureImageInkDone();
   setEditorAnnotate(true);
@@ -10374,7 +10380,8 @@ function setEditorAnnotate(on) {
     inkOverlay.strokes = [];
     inkOverlay.history = null;
     if (!noteBodyInk) document.getElementById('imageInkDone')?.setAttribute('hidden', '');
-    if (!noteBodyInk || !editorMaximized) editBar.style.display = 'none';
+    if (MindMap.isPdfNode(endingBodyInk)) updateAdaptiveToolbar();
+    else if (!noteBodyInk || !editorMaximized) editBar.style.display = 'none';
   }
   syncInkOverlay();
   MindMap.updatePdfAnnotationControls(endingBodyInk || bodyAnnotationNode);
@@ -13682,7 +13689,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     annBar.classList.toggle('open', mode === 'annotate');
     if (mode !== 'annotate') penBar.classList.remove('open');
     const editBar = document.getElementById('editBar');
-    if (editBar) editBar.style.display = mode !== 'annotate' && (editingNode || editorMaximized) ? 'flex' : 'none';
+    const viewingPdf = MindMap.isPdfNode(selected) && !selected.rolledUp;
+    if (editBar) editBar.style.display = mode !== 'annotate' && (editingNode || editorMaximized || viewingPdf) ? 'flex' : 'none';
     const tbText = document.getElementById('tbText');
     if (tbText) tbText.style.display = (editingNode && editingNode.type !== 'board') ? 'inline-flex' : 'none';
   }
@@ -14138,6 +14146,11 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
     if (raw.side === 'left' || raw.side === 'right') layout.side = raw.side;
     if (raw.layoutMode === 'flow' || raw.layoutMode === 'absolute') layout.layoutMode = raw.layoutMode;
+    if (isMapRecord(raw.pdfPreview) && typeof raw.pdfPreview.open === 'boolean') {
+      layout.pdfPreview = { open: raw.pdfPreview.open,
+        page: Math.max(1, Math.floor(mapNumber(raw.pdfPreview.page, 1))),
+        offset: Math.max(0, Math.min(1, mapNumber(raw.pdfPreview.offset))) };
+    }
     for (const key of ['innerPanX', 'innerPanY']) {
       if (Number.isFinite(raw[key])) layout[key] = raw[key];
     }
@@ -15185,30 +15198,15 @@ function guardedObserver(name, callback, maxCalls = 50) {
     card.className = 'pdf-preview-card';
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = 'Preview PDF';
+    button.textContent = 'Preview first page';
     wireToolbarButton(button, () => {
-      if (useNativeJmmSave) {
-        if (pendingPdfPreview) return;
-        const request = ++pdfPreviewRequest;
-        pendingPdfPreview = { request, card, button, filename: file.name };
-        button.disabled = true;
-        button.textContent = 'Loading PDF preview…';
-        location.href = `mindnote:preview-pdf/${node.id}/${request}`;
-        setTimeout(() => MindMap.finishPdfPreview(request, null), 30000);
-      } else {
-        const bytes = attachmentFile(file).bytes;
-        const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-        const page = document.createElement('iframe');
-        page.title = file.name + ' preview';
-        page.src = url + '#toolbar=0&navpanes=0&view=FitH';
-        card.replaceChildren(page);
-        const observer = new MutationObserver(() => {
-          if (page.isConnected) return;
-          observer.disconnect();
-          URL.revokeObjectURL(url);
-        });
-        observer.observe(document.body, { subtree: true, childList: true });
-      }
+      if (pendingPdfPreview) return;
+      const request = ++pdfPreviewRequest;
+      pendingPdfPreview = { request, card, button, filename: file.name };
+      button.disabled = true;
+      button.textContent = 'Loading PDF preview…';
+      location.href = `mindnote:preview-pdf/${node.id}/${request}`;
+      setTimeout(() => MindMap.finishPdfPreview(request, null), 30000);
     });
     card.appendChild(button);
     return card;
@@ -15246,17 +15244,19 @@ function guardedObserver(name, callback, maxCalls = 50) {
   function isPdfNode(node) {
     return (node?._source?.attachment || node?.attachment)?.mimeType === 'application/pdf';
   }
-  let activePdfView = null;
+  const pdfViews = new Map();
+  const PDF_RENDER_WINDOW = 5;
   function pdfAnnotationSurface(node) {
-    const reader = activePdfView;
-    return reader && reader.node === node && reader.page && !reader.stage.hidden ? reader : null;
+    const reader = pdfViews.get(node);
+    const page = reader?.inkPage || reader?.pages[reader.page - 1];
+    return page?.width && page.stage.isConnected ? page : null;
   }
-  function pageInk(reader) {
-    return reader.owner.pdfInk?.[reader.page] || '';
+  function pageInk(page) {
+    return page.owner.pdfInk?.[page.page] || '';
   }
-  function renderPdfInk(reader) {
-    reader.stage.querySelector(':scope > svg.body-ink')?.remove();
-    const markup = pageInk(reader);
+  function renderPdfInk(page) {
+    page.stage.querySelector(':scope > svg.body-ink')?.remove();
+    const markup = pageInk(page);
     if (!markup) return;
     const template = document.createElement('template');
     template.innerHTML = markup;
@@ -15266,44 +15266,90 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const height = Number(svg.getAttribute('height'));
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     svg.setAttribute('preserveAspectRatio', 'none');
-    reader.stage.appendChild(svg);
+    page.stage.appendChild(svg);
   }
-  function pdfInkByPage(reader, markup) {
-    const pages = { ...reader.owner.pdfInk };
-    if (markup) pages[reader.page] = markup;
-    else delete pages[reader.page];
+  function pdfInkByPage(page, markup) {
+    const pages = { ...page.owner.pdfInk };
+    if (markup) pages[page.page] = markup;
+    else delete pages[page.page];
     return Object.keys(pages).length ? pages : undefined;
   }
-  function pdfInkDraft(reader) {
-    return inkToSvg(inkOverlay.strokes, reader.width, reader.height, 'body-ink');
+  function pdfInkDraft(page) {
+    return inkToSvg(inkOverlay.strokes, page.width, page.height, 'body-ink');
   }
-  function commitPdfInk(reader) {
-    const before = pageInk(reader);
-    const after = sanitizePdfInk({ [reader.page]: pdfInkDraft(reader) })?.[reader.page] || '';
+  function commitPdfInk(page) {
+    const before = pageInk(page);
+    const after = sanitizePdfInk({ [page.page]: pdfInkDraft(page) })?.[page.page] || '';
     if (before === after) return;
-    const page = reader.page;
-    const owner = reader.owner;
     const apply = markup => {
-      owner.pdfInk = pdfInkByPage({ owner, page }, markup);
-      const displayed = activePdfView;
-      if (displayed?.owner === owner && displayed.page === page) renderPdfInk(displayed);
+      page.owner.pdfInk = pdfInkByPage(page, markup);
+      for (const reader of pdfViews.values()) {
+        const displayed = reader.owner === page.owner && reader.pages[page.page - 1];
+        if (displayed) renderPdfInk(displayed);
+      }
       markMapDirty();
     };
     apply(after);
     pushHistory({ undo: () => apply(before), redo: () => apply(after) });
   }
 
-  function closePdfViewer(node) {
-    const reader = activePdfView;
-    if (!reader || (node && reader.node !== node)) return;
-    if (bodyAnnotationNode === reader.node) setEditorAnnotate(false);
-    activePdfView = null;
-    reader.observer.disconnect();
-    reader.render?.cancel();
+  function pdfScrollPage(reader, y) {
+    let low = 0;
+    let high = reader.pages.length - 1;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (reader.pages[middle].stage.getBoundingClientRect().bottom <= y + 1) low = middle + 1;
+      else high = middle;
+    }
+    return reader.pages[low];
+  }
+
+  function pdfReadingAnchor(reader) {
+    const top = reader.tools.getBoundingClientRect().bottom;
+    const page = pdfScrollPage(reader, top);
+    const rect = page.stage.getBoundingClientRect();
+    return { page, offset: (top - rect.top) / (rect.height || 1) };
+  }
+
+  function rememberPdfPosition(reader, { page, offset }) {
+    const old = reader.node.pdfPreview;
+    offset = Math.max(0, Math.min(1, offset));
+    if (!old?.open || old.page !== page.page || Math.abs(offset - old.offset) > 0.001) {
+      reader.node.pdfPreview = { open: true, page: page.page, offset };
+      queueJmmLayoutSave();
+    }
+  }
+
+  function releasePdfPage(page) {
+    page.wanted = false;
+    page.render?.cancel();
+    if (!page.canvas) return;
+    page.canvas.remove();
+    page.canvas.width = page.canvas.height = 0;
+    page.canvas = null;
+  }
+
+  function closePdfViewer(node, { keepPreview = false } = {}) {
+    const reader = pdfViews.get(node);
+    if (!reader) return;
+    if (bodyAnnotationNode === node) setEditorAnnotate(false);
+    if (!keepPreview) node.pdfPreview = { open: false };
+    else if (reader.pages.length && !reader.initializing && reader.body.clientHeight) {
+      rememberPdfPosition(reader, pdfReadingAnchor(reader));
+    }
+    pdfViews.delete(node);
+    reader.visibility.disconnect();
+    reader.connection.disconnect();
+    reader.resize.disconnect();
+    reader.body.removeEventListener('scroll', reader.onScroll);
+    cancelAnimationFrame(reader.frame);
+    for (const page of reader.resident) releasePdfPage(page);
     reader.loading?.destroy().catch(console.error);
     reader.view.remove();
     reader.attachment.classList.remove('pdf-view-open');
+    reader.body.classList.remove('pdf-scroll');
     reader.body.scrollTop = 0;
+    queueJmmLayoutSave();
   }
 
   function pdfViewButton(label, action, shortLabel = label) {
@@ -15316,129 +15362,238 @@ function guardedObserver(name, callback, maxCalls = 50) {
   }
 
   function updatePdfControls(reader) {
-    const count = reader.document?.numPages || 0;
-    reader.previous.disabled = reader.busy || reader.page <= 1;
-    reader.next.disabled = reader.busy || reader.page >= count;
-    reader.annotate.disabled = reader.busy || !reader.page;
-    reader.annotate.textContent = bodyAnnotationNode === reader.node ? 'Done annotating' : 'Annotate PDF';
-    reader.annotate.setAttribute('aria-label', reader.annotate.textContent);
-    reader.position.textContent = reader.page ? `${reader.page} / ${count}` : '';
+    const count = reader.pages.length;
+    reader.previous.disabled = reader.page <= 1;
+    reader.next.disabled = reader.page >= count;
+    reader.position.textContent = count ? `${reader.page} / ${count}` : '';
   }
 
-  async function showPdfPage(reader, number) {
-    if (activePdfView !== reader || !reader.document || reader.busy || number < 1 || number > reader.document.numPages) return false;
-    if (bodyAnnotationNode === reader.node) closeTiptapEditor({ reflow: false });
-    reader.busy = true;
-    reader.status.textContent = 'Loading page…';
+  function renderPdfPage(page) {
+    if (!page) return Promise.resolve(false);
+    const reader = page.reader;
+    page.wanted = true;
+    reader.resident.add(page);
+    if (page.canvas) return Promise.resolve(true);
+    if (page.pending) return page.pending;
+    page.pending = (async () => {
+      let documentPage;
+      try {
+        documentPage = await reader.document.getPage(page.page);
+        if (!page.wanted || pdfViews.get(reader.node) !== reader) return false;
+        const size = documentPage.getViewport({ scale: 1 });
+        const anchor = reader.initializing ? null : pdfReadingAnchor(reader);
+        page.width = size.width;
+        page.height = size.height;
+        page.stage.style.aspectRatio = `${size.width} / ${size.height}`;
+        if (anchor) positionPdfScroll(reader, anchor.page, anchor.offset);
+        const viewport = documentPage.getViewport({ scale: 1600 / Math.max(size.width, size.height) });
+        const visual = document.createElement('canvas');
+        visual.className = 'pdf-page-image';
+        visual.width = Math.max(1, Math.round(viewport.width));
+        visual.height = Math.max(1, Math.round(viewport.height));
+        visual.setAttribute('role', 'img');
+        visual.setAttribute('aria-label', `Page ${page.page} of ${reader.document.numPages} in ${reader.file.name}`);
+        page.render = documentPage.render({ canvas: visual, viewport });
+        await page.render.promise;
+        if (!page.wanted || pdfViews.get(reader.node) !== reader) return false;
+        page.canvas = visual;
+        page.stage.prepend(visual);
+        return true;
+      } catch (error) {
+        if (page.wanted && pdfViews.get(reader.node) === reader) {
+          if (error.name === 'RenderingCancelledException') schedulePdfViewport(reader);
+          else reader.status.textContent = 'Could not display this PDF page.';
+        }
+        return false;
+      } finally {
+        page.render = null;
+        page.pending = null;
+        documentPage?.cleanup();
+      }
+    })();
+    return page.pending;
+  }
+
+  function showPdfViewport(reader) {
+    reader.frame = 0;
+    if (pdfViews.get(reader.node) !== reader || reader.initializing || !reader.visible || !reader.pages.length) return;
+    const bodyRect = reader.body.getBoundingClientRect();
+    const anchor = pdfReadingAnchor(reader);
+    const first = anchor.page;
+    const last = pdfScrollPage(reader, bodyRect.bottom);
+    const atEnd = reader.body.scrollTop > 0 && reader.body.scrollHeight - reader.body.clientHeight - reader.body.scrollTop <= 1;
+    reader.page = atEnd ? last.page : first.page;
+    rememberPdfPosition(reader, anchor);
     updatePdfControls(reader);
-    let page;
-    try {
-      page = await reader.document.getPage(number);
-      if (activePdfView !== reader) return false;
-      const size = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: 1600 / Math.max(size.width, size.height) });
-      const visual = document.createElement('canvas');
-      visual.className = 'pdf-page-image';
-      visual.width = Math.max(1, Math.round(viewport.width));
-      visual.height = Math.max(1, Math.round(viewport.height));
-      visual.setAttribute('role', 'img');
-      visual.setAttribute('aria-label', `Page ${number} of ${reader.document.numPages} in ${reader.file.name}`);
-      reader.render = page.render({ canvas: visual, viewport });
-      await reader.render.promise;
-      if (activePdfView !== reader) return false;
-      reader.page = number;
-      reader.width = size.width;
-      reader.height = size.height;
-      reader.stage.style.aspectRatio = size.width + ' / ' + size.height;
-      reader.stage.replaceChildren(visual);
-      reader.stage.hidden = false;
-      reader.body.scrollTop = 0;
-      reader.status.textContent = '';
-      renderPdfInk(reader);
-      return true;
-    } catch (error) {
-      if (activePdfView === reader) reader.status.textContent = 'Could not display this PDF page.';
-      return false;
-    } finally {
-      reader.render = null;
-      reader.busy = false;
-      if (activePdfView === reader) {
-        page?.cleanup();
-        updatePdfControls(reader);
+    const lower = Math.max(0, first.page - 2);
+    const upper = Math.min(reader.pages.length, last.page + 1, lower + PDF_RENDER_WINDOW);
+    const nearby = new Set(reader.pages.slice(lower, upper));
+    if (reader.inkPage) nearby.add(reader.inkPage);
+    for (const page of reader.resident) {
+      if (!nearby.has(page)) {
+        releasePdfPage(page);
+        reader.resident.delete(page);
       }
     }
+    for (const page of nearby) renderPdfPage(page);
   }
 
-  async function openPdfViewer(node) {
+  function schedulePdfViewport(reader) {
+    if (!reader.frame) reader.frame = requestAnimationFrame(() => showPdfViewport(reader));
+  }
+
+  function positionPdfScroll(reader, page, offset) {
+    const stage = page.stage.getBoundingClientRect();
+    const top = reader.tools.getBoundingClientRect().bottom;
+    const scale = reader.body.getBoundingClientRect().height / reader.body.offsetHeight || 1;
+    reader.body.scrollTop += (stage.top - top + stage.height * offset) / scale;
+  }
+
+  function scrollPdfTo(reader, page, offset = 0) {
+    positionPdfScroll(reader, page, offset);
+    reader.page = page.page;
+    updatePdfControls(reader);
+    schedulePdfViewport(reader);
+  }
+
+  function goToPdfPage(reader, number) {
+    const page = reader.pages[number - 1];
+    if (!page) return;
+    if (bodyAnnotationNode === reader.node) closeTiptapEditor({ reflow: false });
+    scrollPdfTo(reader, page);
+    renderPdfPage(page);
+  }
+
+  function startPdfReader(reader) {
+    reader.ready ??= (async () => {
+      try {
+        const { api, PdfAssets } = await loadPdfRenderer();
+        if (pdfViews.get(reader.node) !== reader) return false;
+        reader.loading = api.getDocument({
+          data: attachmentFile(reader.file).bytes, BinaryDataFactory: PdfAssets, useWorkerFetch: false,
+          disableWorkerRendering: true, enableXfa: false, maxImageSize: 32000000, canvasMaxAreaInBytes: 128000000
+        });
+        reader.document = await reader.loading.promise;
+        const saved = reader.node.pdfPreview;
+        const number = Math.min(reader.document.numPages, Math.max(1, saved?.page || 1));
+        const first = await reader.document.getPage(number);
+        if (pdfViews.get(reader.node) !== reader) return false;
+        const size = first.getViewport({ scale: 1 });
+        const slots = document.createDocumentFragment();
+        for (let index = 1; index <= reader.document.numPages; index++) {
+          const stage = document.createElement('div');
+          stage.className = 'pdf-page';
+          stage.style.aspectRatio = `${size.width} / ${size.height}`;
+          const page = { owner: reader.owner, reader, page: index, stage };
+          reader.pages.push(page);
+          slots.appendChild(stage);
+          if (pageInk(page)) renderPdfInk(page);
+        }
+        reader.pageHost.appendChild(slots);
+        const page = reader.pages[number - 1];
+        const [ready] = await Promise.all([
+          renderPdfPage(page), renderPdfPage(reader.pages[number - 2]),
+          waitForTransitions(reader.body.parentElement, ['height', 'max-height'])
+        ]);
+        if (pdfViews.get(reader.node) !== reader) return false;
+        reader.initializing = false;
+        if (ready) reader.status.textContent = '';
+        scrollPdfTo(reader, page, saved?.offset);
+        return ready;
+      } catch {
+        if (pdfViews.get(reader.node) === reader) {
+          reader.status.textContent = 'Could not open this PDF. Use Open attachment from the file menu.';
+          if (useNativeJmmSave) reader.view.appendChild(pdfPreviewCard(reader.owner, reader.file));
+        }
+        return false;
+      }
+    })();
+    return reader.ready;
+  }
+
+  async function openPdfViewer(node, { focus = true } = {}) {
     if (!isPdfNode(node) || !node.el.isConnected) return false;
-    if (activePdfView?.node === node) return activePdfView.ready;
-    if (tiptapEditor || bodyAnnotationNode) closeTiptapEditor({ reflow: false });
-    closePdfViewer();
+    if (focus && (tiptapEditor || (bodyAnnotationNode && bodyAnnotationNode !== node))) {
+      closeTiptapEditor({ reflow: false });
+    }
     if (node.rolledUp) {
       node.setRolled(false, { animate: false });
       layoutPreservingNode(node);
     }
-    selectAndPan(node);
+    if (focus) selectAndPan(node);
+    const existing = pdfViews.get(node);
+    if (existing) {
+      if (!focus) return false;
+      await startPdfReader(existing);
+      return renderPdfPage(existing.pages[existing.page - 1]);
+    }
     const owner = node._source?.attachment ? node._source : node;
     const file = owner.attachment;
     const body = node.el.querySelector(':scope > .body > .body-content');
-    if (!body.querySelector(':scope > .note-attachment')) renderAttachment(node, body);
     const attachment = body.querySelector(':scope > .note-attachment');
+    if (!attachment) return false;
+    node.pdfPreview = { ...node.pdfPreview, open: true };
+    queueJmmLayoutSave();
     const view = document.createElement('section');
     view.className = 'pdf-view';
+    view.tabIndex = 0;
     view.setAttribute('aria-label', file.name);
     view.addEventListener('keydown', event => {
       if (event.key !== 'Escape') event.stopPropagation();
     });
     const tools = document.createElement('div');
     tools.className = 'pdf-view-tools';
-    const stage = document.createElement('div');
-    stage.className = 'pdf-page';
-    stage.hidden = true;
+    const pageHost = document.createElement('div');
+    pageHost.className = 'pdf-pages';
     const position = document.createElement('span');
     position.setAttribute('aria-live', 'polite');
     const status = document.createElement('p');
     status.className = 'pdf-view-status';
     status.setAttribute('role', 'status');
     status.textContent = 'Opening PDF…';
-    const reader = { node, owner, file, attachment, body, view, stage, position, status, page: 0, busy: true };
-    reader.previous = pdfViewButton('Previous PDF page', () => showPdfPage(reader, reader.page - 1), '‹');
-    reader.next = pdfViewButton('Next PDF page', () => showPdfPage(reader, reader.page + 1), '›');
-    reader.annotate = pdfViewButton('Annotate PDF', () => {
-      if (!pdfAnnotationSurface(node)) return;
-      if (bodyAnnotationNode === node) closeTiptapEditor({ reflow: false });
-      else startPdfAnnotation(node);
-      updatePdfControls(reader);
-    });
+    const reader = { node, owner, file, attachment, body, view, tools, pageHost, position, status,
+      page: 1, pages: [], resident: new Set(), visible: false, initializing: true };
+    reader.previous = pdfViewButton('Previous PDF page', () => goToPdfPage(reader, reader.page - 1), '‹');
+    reader.next = pdfViewButton('Next PDF page', () => goToPdfPage(reader, reader.page + 1), '›');
     const close = pdfViewButton('Close PDF view', () => closePdfViewer(node), 'Close');
-    tools.append(reader.previous, position, reader.next, reader.annotate, close);
-    view.append(tools, status, stage);
+    tools.append(reader.previous, position, reader.next, close);
+    view.append(tools, status, pageHost);
     attachment.appendChild(view);
     attachment.classList.add('pdf-view-open');
-    reader.observer = new MutationObserver(() => {
-      if (!view.isConnected && activePdfView === reader) closePdfViewer();
-    });
-    reader.observer.observe(document.body, { childList: true, subtree: true });
-    activePdfView = reader;
-    updatePdfControls(reader);
-    reader.ready = (async () => {
-      try {
-        const { api, PdfAssets } = await loadPdfRenderer();
-        if (activePdfView !== reader) return false;
-        reader.loading = api.getDocument({
-          data: attachmentFile(file).bytes, BinaryDataFactory: PdfAssets, useWorkerFetch: false,
-          disableWorkerRendering: true, enableXfa: false, maxImageSize: 32000000, canvasMaxAreaInBytes: 128000000
-        });
-        reader.document = await reader.loading.promise;
-        if (activePdfView !== reader) return false;
-        reader.busy = false;
-        return showPdfPage(reader, 1);
-      } catch {
-        if (activePdfView === reader) status.textContent = 'Could not open this PDF. Try Open attachment from the file menu.';
-        return false;
+    body.classList.add('pdf-scroll');
+    reader.onScroll = () => schedulePdfViewport(reader);
+    body.addEventListener('scroll', reader.onScroll, { passive: true });
+    reader.resize = new ResizeObserver(reader.onScroll);
+    reader.resize.observe(body);
+    reader.visibility = new IntersectionObserver(([entry]) => {
+      if (pdfViews.get(node) !== reader) return;
+      reader.visible = entry.isIntersecting;
+      if (reader.visible) {
+        startPdfReader(reader);
+        schedulePdfViewport(reader);
+      } else {
+        for (const page of reader.resident) if (page !== reader.inkPage) {
+          releasePdfPage(page);
+          reader.resident.delete(page);
+        }
       }
-    })();
-    return reader.ready;
+    });
+    reader.visibility.observe(view);
+    reader.connection = new MutationObserver(() => {
+      if (!view.isConnected && pdfViews.get(node) === reader) closePdfViewer(node, { keepPreview: true });
+    });
+    reader.connection.observe(document.body, { childList: true, subtree: true });
+    pageHost.addEventListener('pointerdown', event => {
+      if (bodyAnnotationNode !== node || !event.isPrimary || event.button !== 0) return;
+      const stage = event.target.closest('.pdf-page');
+      const page = reader.pages.find(page => page.stage === stage);
+      if (!page?.width || page === reader.inkPage) return;
+      startPdfAnnotation(node, page);
+      onOverlayDown(event);
+    });
+    pdfViews.set(node, reader);
+    updatePdfControls(reader);
+    return focus ? startPdfReader(reader) : false;
   }
 
   window.MindMap.isPdfNode = isPdfNode;
@@ -15446,13 +15601,16 @@ function guardedObserver(name, callback, maxCalls = 50) {
   window.MindMap.closePdfViewer = closePdfViewer;
   window.MindMap.pdfAnnotationSurface = pdfAnnotationSurface;
   window.MindMap.readPdfInk = node => {
-    const reader = pdfAnnotationSurface(node);
-    return reader ? pageInk(reader) : '';
+    const page = pdfAnnotationSurface(node);
+    return page ? pageInk(page) : '';
   };
   window.MindMap.commitPdfInk = commitPdfInk;
   window.MindMap.updatePdfAnnotationControls = node => {
-    const reader = pdfAnnotationSurface(node);
-    if (reader) updatePdfControls(reader);
+    const reader = pdfViews.get(node);
+    if (reader?.inkPage && bodyAnnotationNode !== node) {
+      reader.inkPage.stage.classList.remove('pdf-inking');
+      reader.inkPage = null;
+    }
   };
 
   function sanitizePdfInk(raw) {
@@ -15567,9 +15725,11 @@ function guardedObserver(name, callback, maxCalls = 50) {
   window.MindMap.saveImageNodePdf = saveImageNodePdf;
 
   function renderAttachment(node, body) {
-    closePdfViewer(node);
     const owner = node._source?.attachment ? node._source : node;
     const file = owner.attachment;
+    const reader = pdfViews.get(node);
+    if (reader?.file === file && reader.body === body && reader.view.isConnected) return;
+    closePdfViewer(node, { keepPreview: isPdfNode(node) });
     const section = document.createElement('div');
     section.className = 'note-attachment';
     if (JMM_IMAGE_MIME.test(file.mimeType)) {
@@ -15590,10 +15750,13 @@ function guardedObserver(name, callback, maxCalls = 50) {
       filename.textContent = file.name;
       section.append(filename, attachmentActions(owner, file));
       if (file.mimeType === 'application/pdf') {
-        section.append(pdfViewButton('View PDF', () => openPdfViewer(node)), pdfPreviewCard(owner, file));
+        section.append(pdfViewButton('View PDF', () => openPdfViewer(node), 'Preview PDF'));
       }
     }
     body.replaceChildren(section);
+    if (file.mimeType === 'application/pdf' && !node.rolledUp && (node.pdfPreview?.open ?? !!owner.pdfInk)) {
+      openPdfViewer(node, { focus: false });
+    }
     if (JMM_IMAGE_MIME.test(file.mimeType)) {
       const ink = imageNodeInk(owner);
       if (ink) {
