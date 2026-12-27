@@ -1217,15 +1217,18 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .style-menu .color-row { display: flex; gap: 6px; justify-content: center; padding: 4px 0; }
   .style-menu .color-row div { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #ddd; cursor: pointer; }
   .style-menu .color-row div.active { border-color: #1e88e5; box-shadow: 0 0 0 2px #1e88e5; }
-  #hiContainer { box-sizing: border-box; width: min(280px, calc(100vw - 8px)); padding: 10px; gap: 10px; font-size: 13px; }
+  #hiContainer { box-sizing: border-box; width: min(280px, calc(100vw - 8px)); max-height: calc(100dvh - 16px); overflow-y: auto; touch-action: pan-y; padding: 9px; gap: 8px; font-size: 13px; }
   .highlighter-color { display: flex; align-items: center; gap: 8px; align-self: flex-start; min-height: 32px; border: 1px solid #b9c4ce; border-radius: 6px; padding: 0 8px; color: #1d3448; background: #fff; cursor: pointer; }
   .highlighter-color-chip { width: 14px; height: 14px; border: 1px solid #9daebc; border-radius: 50%; }
   .highlighter-palette { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 5px; justify-items: center; }
   .highlighter-palette .palette-swatch { box-sizing: border-box; width: min(100%, 26px); height: auto; aspect-ratio: 1; border-radius: 50%; padding: 0; }
-  .highlighter-preview { display: block; border: 1px solid #dadfe5; border-radius: 6px; background: #fafbfc; }
+  .highlighter-preview { display: block; flex-shrink: 0; border: 1px solid #dadfe5; border-radius: 6px; background: #fafbfc; }
   .highlighter-slider { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 8px; }
-  .highlighter-slider label { grid-column: span 2; }
-  .highlighter-slider output { color: #4a5e71; font-variant-numeric: tabular-nums; }
+  .highlighter-slider-header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+  .highlighter-presets { display: flex; gap: 4px; }
+  .highlighter-presets button { min-height: 30px; padding: 0 6px; border: 1px solid #c4ced7; border-radius: 5px; background: #fff; color: #1d3448; font: inherit; white-space: nowrap; cursor: pointer; }
+  .highlighter-presets button[aria-pressed="true"] { border-color: #1e6b9f; background: #e3f2fd; }
+  .highlighter-slider output { margin-inline-start: auto; color: #4a5e71; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .highlighter-slider input { box-sizing: border-box; width: 100%; min-height: 28px; margin: 0; accent-color: #1e6b9f; }
   .edit-bar button svg { stroke: #333 !important; }
   .edit-bar select, .edit-bar input[type=color] { height: 28px; background: #fff; color: #333; border: 1px solid #ccc; border-radius: 4px; }
@@ -17497,12 +17500,24 @@ function guardedObserver(name, callback, maxCalls = 50) {
       <path d="M35 43C66 43 76 27 106 27S145 48 176 48S202 37 215 31" fill="none" stroke-linecap="round"/>
     </svg>
     <div class="highlighter-slider">
-      <label for="highlighterThickness">Thickness</label><output for="highlighterThickness"></output>
+      <div class="highlighter-slider-header">
+        <label for="highlighterThickness">Thickness</label>
+        <div id="highlighterThicknessPresets" class="highlighter-presets" role="group" aria-label="Thickness presets">
+          <button type="button" value="8">8 px</button><button type="button" value="14">14 px</button><button type="button" value="24">24 px</button>
+        </div>
+        <output for="highlighterThickness"></output>
+      </div>
       <span aria-hidden="true">−</span><input id="highlighterThickness" type="range" min="2" max="48" step="1">
       <span aria-hidden="true">+</span>
     </div>
     <div class="highlighter-slider">
-      <label for="highlighterOpacity">Opacity</label><output for="highlighterOpacity"></output>
+      <div class="highlighter-slider-header">
+        <label for="highlighterOpacity">Opacity</label>
+        <div id="highlighterOpacityPresets" class="highlighter-presets" role="group" aria-label="Opacity presets">
+          <button type="button" value="10">10%</button><button type="button" value="20">20%</button><button type="button" value="40">40%</button>
+        </div>
+        <output for="highlighterOpacity"></output>
+      </div>
       <span aria-hidden="true">−</span><input id="highlighterOpacity" type="range" min="0" max="100" step="1">
       <span aria-hidden="true">+</span>
     </div>`;
@@ -17513,6 +17528,12 @@ function guardedObserver(name, callback, maxCalls = 50) {
   const hiPreview = hiContainer.querySelector('.highlighter-preview path:last-child');
   const hiThickness = hiContainer.querySelector('#highlighterThickness');
   const hiOpacity = hiContainer.querySelector('#highlighterOpacity');
+  const hiThicknessPresets = hiContainer.querySelectorAll('#highlighterThicknessPresets button');
+  const hiOpacityPresets = hiContainer.querySelectorAll('#highlighterOpacityPresets button');
+  const hiSliders = [
+    [hiThickness, hiThicknessPresets, value => { window._highlighterWidth = value; }],
+    [hiOpacity, hiOpacityPresets, value => { window._highlighterOpacity = value / 100; }]
+  ];
   const hiThicknessReadout = hiContainer.querySelector('output[for="highlighterThickness"]');
   const hiOpacityReadout = hiContainer.querySelector('output[for="highlighterOpacity"]');
   function updateHighlighterControls() {
@@ -17530,6 +17551,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
     hiColorChip.classList.toggle('active', !hiPalette.querySelector('[aria-pressed="true"]'));
     hiThickness.value = width;
     hiOpacity.value = Math.round(opacity * 100);
+    for (const [slider, buttons] of hiSliders) {
+      for (const button of buttons) button.setAttribute('aria-pressed', String(button.value === slider.value));
+    }
     hiThicknessReadout.value = hiThickness.value + ' px';
     hiOpacityReadout.value = hiOpacity.value + '%';
     hiThickness.setAttribute('aria-valuetext', hiThicknessReadout.value);
@@ -17550,8 +17574,11 @@ function guardedObserver(name, callback, maxCalls = 50) {
     hiPalette.appendChild(swatch);
   });
   wireToolbarButton(hiColorButton, () => showColorPicker(hiColorButton, annotationColor('highlighter'), pickHighlighterColor));
-  hiThickness.oninput = () => { window._highlighterWidth = hiThickness.valueAsNumber; updateHighlighterControls(); };
-  hiOpacity.oninput = () => { window._highlighterOpacity = hiOpacity.valueAsNumber / 100; updateHighlighterControls(); };
+  for (const [slider, buttons, setValue] of hiSliders) {
+    const update = value => { setValue(value); updateHighlighterControls(); };
+    slider.oninput = () => update(slider.valueAsNumber);
+    for (const button of buttons) wireToolbarButton(button, () => update(Number(button.value)));
+  }
   if (penContainer) {
     const colorSeg = penContainer.querySelector('.color-row');
     penContainer.querySelectorAll('[data-style]').forEach(btn => wireToolbarButton(btn, () => {

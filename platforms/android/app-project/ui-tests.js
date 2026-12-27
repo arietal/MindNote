@@ -566,12 +566,16 @@ async function run() {
       const settings = preview.getByRole('group', { name: 'Highlighter settings' });
       const width = settings.getByRole('slider', { name: 'Thickness' });
       const opacity = settings.getByRole('slider', { name: 'Opacity' });
+      const thicknessPresets = settings.getByRole('group', { name: 'Thickness presets' });
+      const opacityPresets = settings.getByRole('group', { name: 'Opacity presets' });
       const sample = settings.getByRole('img', { name: 'Highlighter stroke preview' }).locator('path').last();
       const style = () => sample.evaluate(el => ['stroke-width', 'stroke-opacity', 'stroke'].map(key => el.getAttribute(key)));
       await hi.tap();
       assert.equal(await settings.getByRole('button', { name: 'Highlighter color #fdd835' }).isVisible(), true);
       assert.equal(await settings.getByRole('button', { name: '#fdd835', exact: true }).getAttribute('aria-pressed'), 'true');
       assert.deepEqual(await style(), ['14', '0.2', '#fdd835']);
+      assert.equal(await thicknessPresets.getByRole('button', { pressed: true }).textContent(), '14 px');
+      assert.equal(await opacityPresets.getByRole('button', { pressed: true }).textContent(), '20%');
       await hi.tap();
       await draw(40);
       await hi.tap();
@@ -582,8 +586,24 @@ async function run() {
       await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...thumb, x: thumb.x + slider.width * 0.33 }] });
       await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       assert.ok(Number(await width.inputValue()) > 14);
+      for (const [presets, slider, values, unit, attribute, factor] of [
+        [thicknessPresets, width, [8, 14, 24], ' px', 'stroke-width', 1],
+        [opacityPresets, opacity, [10, 20, 40], '%', 'stroke-opacity', 100]
+      ]) {
+        for (const value of values) {
+          const button = presets.getByRole('button', { name: value + unit, exact: true });
+          await button.tap();
+          assert.equal(await slider.inputValue(), String(value));
+          assert.equal(await sample.getAttribute(attribute), String(value / factor));
+          assert.equal(await presets.getByRole('button', { pressed: true }).textContent(), value + unit);
+        }
+      }
+      await width.fill('19');
+      assert.equal(await thicknessPresets.getByRole('button', { pressed: true }).count(), 0);
       await width.fill('24');
+      assert.equal(await thicknessPresets.getByRole('button', { pressed: true }).textContent(), '24 px');
       await opacity.fill('42');
+      assert.equal(await opacityPresets.getByRole('button', { pressed: true }).count(), 0);
       await settings.getByRole('button', { name: 'Highlighter color #fdd835' }).tap();
       await preview.getByRole('dialog', { name: 'Choose color' }).getByRole('button', { name: '#e3f2fd', exact: true }).tap();
       assert.deepEqual(await style(), ['24', '0.42', '#e3f2fd']);
