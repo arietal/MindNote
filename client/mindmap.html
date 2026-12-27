@@ -1054,7 +1054,9 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node.title-hidden.rolled.selected > .compact-note { padding-inline-end: 65px; outline: 2px solid #777; }
   .compact-note > span { display: block; line-height: 1.4; max-height: 2.1em; overflow: hidden; overflow-wrap: anywhere; }
   .document-object-space { flex: none; pointer-events: none; }
+  .attachment-branch-space { position: absolute; top: 0; left: 0; pointer-events: none; }
   .body-canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: auto; z-index: 1; }
+  .body-content:is(.image-scroll, .pdf-scroll) ~ .body-canvas { overflow: visible; }
   .node.shape-sharp:not(.rolled) .titlebar { border-radius: 4px 4px 0 0; }
   .node.shape-ellipse:not(.rolled) .titlebar { border-radius: 50% 50% 0 0; }
   .node.shape-unframed:not(.rolled) .titlebar { border-radius: 0; border-bottom: none; }
@@ -3281,7 +3283,8 @@ function updateNodeAppearance(n) {
   }
 }
 function bodyHasContent(n) {
-  if (n.bodyType === 'canvas' || n.titleHidden || n.attachment || n._source?.attachment || n.children?.some(child => child._inBody)) return true;
+  if (n.bodyType === 'canvas' || n.titleHidden || n.attachment || n._source?.attachment
+      || n.children?.some(child => child._inBody && !sharesParentCanvas(child, n))) return true;
   const h = (n.bodyHtml || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, '').trim();
   const hasText = h.length > 0 || /<table|<img|<ul|<ol/i.test(n.bodyHtml || '');
   const hasInk = /<svg|class="[^"]*ink/i.test(n.bodyHtml || '');
@@ -5834,6 +5837,7 @@ function drawBodyEdges() {
     svg.innerHTML = '';
     const nodesIn = nodes.filter(node => node.el.parentElement === canvasLayer && node.el.style.display !== 'none'
       && !node.el.hasAttribute('data-outside-attachment'));
+    updateAttachmentScrollBounds(canvasLayer, nodesIn);
     nodesIn.forEach(n => {
       if (!n.parent || !n.parent._inBody) return;
       const p = n.parent;
@@ -10766,7 +10770,7 @@ function ensureBodyCanvas(bodyEl) {
   if (!canvasLayer) {
     canvasLayer = document.createElement('div');
     canvasLayer.className = 'body-canvas';
-    canvasLayer.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;pointer-events:none;z-index:1;';
+    canvasLayer.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:1;';
     bodyEl.appendChild(canvasLayer);
     const host = bodyEl.querySelector(':scope > .body-content');
     if (host) new ResizeObserver(() => {
@@ -10882,6 +10886,30 @@ function syncAttachmentNodes(host) {
   if (layer) positionDocumentBodyCanvas(layer, host);
 }
 
+function updateAttachmentScrollBounds(layer, branchNodes) {
+  const host = layer.parentElement.querySelector(':scope > .body-content:is(.image-scroll, .pdf-scroll)');
+  if (!host) return;
+  let space = host.querySelector(':scope > .attachment-branch-space');
+  if (!branchNodes.length) {
+    space?.remove();
+    return;
+  }
+  if (!space) {
+    space = document.createElement('div');
+    space.className = 'attachment-branch-space';
+    space.setAttribute('aria-hidden', 'true');
+    host.appendChild(space);
+  }
+  // Extend the scroll range for the branch and its selection controls without resizing the preview.
+  let right = 0, bottom = 0;
+  for (const node of branchNodes) {
+    right = Math.max(right, node.x + layoutNodeWidth(node) + 34);
+    bottom = Math.max(bottom, node.y + nodeH(node) + 30);
+  }
+  space.style.width = Math.ceil(right) + 'px';
+  space.style.height = Math.ceil(bottom) + 'px';
+}
+
 function resizeViewportBounds(scrollport, containingBody) {
   const rect = scrollport.getBoundingClientRect();
   const [scaleX, scaleY] = inkHostScale(scrollport, rect);
@@ -10934,10 +10962,16 @@ function revealBodyNode(node) {
   const scale = viewport.width / host.offsetWidth;
   if (!scale) return;
   const rect = title.getBoundingClientRect();
-  const controls = [node.el.querySelector(':scope > .fold'), title.querySelector('.dots'), title.querySelector('.rollup')]
+  const buttons = selected === node && host.matches('.image-scroll, .pdf-scroll')
+    ? ['btnAddChild', 'btnAddSibling'] : [];
+  if (buttons.length) updateNodeButtons();
+  const controls = [node.el.querySelector(':scope > .fold'), title.querySelector('.dots'), title.querySelector('.rollup'),
+    ...buttons.map(id => document.getElementById(id))]
     .map(control => control?.getBoundingClientRect()).filter(control => control?.width && control.height);
   const dx = panDistance(rect.left, rect.right, viewport.left, viewport.left + host.clientWidth * scale, controls, 'left', 'right');
-  const dy = panDistance(rect.top, rect.bottom, viewport.top, viewport.top + host.clientHeight * scale, controls, 'top', 'bottom');
+  const toolsBottom = host.querySelector('.pdf-view-tools')?.getBoundingClientRect().bottom ?? viewport.top;
+  const dy = panDistance(rect.top, rect.bottom, Math.max(viewport.top, toolsBottom),
+    viewport.top + host.clientHeight * scale, controls, 'top', 'bottom');
   if (!dx && !dy) return;
   if (body.classList.contains('canvas-viewport')) {
     const owner = layoutRootFor(node)?.parent;
@@ -15675,6 +15709,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     reader.view.remove();
     reader.attachment.classList.remove('pdf-view-open');
     reader.body.classList.remove('pdf-scroll');
+    reader.body.querySelector(':scope > .attachment-branch-space')?.remove();
     reader.body.style.removeProperty('--attachment-zoom');
     reader.body.scrollLeft = 0;
     reader.body.scrollTop = 0;

@@ -4630,6 +4630,76 @@ async function run() {
     }
   });
 
+  test('attachment branches with empty bodies stay lipless and reachable in the scrolled preview', async () => {
+    for (const pdf of [false, true]) {
+      const preview = await browser.newPage({ viewport: { width: 393, height: 760 }, isMobile: true, hasTouch: true });
+      preview.setDefaultTimeout(10000);
+      try {
+        await preview.goto(MAP_URL);
+        await preview.waitForFunction(() => initComplete);
+        await preview.evaluate(pdfBytes => {
+          const image = document.createElement('canvas');
+          image.width = 240;
+          image.height = 1600;
+          const attachment = pdfBytes ? { name: 'Targets.pdf', mimeType: 'application/pdf', content: pdfBytes }
+            : { name: 'Targets.png', mimeType: 'image/png', content: image.toDataURL().split(',')[1] };
+          loadJsonData({ schemaVersion: 2, nodes: [
+            { id: 2560, titleHtml: 'Targets', attachment, branchLayout: pdfBytes ? 'horizontal' : 'list',
+              bodyW: 220, bodyH: 180, rolledUp: false }
+          ] });
+          selectAndPan(nodes[0]);
+        }, pdf ? pdfFixture([[612, 792], [612, 792], [612, 792]]).toString('base64') : null);
+        if (pdf) {
+          await preview.getByRole('button', { name: 'View PDF', exact: true }).tap();
+          await preview.getByRole('img', { name: 'Page 2 of 3 in Targets.pdf' }).waitFor();
+        } else {
+          await preview.waitForFunction(() => MindMap.imageAnnotationSurface(nodes[0]));
+        }
+        const stage = preview.locator(pdf ? '.pdf-page[data-pdf-page="2"]' : '.image-page');
+        const point = await stage.evaluate(stage => {
+          const host = stage.closest('.body-content');
+          const rect = stage.getBoundingClientRect();
+          host.scrollTop += rect.top + rect.height * 0.55 - host.getBoundingClientRect().top - 74;
+          const visible = stage.getBoundingClientRect();
+          return { x: visible.left + 60, y: visible.top + visible.height * 0.55 };
+        });
+        const touch = await preview.context().newCDPSession(preview);
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+        const create = preview.locator('.type-menu').getByRole('button', { name: 'Node', exact: true });
+        await create.waitFor();
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await create.tap();
+        const rootId = await preview.evaluate(() => selected.id);
+        await preview.keyboard.press('Tab');
+        await preview.keyboard.press('Tab');
+
+        const branch = () => preview.evaluate(rootId => collectSubtree(nodes.find(node => node.id === rootId)).map(node => ({
+          id: node.id, lip: node.el.classList.contains('has-body')
+        })), rootId);
+        const created = await branch();
+        assert.equal(created.length, 3);
+        assert.ok(created.every(node => !node.lip));
+        for (const { id } of created) {
+          await preview.evaluate(id => selectAndPan(nodes.find(node => node.id === id)), id);
+          await preview.waitForFunction(id => {
+            const node = nodes.find(item => item.id === id);
+            const host = node.el.parentElement.parentElement.querySelector(':scope > .body-content');
+            const view = host.getBoundingClientRect();
+            const pill = node.el.querySelector(':scope > .titlebar').getBoundingClientRect();
+            const x = Math.max(pill.left, view.left) + 6;
+            const y = Math.max(pill.top, view.top) + 6;
+            return host.scrollTop > host.clientHeight && x < view.right && y < view.bottom
+              && document.elementFromPoint(x, y)?.closest('.node') === node.el;
+          }, id);
+        }
+        await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+        assert.deepEqual(await branch(), created);
+      } finally {
+        await preview.close();
+      }
+    }
+  });
+
   test('PDF annotations follow the page and survive JMM export and reopening', async () => {
     const preview = await browser.newPage({ viewport: { width: 820, height: 740 } });
     preview.setDefaultTimeout(10000);
