@@ -4400,6 +4400,92 @@ async function run() {
     }
   });
 
+  test('two fingers pan and zoom a PDF during annotation without writing ink', async () => {
+    const preview = await browser.newPage({ viewport: { width: 393, height: 760 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(10000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(content => {
+        loadJsonData({ schemaVersion: 2, name: 'PDF annotation gestures', nodes: [
+          { id: 2480, titleHtml: 'Root', branchLayout: 'list' },
+          { id: 2481, parentId: 2480, titleHtml: 'Review', bodyType: 'attachment', rolledUp: false,
+            attachment: { name: 'Review.pdf', mimeType: 'application/pdf', content } }
+        ] });
+        selectAndPan(nodes[1]);
+      }, pdfFixture([[612, 792], [612, 792], [612, 792]]).toString('base64'));
+      await preview.getByRole('button', { name: 'View PDF', exact: true }).tap();
+      const pages = preview.locator('.pdf-page');
+      const first = pages.first();
+      await first.getByRole('img').waitFor();
+      await preview.locator('#editAnnotate').tap();
+      const overlay = preview.locator('#inkOverlay');
+      await overlay.waitFor();
+
+      const touch = await preview.context().newCDPSession(preview);
+      const send = (type, touchPoints) => touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+      const fingers = (x, y, gap) => [{ x: x - gap, y, id: 0 }, { x: x + gap, y, id: 1 }];
+      const box = await overlay.boundingBox();
+      const x = Math.round(box.x + box.width / 2);
+      const y = Math.round(box.y + box.height / 2);
+      const state = () => preview.evaluate(() => {
+        const scroller = document.querySelector('.pdf-scroll');
+        const { x, y, width, height } = scroller.querySelector('.pdf-page').getBoundingClientRect();
+        return { x, y, width, height, left: scroller.scrollLeft, top: scroller.scrollTop,
+          outerView: [canvas.scrollLeft, canvas.scrollTop, pinchScale], annotating: editorAnnotating,
+          strokes: inkOverlay.strokes.map(stroke => stroke.pts), undo: inkOverlay.history?.undo.length };
+      });
+      const before = await state();
+      await send('touchStart', [{ x: x - 52, y, id: 0 }]);
+      await send('touchMove', [{ x: x - 40, y, id: 0 }]);
+      await send('touchStart', fingers(x, y, 40));
+      await send('touchMove', fingers(x, y, 80));
+      await send('touchEnd', []);
+      const zoomed = await state();
+      assert.ok(Math.abs(zoomed.width / before.width - 2) < 0.02, JSON.stringify(zoomed));
+      assert.ok(Math.abs((x - zoomed.x) - 2 * (x - before.x)) < 3, JSON.stringify({ before, zoomed }));
+      assert.ok(Math.abs((y - zoomed.y) - 2 * (y - before.y)) < 3, JSON.stringify({ before, zoomed }));
+      assert.deepEqual(zoomed.outerView, before.outerView);
+      assert.deepEqual(zoomed.strokes, []);
+      assert.equal(zoomed.undo, before.undo);
+
+      await send('touchStart', fingers(x, y, 40));
+      await send('touchMove', fingers(x - 25, y - 50, 40));
+      await send('touchEnd', []);
+      const panned = await state();
+      assert.ok(panned.left > zoomed.left + 15 && panned.top > zoomed.top + 40);
+      assert.equal(panned.width, zoomed.width);
+      assert.equal(panned.annotating, true);
+      assert.deepEqual(panned.strokes, []);
+      assert.equal(panned.undo, before.undo);
+
+      // Scroll to the next page while ink mode stays active, then draw on that page.
+      await preview.locator('.pdf-scroll').evaluate(body => {
+        const stage = body.querySelectorAll('.pdf-page')[1];
+        const tools = body.querySelector('.pdf-view-tools');
+        body.scrollTop += stage.getBoundingClientRect().top - tools.getBoundingClientRect().bottom;
+      });
+      const second = pages.nth(1);
+      await second.getByRole('img').waitFor();
+      const secondBox = await second.boundingBox();
+      const toolbar = await preview.locator('.pdf-view-tools').boundingBox();
+      const start = { x, y: Math.round(Math.max(secondBox.y, toolbar.y + toolbar.height) + 30) };
+      await send('touchStart', [start]);
+      await send('touchMove', [{ x: start.x + 28, y: start.y + 12 }]);
+      await send('touchEnd', []);
+      const stroke = (await state()).strokes;
+      assert.equal(stroke.length, 1);
+      assert.ok(Math.abs(stroke[0][0][0] - (start.x - secondBox.x) * 612 / secondBox.width) < 2);
+      await preview.locator('#imageInkDone').tap();
+      assert.equal(await first.locator('svg.body-ink polyline').count(), 0);
+      assert.equal(await second.locator('svg.body-ink polyline').count(), 1);
+      await preview.getByRole('button', { name: 'Attachment actions' }).tap();
+      await preview.locator('#attachmentMenu').getByRole('button', { name: 'Close PDF view' }).waitFor();
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('PDF annotations follow the page and survive JMM export and reopening', async () => {
     const preview = await browser.newPage({ viewport: { width: 820, height: 740 } });
     preview.setDefaultTimeout(10000);
