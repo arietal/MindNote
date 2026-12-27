@@ -931,7 +931,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #nodeSettings fieldset { padding: 8px 10px 0; margin: 10px 0 0; border: 1px solid #d6dee6; border-radius: 6px; }
   #nodeSettings legend { padding: 0 4px; font-size: 14px; }
   #nodeSettings .property-font-sizes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  #nodeSettings .property-colors { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  #nodeSettings .property-colors:not([hidden]) { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
   #nodeSettings .property-preview { height: 32px; margin-bottom: 10px; border: 1px solid #d6dee6; border-radius: 4px; }
   #nodeSettings footer { display: flex; justify-content: end; gap: 8px; padding: 10px 16px; border-top: 1px solid #d6dee6; }
   #nodeSettings .property-button { min-height: 38px; padding: 6px 11px; border: 1px solid #b8c6d4; border-radius: 5px; background: #f4f8fc; color: #20405c; font: inherit; font-size: 14px; cursor: pointer; }
@@ -4248,6 +4248,8 @@ const BODY_BACKGROUND_PATTERNS = {
   dots: 'radial-gradient(circle, #ccc 1px, transparent 1px)',
   diagonal: 'repeating-linear-gradient(45deg, transparent, transparent 10px, #eee 10px, #eee 11px)'
 };
+const DEFAULT_CLOUD_STYLE = { shape: 'convex', border: '#90CAF9', fill: 'rgba(144,202,249,0.15)' };
+const CLOUD_FILL_OPACITY = 0.18;
 function showNodeSettings(n) {
   document.getElementById('nodeSettings')?.remove();
   const dlg = document.createElement('dialog');
@@ -4269,6 +4271,10 @@ function showNodeSettings(n) {
           <label class="property-check"><input name="showTitle" type="checkbox"> Show title</label>
           <label class="property-check"><input name="frameShadow" type="checkbox"> Frame shadow</label>
           <label class="property-check"><input name="cloud" type="checkbox"> Cloud around branch</label>
+          <div class="property-colors" role="group" aria-label="Cloud colors" hidden>
+            <button type="button" name="cloudFill" class="property-button color-trigger"><span class="color-chip"></span>Cloud background</button>
+            <button type="button" name="cloudBorder" class="property-button color-trigger"><span class="color-chip"></span>Cloud line color</button>
+          </div>
           <fieldset>
             <legend>Body background</legend>
             <div class="property-colors">
@@ -4388,6 +4394,23 @@ function showNodeSettings(n) {
   fields.showTitle.closest('label').hidden = n === nodes[0] || n.type === 'board';
   fields.frameShadow.checked = !!n.frameShadow;
   fields.cloud.checked = !!n.cloud;
+  const cloud = { ...(n.cloud || DEFAULT_CLOUD_STYLE) };
+  const cloudColors = dlg.querySelector('[aria-label="Cloud colors"]');
+  const renderCloudColors = () => {
+    cloudColors.hidden = !fields.cloud.checked;
+    fields.cloudFill.querySelector('.color-chip').style.backgroundColor = cloud.fill || DEFAULT_CLOUD_STYLE.fill;
+    fields.cloudBorder.querySelector('.color-chip').style.backgroundColor = cloud.border || DEFAULT_CLOUD_STYLE.border;
+  };
+  fields.cloud.onchange = renderCloudColors;
+  fields.cloudFill.onclick = () => showColorPicker(fields.cloudFill, cloud.fill || DEFAULT_CLOUD_STYLE.fill, color => {
+    cloud.fill = hexToRgba(color, CLOUD_FILL_OPACITY);
+    renderCloudColors();
+  });
+  fields.cloudBorder.onclick = () => showColorPicker(fields.cloudBorder, cloud.border || DEFAULT_CLOUD_STYLE.border, color => {
+    cloud.border = color;
+    renderCloudColors();
+  });
+  renderCloudColors();
   fields.branchLayout.value = n.branchLayout || '';
   fields.branchEdgeStyle.value = n.branchEdgeStyle || '';
   if (!n.parent) {
@@ -4463,7 +4486,9 @@ function showNodeSettings(n) {
     n.el.classList.replace('shape-' + oldShape, 'shape-' + n.pillShape);
     n.titleHidden = !fields.showTitle.checked;
     n.frameShadow = fields.frameShadow.checked;
-    n.cloud = fields.cloud.checked ? (n.cloud || { shape: 'convex', border: '#90CAF9', fill: 'rgba(144,202,249,0.15)' }) : null;
+    const cloudColorsChanged = cloud.fill !== n.cloud?.fill || cloud.border !== n.cloud?.border;
+    n.cloud = fields.cloud.checked ? cloud : null;
+    if (n.cloud && cloudColorsChanged) syncBoardCloud(n);
     if (background !== n.background) {
       n.background = background;
       applyBoardBackground(n);
@@ -4514,16 +4539,16 @@ function showCloudMenu(n, anchor) {
   const rect = menuAction('Rectangle', MENU_ICONS.rectangle, n.cloud.shape === 'rect');
   rect.onclick = () => { n.cloud.shape = 'rect'; syncBoardCloud(n); hideMenu(); drawClouds(); };
   const borderBtn = menuAction('Border color', MENU_ICONS.strokeColor);
-  borderBtn.querySelector('svg').style.color = n.cloud.border || '#90CAF9';
+  borderBtn.querySelector('svg').style.color = n.cloud.border || DEFAULT_CLOUD_STYLE.border;
   borderBtn.onclick = event => {
     event.stopPropagation();
-    showColorPicker(borderBtn, n.cloud.border, color => { n.cloud.border = color; syncBoardCloud(n); drawClouds(); });
+    showColorPicker(borderBtn, n.cloud.border || DEFAULT_CLOUD_STYLE.border, color => { n.cloud.border = color; syncBoardCloud(n); drawClouds(); });
   };
   const fillBtn = menuAction('Fill color', MENU_ICONS.background);
-  fillBtn.querySelector('svg').style.color = toHex(n.cloud.fill);
+  fillBtn.querySelector('svg').style.color = toHex(n.cloud.fill || DEFAULT_CLOUD_STYLE.fill);
   fillBtn.onclick = event => {
     event.stopPropagation();
-    showColorPicker(fillBtn, n.cloud.fill, color => { n.cloud.fill = hexToRgba(color, 0.18); syncBoardCloud(n); drawClouds(); });
+    showColorPicker(fillBtn, n.cloud.fill || DEFAULT_CLOUD_STYLE.fill, color => { n.cloud.fill = hexToRgba(color, CLOUD_FILL_OPACITY); syncBoardCloud(n); drawClouds(); });
   };
   menu.appendChild(conv); menu.appendChild(rect); menu.appendChild(borderBtn); menu.appendChild(fillBtn);
   if (n.type === 'board') {
@@ -4794,8 +4819,9 @@ function drawClouds() {
     }
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('d', pathD);
-    path.setAttribute('fill', n.cloud.fill || 'rgba(144,202,249,0.15)');
-    path.setAttribute('stroke', n.cloud.border || '#90CAF9');
+    const fill = n.cloud.fill || DEFAULT_CLOUD_STYLE.fill;
+    path.setAttribute('fill', fill);
+    path.setAttribute('stroke', n.cloud.border || DEFAULT_CLOUD_STYLE.border);
     path.setAttribute('stroke-width', '2');
     // Enable pointer events only when annotating
     path.style.cursor = 'pointer';
@@ -4847,6 +4873,11 @@ function drawClouds() {
       pat.setAttribute('patternUnits', 'userSpaceOnUse');
       const sz = n.cloud.paper === 'dots' ? 16 : 24;
       pat.setAttribute('width', sz); pat.setAttribute('height', sz);
+      const background = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      background.setAttribute('width', sz);
+      background.setAttribute('height', sz);
+      background.setAttribute('fill', fill);
+      pat.appendChild(background);
       if (n.cloud.paper === 'lined') {
         const ln = document.createElementNS('http://www.w3.org/2000/svg', 'line');
         ln.setAttribute('x1', 0); ln.setAttribute('y1', sz); ln.setAttribute('x2', sz); ln.setAttribute('y2', sz);

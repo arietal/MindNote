@@ -558,6 +558,62 @@ async function run() {
     }
   });
 
+  test('node properties apply cloud colors and retain them in a JMM archive', async () => {
+    const preview = await browser.newPage({ viewport: { width: 390, height: 640 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => loadJsonData({ schemaVersion: 2, name: 'Cloud colors', nodes: [
+        { id: 7758, titleHtml: 'Root' },
+        { id: 7759, parentId: 7758, titleHtml: 'Branch', background: { type: 'color', color: '#ffffff' } },
+        { id: 7760, parentId: 7759, titleHtml: 'Child' }
+      ] }));
+      const open = () => preview.evaluate(() => showNodeSettings(nodes[1]));
+      const props = preview.getByRole('dialog', { name: 'Node properties' });
+      const picker = preview.getByRole('dialog', { name: 'Choose color' });
+      const cloud = props.getByRole('checkbox', { name: 'Cloud around branch' });
+      const fillButton = props.getByRole('button', { name: 'Cloud background', exact: true });
+      const lineButton = props.getByRole('button', { name: 'Cloud line color', exact: true });
+      const outline = preview.locator('#clouds > path');
+      const readColors = async () => [await outline.getAttribute('fill'), await outline.getAttribute('stroke')];
+      const pick = color => picker.getByRole('button', { name: color, exact: true }).tap();
+
+      await open();
+      assert.equal(await fillButton.isVisible(), false);
+      assert.equal(await lineButton.isVisible(), false);
+      await cloud.check();
+      await fillButton.tap();
+      assert.equal(await picker.locator('[aria-pressed="true"]').getAttribute('data-color'), '#90caf9');
+      await pick('#e53935');
+      await lineButton.tap();
+      await pick('#1e88e5');
+      assert.equal(await outline.count(), 0);
+      await props.getByRole('button', { name: 'Apply', exact: true }).tap();
+      const expected = ['rgba(229,57,53,0.18)', '#1e88e5'];
+      assert.deepEqual(await readColors(), expected);
+
+      await preview.evaluate(() => {
+        MindMap.prepareNativeJmm();
+        const archive = MindMap.readNativeExportChunk(0);
+        MindMap.clearNativeExport();
+        MindMap.beginNativeJmm();
+        MindMap.appendNativeJmmChunk(archive);
+        MindMap.stageNativeJmm('Cloud colors.jmm');
+        if (!MindMap.openNativeJmm(null).opened) throw new Error('JMM did not reopen');
+      });
+      assert.deepEqual(await readColors(), expected);
+      assert.equal(await preview.evaluate(() => nodes[1].background.color), '#ffffff');
+      await open();
+      await lineButton.tap();
+      assert.equal(await picker.locator('[aria-pressed="true"]').getAttribute('data-color'), '#1e88e5');
+      await pick('#43a047');
+      await props.getByRole('button', { name: 'Cancel', exact: true }).tap();
+      assert.deepEqual(await readColors(), expected);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('shape recognition accepts rough outlines and leaves open or tangled strokes freehand', async () => {
     const actual = await page.evaluate(() => {
       const trace = vertices => vertices.slice(1).flatMap(([x, y], i) => {
@@ -5893,14 +5949,18 @@ async function run() {
     });
     if (!r.startsWith('data:')) throw new Error('no wallpaper');
   });
-  test('wallpaper clears on paper select', async () => {
-    const r = await page.evaluate(() => {
+  test('selecting paper clears board wallpaper and keeps the cloud background', async () => {
+    const result = await page.evaluate(() => {
       nodes[0].cloud.paper = 'lined';
       nodes[0].cloud.wallpaper = null;
+      nodes[0].cloud.fill = '#ffccbc';
       drawClouds();
-      return document.querySelector('svg image') ? 'exists' : 'cleared';
+      return {
+        hasWallpaper: !!document.querySelector('#clouds > image'),
+        paperColor: document.querySelector('#clouds > pattern > rect')?.getAttribute('fill')
+      };
     });
-    if (r !== 'cleared') throw new Error('wallpaper not cleared');
+    assert.deepEqual(result, { hasWallpaper: false, paperColor: '#ffccbc' });
   });
   test('board has dashed border', async () => {
     const r = await page.evaluate(() => {
