@@ -445,6 +445,44 @@ async function run() {
     }
   });
 
+  test('a convex cloud encloses the whole branch and contracts when folded', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 800 }, reducedMotion: 'reduce' });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        const project = nodes.find(node => noteText(node.titleHtml) === 'Project Alpha');
+        select(project);
+        panToNodeInstant(project);
+        showNodeSettings(project);
+      });
+      await preview.getByLabel('Cloud around branch').check();
+      await preview.getByRole('button', { name: 'Apply', exact: true }).click();
+      const outline = preview.locator('#clouds > path');
+      const checkCloud = () => outline.evaluate(path => {
+        const branch = nodes.filter(node => node.el.isConnected && (node === selected || isDescendantOf(node, selected)));
+        const uncovered = branch.filter(node => {
+          const boxes = [{ x: node.x, y: node.y, width: nodeW(node), height: nodeH(node) }];
+          if (node.type === 'board') boxes.push(boardFrameRect(node));
+          return boxes.some(({ x, y, width, height }) => [[x, y], [x + width, y],
+            [x + width, y + height], [x, y + height]].some(([px, py]) => !path.isPointInFill(new DOMPoint(px, py))));
+        });
+        return { width: path.getBBox().width, count: branch.length, uncovered: uncovered.map(node => node.text) };
+      });
+      const expanded = await checkCloud();
+      assert.ok(expanded.count > 1);
+      assert.deepEqual(expanded.uncovered, []);
+      await preview.locator('.node.selected > .fold').click();
+      const folded = await checkCloud();
+      assert.equal(folded.count, 1);
+      assert.deepEqual(folded.uncovered, []);
+      assert.ok(folded.width < expanded.width);
+      await preview.locator('.node.selected > .fold').click();
+      assert.deepEqual((await checkCloud()).uncovered, []);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('shape recognition accepts rough outlines and leaves open or tangled strokes freehand', async () => {
     const actual = await page.evaluate(() => {
       const trace = vertices => vertices.slice(1).flatMap(([x, y], i) => {
@@ -1367,6 +1405,47 @@ async function run() {
     await page.waitForTimeout(100);
     const roll = await page.$('.node.selected .rollup');
     if (!roll) throw new Error('roll button missing');
+  });
+
+  test('an underline pill thickens for a rolled body and survives JMM reopening', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1000, height: 720 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7762, titleHtml: 'Note with body', bodyHtml: '<p>Note text</p>' },
+          { id: 7763, parentId: 7762, titleHtml: 'Title only', pillShape: 'underline' }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        showNodeSettings(nodes[0]);
+      });
+      await preview.getByRole('combobox', { name: 'Pill shape' }).selectOption('underline');
+      await preview.getByRole('button', { name: 'Apply', exact: true }).click();
+      const title = preview.locator('.shape-underline > .titlebar').filter({ hasText: 'Note with body' });
+      const widths = () => title.evaluate(element => {
+        const style = getComputedStyle(element);
+        return [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth];
+      });
+      assert.deepEqual(await widths(), ['0px', '0px', '8px', '0px']);
+      const titleOnly = preview.locator('.shape-underline > .titlebar').filter({ hasText: 'Title only' });
+      assert.equal(await titleOnly.evaluate(element => getComputedStyle(element).borderBottomWidth), '2px');
+
+      await preview.evaluate(() => nodes[0].setRolled(false, { animate: false }));
+      assert.deepEqual(await widths(), ['0px', '0px', '3px', '0px']);
+      await preview.evaluate(() => {
+        nodes[0].setRolled(true, { animate: false });
+        select(null);
+      });
+      await preview.waitForFunction(() => nodes[0].el.classList.contains('rolled'));
+      assert.deepEqual(await widths(), ['0px', '0px', '8px', '0px']);
+      const saved = await preview.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+      assert.deepEqual(saved.nodes.map(node => node.pillShape), ['underline', 'underline']);
+      await preview.evaluate(map => loadJsonData(map), saved);
+      assert.deepEqual(await widths(), ['0px', '0px', '8px', '0px']);
+    } finally {
+      await preview.close();
+    }
   });
 
   test('rolling a note restores its bottom lip before any reflow', async () => {

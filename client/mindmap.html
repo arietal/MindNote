@@ -276,7 +276,7 @@ SOFTWARE.
   .node.shape-unframed .titlebar { border-bottom: none; }
   /* Title separator when unrolled */
   .node:not(.rolled) > .titlebar { border-bottom-width: 3px; border-radius: 18px 18px 0 0; }
-  .body-canvas .node.rolled .titlebar { border-radius: 18px !important; }
+  .body-canvas .node.rolled:not(.shape-underline) > .titlebar { border-radius: 18px !important; }
   .canvas-viewport, .node > .body.open.canvas-viewport > .body-content { touch-action: none !important; }
   .node > .body.open.canvas-viewport > .body-content { overflow: hidden !important; }
   .node.title-hidden:not(.editing) > .titlebar { position: absolute; right: 4px; top: 4px; width: auto; padding: 2px 4px; border: none; box-shadow: none; background: #474747; min-height: 0; z-index: 6; }
@@ -297,6 +297,11 @@ SOFTWARE.
   .node.shape-sharp:not(.rolled) .titlebar { border-radius: 4px 4px 0 0; }
   .node.shape-ellipse:not(.rolled) .titlebar { border-radius: 50% 50% 0 0; }
   .node.shape-unframed:not(.rolled) .titlebar { border-radius: 0; border-bottom: none; }
+  .node.shape-underline > .titlebar {
+    background: transparent; box-shadow: none; border-radius: 0;
+    border-top-width: 0; border-inline-width: 0; border-bottom-color: var(--node-depth-color, #4CAF50);
+  }
+  .node.selected.shape-underline:not(.title-hidden, .maximized) > .titlebar { background: #1976d217; }
   .node.editing .body, .body.open { overflow: hidden; }
   .node.editing .body-content { min-height: 0; height: 100%; overflow: auto; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; }
   .node.editing .ProseMirror { min-height: 0; overflow: visible; touch-action: pan-x pan-y; white-space: pre-wrap; word-wrap: break-word; }
@@ -3317,7 +3322,8 @@ function showNodeSettings(n) {
           <label>Pill shape
             <select name="shape">
               <option value="rectangle">Rounded</option><option value="sharp">Rectangle</option>
-              <option value="ellipse">Ellipse</option><option value="unframed">Unframed</option>
+              <option value="ellipse">Ellipse</option><option value="underline">Underline</option>
+              <option value="unframed">Unframed</option>
             </select>
           </label>
           <label class="property-check"><input name="showTitle" type="checkbox"> Show title</label>
@@ -3683,29 +3689,16 @@ function subtreeBounds(n) {
   expandBoard(n);
   return b;
 }
-function convexHull(pts) {
-  if (pts.length <= 2) return pts.slice();
-  pts = pts.slice().sort((a, b) => a.x - b.x || a.y - b.y);
-  const cross = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const lower = [], upper = [];
-  for (const p of pts) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
-    lower.push(p);
-  }
-  for (let i = pts.length - 1; i >= 0; i--) {
-    const p = pts[i];
-    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
-    upper.push(p);
-  }
-  lower.pop(); upper.pop();
-  return lower.concat(upper);
-}
 function subtreePoints(n, pad) {
   const pts = [];
+  function addRect({ x, y, width, height }) {
+    const left = x - pad, right = x + width + pad;
+    const top = y - pad, bottom = y + height + pad;
+    pts.push([left, top], [right, top], [right, bottom], [left, bottom]);
+  }
   function add(node) {
-    const x = node.x - pad, y = node.y - pad;
-    const w = nodeW(node) + pad * 2, h = nodeH(node) + pad * 2;
-    pts.push({ x, y }, { x: x + w, y }, { x, y: y + h }, { x: x + w, y: y + h });
+    addRect({ x: node.x, y: node.y, width: nodeW(node), height: nodeH(node) });
+    if (node.type === 'board') addRect(boardFrameRect(node));
     if (node.folded) return;
     node.children.forEach(c => {
       if (sharesParentCanvas(c, node) && c.el.style.display !== 'none') add(c);
@@ -3713,6 +3706,18 @@ function subtreePoints(n, pad) {
   }
   add(n);
   return pts;
+}
+function roundedCloudPath(hull, radius) {
+  function toward([x, y], [nextX, nextY]) {
+    const dx = nextX - x, dy = nextY - y;
+    const fraction = Math.min(radius / Math.hypot(dx, dy), 0.5);
+    return `${x + dx * fraction} ${y + dy * fraction}`;
+  }
+  return hull.map((corner, i) => {
+    const start = toward(corner, hull.at(i - 1));
+    const end = toward(corner, hull[(i + 1) % hull.length]);
+    return `${i === 0 ? 'M' : 'L'} ${start} Q ${corner.join(' ')} ${end}`;
+  }).join(' ') + ' Z';
 }
 function boardFrameRect(node) {
   const width = node.boardW || BOARD_MIN_W;
@@ -3767,25 +3772,9 @@ function drawClouds() {
       }
     } else {
       const hull = convexHull(subtreePoints(n, pad));
-      const cx = hull.reduce((s, p) => s + p.x, 0) / hull.length;
-      const cy = hull.reduce((s, p) => s + p.y, 0) / hull.length;
-      const exp = hull.map(p => {
-        const dx = p.x - cx, dy = p.y - cy, len = Math.hypot(dx, dy) || 1;
-        return { x: p.x + dx / len * 6, y: p.y + dy / len * 6 };
-      });
-      const mids = exp.map((p, i) => {
-        const q = exp[(i + 1) % exp.length];
-        return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
-      });
-      let d = `M ${mids[0].x} ${mids[0].y}`;
-      for (let i = 0; i < exp.length; i++) {
-        const next = mids[(i + 1) % exp.length];
-        d += ` Q ${exp[(i + 1) % exp.length].x} ${exp[(i + 1) % exp.length].y} ${next.x} ${next.y}`;
-      }
-      pathD = d + ' Z';
-      let best = exp[0];
-      exp.forEach(p => { if (p.y < best.y) best = p; });
-      topX = best.x - 11; topY = best.y - 26;
+      pathD = roundedCloudPath(hull, 14);
+      const [x, y] = hull.reduce((top, point) => point[1] < top[1] ? point : top);
+      topX = x - 11; topY = y - 26;
     }
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.setAttribute('d', pathD);
@@ -9499,13 +9488,8 @@ function addNestedMap(owner) {
   child.isNestedMapRoot = true;
   child.bodyType = 'canvas';
   child.side = 'right';
-  child.pillShape = 'rectangle';
-  child.el.classList.remove('shape-rectangle', 'shape-sharp', 'shape-ellipse', 'shape-unframed');
-  child.el.classList.add('shape-rectangle');
   child.el.classList.add('rolled');
   child.rolledUp = true;
-  const tb = child.el.querySelector('.titlebar');
-  if (tb) tb.style.borderRadius = '18px';
   if (child.el && child.el.parentNode) child.el.parentNode.removeChild(child.el);
   canvasLayer.appendChild(child.el);
   child.el.style.position = 'absolute';
@@ -10392,8 +10376,7 @@ const persistence = {
       const n = createNode(nd.titleHtml || nd.text, nd.x, nd.y, null, nd.type || 'normal');
       Object.assign(n, { bodyHtml: nd.bodyHtml, name: nd.name, pillShape: nd.pillShape || 'rectangle', contentElements: nd.contentElements || [], layoutMode: nd.layoutMode || 'flow', crossEdges: nd.crossEdges || [], background: nd.background || null, checkEnabled: nd.checkEnabled, checked: nd.checked, dueDate: nd.dueDate, context: nd.context, mapLink: nd.mapLink });
       if (n.background) applyBoardBackground(n);
-      n.el.classList.remove('shape-rectangle', 'shape-sharp', 'shape-ellipse', 'shape-unframed');
-      n.el.classList.add('shape-' + (n.pillShape || 'rectangle'));
+      n.el.classList.replace('shape-rectangle', 'shape-' + n.pillShape);
       idMap[nd.id] = n;
     });
     snapshot.nodes.forEach(nd => {
@@ -13736,7 +13719,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       text: noteText(titleHtml),
       bodyHtml: sanitizeNoteHtml(mapString(raw.bodyHtml)),
       type: ['normal', 'board', 'floating'].includes(raw.type) ? raw.type : 'normal',
-      pillShape: ['rectangle', 'sharp', 'ellipse', 'unframed'].includes(raw.pillShape) ? raw.pillShape : 'rectangle'
+      pillShape: ['rectangle', 'sharp', 'ellipse', 'underline', 'unframed'].includes(raw.pillShape) ? raw.pillShape : 'rectangle'
     };
     for (const key of ['name', 'dueDate', 'context', 'query', 'gtdView', 'queryText']) {
       if (typeof raw[key] === 'string') node[key] = raw[key];
