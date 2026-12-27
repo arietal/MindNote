@@ -5007,8 +5007,10 @@ async function run() {
       await preview.locator('#imageInkDone').tap();
 
       await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
-      const strokes = preview.locator('.image-page > svg.attachment-ink polyline');
-      await strokes.nth(1).waitFor();
+      const ink = preview.locator('.image-page > svg.attachment-ink');
+      await ink.waitFor();
+      const strokes = ink.locator('polyline');
+      await strokes.nth(1).waitFor({ state: 'attached' });
       assert.deepEqual(await strokes.evaluateAll(elements => elements.map(element => element.getAttribute('stroke-width'))),
         ['4', '4']);
     } finally {
