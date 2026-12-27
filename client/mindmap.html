@@ -801,6 +801,9 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node.has-body > .titlebar { border-bottom-width: 8px; }
   .node.selected.rolled.has-body > .titlebar { border-bottom-color: var(--node-depth-color, #4CAF50); }
   .node.dragging { z-index: 8; }
+  .node.reparent-drag-source { opacity: 0 !important; }
+  .reparent-drag-preview { position: fixed; z-index: 350; transform-origin: 0 0; }
+  .reparent-drag-preview, .reparent-drag-preview * { pointer-events: none !important; }
   .drop-highlight { outline: 3px solid #e1a923; outline-offset: 2px; }
   .node .resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: se-resize; touch-action: none; background: linear-gradient(135deg, transparent 50%, #aaa 50%); border-radius: 0 0 14px 0; z-index: 4; }
   .node.side-left > .body > .resize { left: 0; right: auto; cursor: sw-resize; background: linear-gradient(225deg, transparent 50%, #aaa 50%); border-radius: 0 0 0 14px; }
@@ -1037,7 +1040,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node.shape-unframed .titlebar { border-bottom: none; }
   /* Title separator when unrolled */
   .node:not(.rolled) > .titlebar { border-bottom-width: 3px; border-radius: 18px 18px 0 0; }
-  .body-canvas .node.rolled:not(.shape-underline) > .titlebar { border-radius: 18px !important; }
+  :is(.body-canvas, .reparent-drag-preview) .node.rolled:not(.shape-underline) > .titlebar { border-radius: 18px !important; }
   .canvas-viewport, .node > .body.open.canvas-viewport > .body-content { touch-action: none !important; }
   .node > .body.open.canvas-viewport > .body-content { overflow: hidden !important; }
   .node.title-hidden:not(.editing) > .titlebar { position: absolute; right: 4px; top: 4px; width: auto; padding: 2px 4px; border: none; box-shadow: none; background: #474747; min-height: 0; z-index: 6; }
@@ -1047,6 +1050,12 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node.title-hidden.shape-sharp > .body.open { border-radius: 4px; }
   .node.title-hidden.shape-ellipse > .body.open { border-radius: 16px; }
   .node.title-hidden.shape-unframed > .body.open { border-color: transparent !important; background-color: transparent; }
+  .node.text-label:not(.editing, .maximized, [data-annotating]) > .body.open { cursor: grab; }
+  .node.text-label:not(.editing, .maximized, [data-annotating]) > .body.open::before {
+    content: ''; position: absolute; inset: 0; z-index: 3; touch-action: none;
+    clip-path: polygon(0 0, 100% 0, 100% 8px, 8px 8px, 8px 100%, 0 100%);
+  }
+  .node.text-label > .body > .body-content { cursor: auto; }
   .node.frame-shadow:not(.maximized) { filter: drop-shadow(0 4px 4px rgba(25, 31, 40, .23)); }
   .compact-note { display: none; }
   .node.title-hidden.rolled > .compact-note { display: block; padding: 5px 8px; border-radius: 6px; background: #f6f6f6; color: #333; font-size: 14px; box-sizing: border-box; }
@@ -3172,7 +3181,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   };
   n.updateFoldBtn = updateFoldBtn;
   titlebar.onclick = (e) => { e.stopPropagation(); };
-  titlebar.onpointerdown = (e) => {
+  const pressNodeFrame = (e) => {
     if (crossEdgeSource) return;
     if (mode === 'annotate') return;
     if (n.el.classList.contains('editing')) return;
@@ -3218,7 +3227,8 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     document.addEventListener('pointerup', onUp);
     document.addEventListener('pointercancel', onCancel);
   };
-  compactNote.onpointerdown = titlebar.onpointerdown;
+  titlebar.onpointerdown = pressNodeFrame;
+  compactNote.onpointerdown = pressNodeFrame;
   compactNote.ondblclick = (event) => {
     event.stopPropagation();
     n.setRolled(false, { animate: false });
@@ -3230,6 +3240,10 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     if (e.button !== 0 || e.target.closest('.node') !== el || e.target.classList.contains('resize')) return;
     if (n.el.classList.contains('editing')) return;
     if (ptrs.size > 1 || gesture === 'pinch' || resizing) return;
+    if (e.target === body && el.matches('.text-label:not(.maximized, [data-annotating])')) {
+      pressNodeFrame(e);
+      return;
+    }
     e.stopPropagation();
     const startX = e.clientX, startY = e.clientY;
     const pan = e.pointerType !== 'touch' && n.bodyType !== 'canvas' ? bodyDragScrollStart(e, body) : null;
@@ -3276,6 +3290,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
 
 function updateNodeAppearance(n) {
   n.el.classList.toggle('title-hidden', !!n.titleHidden);
+  n.el.classList.toggle('text-label', !!n.titleHidden && hasTextBody(n));
   n.el.classList.toggle('frame-shadow', !!n.frameShadow);
   if (n.titleHidden && n.rolledUp) {
     const preview = n.el.querySelector(':scope > .compact-note > span');
@@ -5824,7 +5839,7 @@ function treeEdgeGeometry(parent, child, start, end) {
 function drawBodyEdges() {
   const depths = new Map();
   document.querySelectorAll('.body-canvas').forEach(canvasLayer => {
-    if (editorSaved && !editorSaved.element.contains(canvasLayer)) return;
+    if (canvasLayer.closest('.reparent-drag-preview') || (editorSaved && !editorSaved.element.contains(canvasLayer))) return;
     keepDocumentTextClear(canvasLayer);
     positionAttachmentNodes(canvasLayer);
     let svg = canvasLayer.querySelector(':scope > svg.body-edges');
@@ -6583,6 +6598,43 @@ document.addEventListener('pointercancel', (e) => {
 let resizing = false;
 let drag = null;
 
+function showReparentDragPreview(layer, group) {
+  const frame = layer.getBoundingClientRect();
+  const [scaleX, scaleY] = inkHostScale(layer, frame);
+  const preview = document.createElement('div');
+  preview.className = 'reparent-drag-preview';
+  preview.inert = true;
+  preview.setAttribute('aria-hidden', 'true');
+  Object.assign(preview.style, {
+    left: frame.left + 'px', top: frame.top + 'px', transform: `scale(${scaleX}, ${scaleY})`
+  });
+  document.body.appendChild(preview);
+  for (const { n } of group) {
+    const source = n.el;
+    if (source.parentElement !== layer || !source.offsetWidth || source.hasAttribute('data-outside-attachment')) continue;
+    const rect = source.getBoundingClientRect();
+    const copy = source.cloneNode(true);
+    for (const element of copy.querySelectorAll('[id]')) element.removeAttribute('id');
+    Object.assign(copy.style, {
+      left: (rect.left - frame.left) / scaleX + 'px', top: (rect.top - frame.top) / scaleY + 'px',
+      width: source.offsetWidth + 'px', height: source.offsetHeight + 'px', transform: 'none', transition: 'none'
+    });
+    preview.appendChild(copy);
+    const canvases = source.querySelectorAll('canvas');
+    copy.querySelectorAll('canvas').forEach((canvas, index) => {
+      const original = canvases[index];
+      if (original.width && original.height) canvas.getContext('2d')?.drawImage(original, 0, 0);
+    });
+    const scrollports = source.querySelectorAll('.body-content, .live-preview');
+    copy.querySelectorAll('.body-content, .live-preview').forEach((element, index) => {
+      element.scrollLeft = scrollports[index].scrollLeft;
+      element.scrollTop = scrollports[index].scrollTop;
+    });
+    source.classList.add('reparent-drag-source');
+  }
+  return preview;
+}
+
 function startDrag(n, e, reparentMode, firstMove) {
   const group = [];
   function collect(nd) {
@@ -6596,6 +6648,9 @@ function startDrag(n, e, reparentMode, firstMove) {
   n.el.style.transition = 'none';
   n.el.classList.add('dragging');
   group.forEach(g => g.n.el.style.transition = 'none');
+  if (reparentMode && n._inBody && n.el.parentElement?.classList.contains('body-canvas')) {
+    drag.preview = showReparentDragPreview(n.el.parentElement, group);
+  }
   document.getElementById('btnAddChild').style.display = 'none';
   document.getElementById('btnAddSibling').style.display = 'none';
   const onMove = (ev) => {
@@ -6604,8 +6659,11 @@ function startDrag(n, e, reparentMode, firstMove) {
     const s = layer?.classList.contains('body-canvas')
       ? layer.getBoundingClientRect().width / layer.offsetWidth || 1
       : pinchScale || 1;
-    const dx = (ev.clientX - drag.sx) / s;
-    const dy = (ev.clientY - drag.sy) / s;
+    const screenX = ev.clientX - drag.sx;
+    const screenY = ev.clientY - drag.sy;
+    if (drag.preview) drag.preview.style.translate = `${screenX}px ${screenY}px`;
+    const dx = screenX / s;
+    const dy = screenY / s;
     drag.group.forEach(g => {
       g.n.x = g.ox + dx;
       g.n.y = g.oy + dy;
@@ -6620,13 +6678,20 @@ function startDrag(n, e, reparentMode, firstMove) {
     if (!drag || ev.pointerId !== drag.pointerId) return;
     endDrag(ev);
   };
+  const onBlur = () => {
+    ptrs.delete(e.pointerId);
+    gesture = 'idle';
+    endDrag();
+  };
   document.addEventListener('pointermove', onMove);
   document.addEventListener('pointerup', onUp);
   document.addEventListener('pointercancel', onUp);
+  if (drag.preview) window.addEventListener('blur', onBlur);
   drag._cleanup = () => {
     document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', onUp);
     document.removeEventListener('pointercancel', onUp);
+    window.removeEventListener('blur', onBlur);
   };
   if (firstMove) onMove(firstMove);
 }
@@ -6635,7 +6700,9 @@ function endDrag(ev) {
   if (!drag) return;
   const d = drag;
   if (d._cleanup) d._cleanup();
+  d.preview?.remove();
   d.group.forEach(g => {
+    g.n.el.classList.remove('reparent-drag-source');
     g.n.el.style.transition = '';
   });
   d.n.el.classList.remove('dragging');

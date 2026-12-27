@@ -4047,6 +4047,64 @@ async function run() {
     }
   });
 
+  test('a reparent drag stays visible beyond the source body and leaves drop targets reachable', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 720 }, hasTouch: true });
+    preview.setDefaultTimeout(10000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Reparent preview', nodes: [
+          { id: 7910, titleHtml: 'Map', x: 380, y: 200, branchLayout: 'absolute' },
+          { id: 7911, titleHtml: 'Source body', parentId: 7910, x: 240, y: 275, rolledUp: false,
+            bodyType: 'canvas', bodyW: 250, bodyH: 180 },
+          { id: 7912, titleHtml: 'Drag this', parentId: 7911, x: 28, y: 65, inBody: true, isNestedMapRoot: true },
+          { id: 7913, titleHtml: 'Destination', parentId: 7910, x: 630, y: 280 }
+        ] });
+        restoreJmmViewport({ zoom: 0.85, originX: 0, originY: 0, centerX: 470, centerY: 352 });
+      });
+      const point = async name => {
+        const rect = await preview.locator('.titlebar > .title').getByText(name, { exact: true }).boundingBox();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      };
+      const touch = await preview.context().newCDPSession(preview);
+      const send = (type, touchPoints) => touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+      const overlay = preview.locator('body > .reparent-drag-preview');
+      const start = await point('Drag this');
+      const target = await point('Destination');
+      const hold = async () => {
+        await send('touchStart', [start]);
+        await preview.waitForFunction(() => drag?.reparentMode);
+      };
+      await hold();
+      const original = await overlay.locator('.node').boundingBox();
+      const between = { x: target.x - 36, y: target.y + 85 };
+      await send('touchMove', [between]);
+      const moved = await overlay.locator('.node').boundingBox();
+      const body = await preview.locator('.canvas-viewport.open').boundingBox();
+      assert.ok(moved.x > body.x + body.width);
+      assert.ok(Math.abs((moved.x - original.x) - (between.x - start.x)) < 2);
+      assert.ok(Math.abs((moved.y - original.y) - (between.y - start.y)) < 2);
+      await send('touchCancel', []);
+      assert.equal(await overlay.count(), 0);
+      assert.equal(await preview.locator('.reparent-drag-source').count(), 0);
+
+      await hold();
+      await send('touchMove', [target]);
+      assert.equal(await preview.evaluate(({ x, y }) =>
+        document.elementFromPoint(x, y)?.closest('.node') === nodes.find(n => n.id === 7913).el, target), true);
+      await send('touchEnd', []);
+      assert.equal(await overlay.count(), 0);
+      await preview.locator('#dropActionMenu').getByRole('button', { name: 'Move', exact: true }).tap();
+      assert.deepEqual(await preview.evaluate(() => {
+        const node = nodes.find(n => n.id === 7912);
+        return [node.parent.id, node._inBody];
+      }), [7913, false]);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('editing a title reflows its source and shadows on the map and in both body types', async () => {
     const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     try {
@@ -5599,6 +5657,65 @@ async function run() {
         const node = nodes.find(n => n.id === id);
         return getComputedStyle(node.el.querySelector('.canvas-viewport')).backgroundColor;
       }, id), 'rgb(227, 242, 253)');
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('text label frames drag on the map and over an attached image', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 740 }, hasTouch: true });
+    preview.setDefaultTimeout(10000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        const image = document.createElement('canvas');
+        image.width = image.height = 320;
+        const attachment = { name: 'Targets.png', mimeType: 'image/png', content: image.toDataURL().split(',')[1] };
+        loadJsonData({ schemaVersion: 2, name: 'Label frames', nodes: [
+          { id: 7920, titleHtml: 'Map', x: 400, y: 170, branchLayout: 'absolute' },
+          { id: 7921, titleHtml: 'Picture', parentId: 7920, attachment, x: 425, y: 245,
+            bodyW: 335, bodyH: 275, rolledUp: false },
+          { id: 7922, x: 170, y: 275, titleHidden: true, pillShape: 'unframed',
+            bodyHtml: '<p>Map label</p>', rolledUp: false },
+          { id: 7923, parentId: 7921, titleHidden: true, pillShape: 'unframed', inBody: true, isNestedMapRoot: true,
+            attachmentAnchor: { page: 0, x: 0.23, y: 0.28 }, bodyHtml: '<p>Image label</p>', rolledUp: false }
+        ] });
+        restoreJmmViewport({ zoom: 1, originX: 0, originY: 0, centerX: 492, centerY: 390 });
+      });
+      await preview.waitForFunction(() => MindMap.imageAnnotationSurface(nodes.find(n => n.id === 7921)));
+      const frame = async id => preview.evaluate(id => {
+        const box = nodes.find(n => n.id === id).el.querySelector(':scope > .body.open').getBoundingClientRect();
+        return { x: box.left + 5, y: box.top + 5 };
+      }, id);
+      const position = id => preview.evaluate(id => {
+        const node = nodes.find(n => n.id === id);
+        return { x: node.x, y: node.y, anchor: node.attachmentAnchor };
+      }, id);
+      const mapStart = await frame(7922);
+      const before = await position(7922);
+      await preview.mouse.move(mapStart.x, mapStart.y);
+      await preview.mouse.down();
+      await preview.mouse.move(mapStart.x + 40, mapStart.y + 26, { steps: 5 });
+      await preview.mouse.up();
+      assert.deepEqual(await position(7922), { x: before.x + 40, y: before.y + 26, anchor: undefined });
+      await preview.locator('.text-label > .body.open > .body-content').getByText('Map label', { exact: true }).dblclick();
+      await preview.locator('.node.editing .ProseMirror').waitFor();
+      await preview.getByRole('button', { name: 'Done', exact: true }).tap();
+
+      const imageStart = await frame(7923);
+      const saved = await position(7923);
+      const touch = await preview.context().newCDPSession(preview);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [imageStart] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove',
+        touchPoints: [{ x: imageStart.x + 34, y: imageStart.y + 26 }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const moved = await position(7923);
+      assert.ok(Math.abs(moved.x - saved.x - 34) < 2);
+      assert.ok(Math.abs(moved.y - saved.y - 26) < 2);
+      assert.ok(moved.anchor.x > saved.anchor.x && moved.anchor.y > saved.anchor.y);
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.deepEqual((await position(7923)).anchor, moved.anchor);
     } finally {
       await preview.close();
     }
