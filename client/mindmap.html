@@ -1043,9 +1043,9 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   :is(.body-canvas, .reparent-drag-preview) .node.rolled:not(.shape-underline) > .titlebar { border-radius: 18px !important; }
   .canvas-viewport, .node > .body.open.canvas-viewport > .body-content { touch-action: none !important; }
   .node > .body.open.canvas-viewport > .body-content { overflow: hidden !important; }
-  .node.title-hidden:not(.editing) > .titlebar { position: absolute; right: 4px; top: 4px; width: auto; padding: 2px 4px; border: none; box-shadow: none; background: #474747; min-height: 0; z-index: 6; }
-  .node.title-hidden:not(.editing) > .titlebar > :is(.title, .chk, .title-ink) { display: none !important; }
-  .node.title-hidden:not(.editing):not(.selected) > .titlebar { visibility: hidden; }
+  .node.title-hidden:not([data-field="title"]) > .titlebar { position: absolute; right: 4px; top: 4px; width: auto; padding: 2px 4px; border: none; box-shadow: none; background: #474747; min-height: 0; z-index: 6; }
+  .node.title-hidden:not([data-field="title"]) > .titlebar > :is(.title, .chk, .title-ink) { display: none !important; }
+  .node.title-hidden:not([data-field="title"], .selected) > .titlebar { visibility: hidden; }
   .node.title-hidden > .body.open { margin-top: 0; border-top: 2px solid; border-radius: 8px; }
   .node.title-hidden.shape-sharp > .body.open { border-radius: 4px; }
   .node.title-hidden.shape-ellipse > .body.open { border-radius: 16px; }
@@ -8006,6 +8006,8 @@ function openTiptapEditor(n, field, draft = null) {
   editingNode = n;
   editingField = field || 'title';
   editingTableSchema = field === 'body' && n.tableSchema ? n.tableSchema.slice() : null;
+  // Reveal the title before measuring it. Apply body editing styles after measuring preview tables.
+  if (editingField === 'title') n.el.dataset.field = editingField;
   n.el.classList.add('editing');
   const isFormula = (n.titleHtml || n.text || '').replace(/<[^>]+>/g, '').trim().startsWith('=');
   if (isFormula && field === 'title' && n.updatePillWidth) {
@@ -8205,8 +8207,7 @@ function openTiptapEditor(n, field, draft = null) {
   }
   attachRowHandles(tableWidth, columnWidths);
   requestAnimationFrame(() => attachRowHandles());
-  n.el.classList.add('editing');
-  n.el.dataset.field = field;
+  n.el.dataset.field = editingField;
   n.el.style.zIndex = '15';
   if (isFormula && field === 'title' && n.updatePillWidth) {
     const oldW = nodeW(n);
@@ -10518,7 +10519,8 @@ function onOverlayDown(e) {
     tool: tool === 'highlighter' ? 'hi' : tool === 'eraser' ? 'eraser' : tool === 'fill' ? 'fill' : 'pen',
     shape: isShape ? tool : null,
     color: window._color || '#FFEB3B',
-    width: annotationWidth(tool) * (image ? image.region.width / Math.max(1, host.clientWidth) : 1),
+    // The view transform scales the width along with the stroke's points.
+    width: annotationWidth(tool),
     alpha: tool === 'highlighter' ? 0.35 : 1,
     dash: tool === 'arrow' ? (window._arrowDash || '') : (tool === 'highlighter' ? '' : window._dash || ''),
     penStyle: window._penStyle || 'ballpoint',

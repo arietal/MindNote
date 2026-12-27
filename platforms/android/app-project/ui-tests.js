@@ -4654,6 +4654,7 @@ async function run() {
         const body = node.locator(':scope > .body > .body-content');
         await body.getByText('Review this area', { exact: true }).dblclick();
         assert.equal(await preview.evaluate(() => editingField), 'body');
+        assert.ok(await node.locator(':scope > .titlebar > .title').isHidden());
         await body.locator('.ProseMirror[contenteditable="true"]').fill('Review this area again');
         await preview.getByRole('button', { name: 'Done', exact: true }).tap();
 
@@ -4956,6 +4957,60 @@ async function run() {
         return { red, blue };
       }, pdf.subarray(jpegStart, jpegEnd + 2).toString('base64'));
       assert.ok(colors.red > 30 && colors.blue > 1000, JSON.stringify(colors));
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('pen strokes drawn at different image zoom levels keep the same width', async () => {
+    const preview = await browser.newPage({ viewport: { width: 430, height: 760 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(10000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        const image = document.createElement('canvas');
+        image.width = 320;
+        image.height = 640;
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7950, titleHtml: 'Image ink widths', bodyW: 320, bodyH: 260, rolledUp: false,
+            attachment: { name: 'Ink.png', mimeType: 'image/png', content: image.toDataURL().split(',')[1] } }
+        ] });
+        selectAndPan(nodes[0]);
+        MindMap.setTool('pen');
+        MindMap.setWidth(4);
+      });
+      await preview.locator('#editAnnotate').tap();
+      const overlay = preview.locator('.image-page > #inkOverlay');
+      await overlay.waitFor();
+      const draw = async y => {
+        const box = await overlay.boundingBox();
+        await preview.mouse.move(box.x + 40, box.y + y);
+        await preview.mouse.down();
+        await preview.mouse.move(box.x + 115, box.y + y, { steps: 5 });
+        await preview.mouse.up();
+      };
+      const scale = () => preview.evaluate(() => inkOverlay.canvasTransform[0]);
+      await draw(55);
+      const before = await scale();
+      const box = await overlay.boundingBox();
+      const fingers = gap => [-gap, gap].map((dx, id) => ({
+        x: box.x + box.width / 2 + dx, y: box.y + box.height / 2, id
+      }));
+      const touch = await preview.context().newCDPSession(preview);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: fingers(35) });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: fingers(70) });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      assert.ok(Math.abs((await scale()) / before - 2) < 0.03, 'Both strokes should render at the new zoom');
+      await draw(135);
+      assert.deepEqual(await preview.evaluate(() => inkOverlay.strokes.map(stroke => stroke.width)), [4, 4]);
+      await preview.locator('#imageInkDone').tap();
+
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      const strokes = preview.locator('.image-page > svg.attachment-ink polyline');
+      await strokes.nth(1).waitFor();
+      assert.deepEqual(await strokes.evaluateAll(elements => elements.map(element => element.getAttribute('stroke-width'))),
+        ['4', '4']);
     } finally {
       await preview.close();
     }
@@ -5754,6 +5809,54 @@ async function run() {
       assert.notDeepEqual(moved.anchor, originalAnchor);
       await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
       assert.deepEqual((await position(7923)).anchor, moved.anchor);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('editing a text label body respects Show title', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 660 }, hasTouch: true });
+    preview.setDefaultTimeout(8000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7940, titleHtml: 'Root', x: 280, y: 180 },
+          { id: 7941, titleHtml: 'Label caption', x: 425, y: 240, titleHidden: true, pillShape: 'unframed',
+            bodyHtml: '<p>Label body text</p>', rolledUp: false }
+        ] });
+        selectAndPan(nodes[1]);
+      });
+      const label = preview.locator('.node.selected');
+      const title = label.locator(':scope > .titlebar > .title');
+      const body = label.locator(':scope > .body > .body-content');
+      const done = preview.getByRole('button', { name: 'Done', exact: true });
+      const editBody = () => body.getByText('Label body text', { exact: true }).dblclick();
+      const editor = body.locator('.ProseMirror[contenteditable="true"]');
+      const menu = preview.locator('#menu');
+      const openMenu = () => label.locator(':scope > .titlebar > .dots').tap();
+
+      await editBody();
+      await editor.waitFor();
+      assert.ok(await title.isHidden());
+      assert.equal(await title.evaluate(el => getComputedStyle(el.parentElement).position), 'absolute');
+      await done.tap();
+
+      await openMenu();
+      await menu.getByRole('button', { name: 'Edit title', exact: true }).tap();
+      await title.locator('.ProseMirror[contenteditable="true"]').waitFor();
+      await done.tap();
+      assert.ok(await title.isHidden());
+
+      await openMenu();
+      await menu.getByRole('button', { name: 'Node properties', exact: true }).tap();
+      await preview.getByRole('checkbox', { name: 'Show title', exact: true }).check();
+      await preview.locator('#nodeSettings').getByRole('button', { name: 'Apply', exact: true }).tap();
+      await editBody();
+      await editor.waitFor();
+      assert.ok(await title.isVisible());
+      assert.equal(await title.textContent(), 'Label caption');
     } finally {
       await preview.close();
     }
