@@ -722,6 +722,80 @@ async function run() {
     }
   });
 
+  test('Arrow presets and options update the preview and survive a JMM round trip', async () => {
+    const preview = await browser.newPage({ viewport: { width: 800, height: 760 }, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7759, titleHtml: 'Arrows', bodyHtml: '<p>Note</p>', rolledUp: false, bodyW: 350, bodyH: 230 }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      await preview.locator('#editAnnotate').tap();
+      const arrow = preview.locator('#tbArrow');
+      await arrow.tap();
+      const settings = preview.getByRole('group', { name: 'Arrow settings' });
+      const width = settings.getByRole('slider', { name: 'Thickness' });
+      const opacity = settings.getByRole('slider', { name: 'Opacity' });
+      const sample = settings.getByRole('img', { name: 'Arrow stroke preview' });
+      const snapshot = () => sample.evaluate(canvas => canvas.toDataURL());
+      assert.equal(await width.inputValue(), '2');
+      assert.equal(await opacity.inputValue(), '100');
+      assert.ok(await settings.getByRole('button', { name: 'Arrow color #ffeb3b' }).isVisible());
+      for (const [label, slider, presets] of [
+        ['Thickness', width, [['1 px', '1'], ['2 px', '2'], ['4 px', '4']]],
+        ['Opacity', opacity, [['25%', '25'], ['50%', '50'], ['100%', '100']]]
+      ]) {
+        const group = settings.getByRole('group', { name: label + ' presets' });
+        for (const [name, value] of presets) {
+          await group.getByRole('button', { name, exact: true }).tap();
+          assert.equal(await slider.inputValue(), value);
+          assert.equal(await group.getByRole('button', { pressed: true }).textContent(), name);
+        }
+      }
+      await width.fill('7');
+      await opacity.fill('58');
+      const swatch = settings.getByRole('button', { name: '#1e88e5', exact: true });
+      await swatch.tap();
+      assert.equal(await swatch.getAttribute('aria-pressed'), 'true');
+      for (const [groupName, name] of [
+        ['Head', 'Circle'], ['Direction', 'Up'], ['Direction', 'Both'], ['Line', 'Dashed'], ['Fill', 'Hatch'], ['Fill', 'Solid']
+      ]) {
+        const before = await snapshot();
+        const button = settings.getByRole('group', { name: groupName, exact: true }).getByRole('button', { name, exact: true });
+        await button.tap();
+        assert.equal(await button.getAttribute('aria-pressed'), 'true');
+        assert.notEqual(await snapshot(), before, `${groupName} updates the live preview`);
+      }
+      await arrow.tap();
+      const bounds = await preview.locator('#inkOverlay').boundingBox();
+      await preview.mouse.move(bounds.x + 25, bounds.y + 85);
+      await preview.mouse.down();
+      await preview.mouse.move(bounds.x + 150, bounds.y + 40, { steps: 8 });
+      await preview.mouse.up();
+      const readStyle = ({ shape, color, width, alpha, dash, arrowHead, arrowDir, arrowFill }) =>
+        [shape, color, width, alpha, dash, arrowHead, arrowDir, arrowFill];
+      const live = await preview.evaluate(() => inkOverlay.strokes[0]);
+      assert.deepEqual(readStyle(live), ['arrow', '#1e88e5', 7, 0.58, '4 3', 'circle', 'both', 'solid']);
+      const reloaded = await preview.evaluate(() => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        return loadInk(nodes[0], nodes[0].bodyHtml);
+      });
+      assert.equal(reloaded.length, 1);
+      assert.deepEqual(readStyle(reloaded[0]), readStyle(live));
+      assert.deepEqual(reloaded[0].pts, [live.pts[0], live.pts.at(-1)]);
+      const savedArrow = preview.locator('svg.body-ink > g[data-shape="arrow"]').first();
+      assert.equal(await savedArrow.locator('ellipse[fill="#1e88e5"]').count(), 2);
+      assert.equal(await savedArrow.locator('line').getAttribute('stroke-dasharray'), '4 3');
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('a convex cloud encloses the whole branch and contracts when folded', async () => {
     const preview = await browser.newPage({ viewport: { width: 1100, height: 800 }, reducedMotion: 'reduce' });
     try {

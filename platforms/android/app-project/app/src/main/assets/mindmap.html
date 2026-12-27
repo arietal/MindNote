@@ -8909,10 +8909,10 @@ function closeTiptapEditor({ reflow = true } = {}) {
   if (annBar) { annBar.classList.remove('open'); annBar.style.display = ''; }
   if (penBar) { penBar.classList.remove('open'); penBar.style.display = ''; }
   if (penStyleBar) { penStyleBar.classList.remove('open'); penStyleBar.style.display = ''; }
-  const penContainer = document.getElementById('penContainer');
-  if (penContainer) { penContainer.classList.remove('open'); penContainer.style.display = ''; }
-  const hiContainer = document.getElementById('hiContainer');
-  if (hiContainer) { hiContainer.classList.remove('open'); hiContainer.style.display = ''; }
+  for (const id of ['penContainer', 'hiContainer', 'arrowContainer']) {
+    const popup = document.getElementById(id);
+    if (popup) hidePopupToolbar(popup);
+  }
     if (endingAttachmentInk || (MindMap.isAttachmentInkNode(selected) && !selected.rolledUp)) updateAdaptiveToolbar();
     return;
   }
@@ -9048,7 +9048,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
   editingNode = null;
   editingTableSchema = null;
   if (typeof setEditorAnnotate === 'function') setEditorAnnotate(false);
-  ['annBar','penBar','penStyleBar','penContainer','hiContainer'].forEach(id => {
+  ['annBar','penBar','penStyleBar','penContainer','hiContainer','arrowContainer'].forEach(id => {
     const b = document.getElementById(id);
     if (b) { b.classList.remove('open'); b.style.display = ''; }
   });
@@ -10256,50 +10256,7 @@ function redrawInk() {
         ctx.lineTo(endPt[0], endPt[1]);
         ctx.stroke();
       } else if (s.shape === 'arrow') {
-        const head = s.arrowHead || 'triangle';
-        const dir = s.arrowDir || 'right';
-        const fill = s.arrowFill || 'none';
-        ctx.lineWidth = s.width || 2;
-        ctx.fillStyle = s.color;
-        if (s.dash) ctx.setLineDash(s.dash.split(' ').map(Number));
-        // Draw line
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-        // Draw arrow head(s)
-        const angle = Math.atan2(y2 - y1, x2 - x1);
-        const headLen = 10 + (s.width || 2) * 2;
-        const drawHead = (hx, hy, ang) => {
-          if (head === 'none') return;
-          ctx.beginPath();
-          if (head === 'triangle') {
-            ctx.moveTo(hx, hy);
-            ctx.lineTo(hx - headLen * Math.cos(ang - Math.PI / 6), hy - headLen * Math.sin(ang - Math.PI / 6));
-            ctx.lineTo(hx - headLen * Math.cos(ang + Math.PI / 6), hy - headLen * Math.sin(ang + Math.PI / 6));
-            ctx.closePath();
-            if (fill === 'solid') ctx.fill();
-            ctx.stroke();
-          } else if (head === 'open') {
-            ctx.moveTo(hx - headLen * Math.cos(ang - Math.PI / 6), hy - headLen * Math.sin(ang - Math.PI / 6));
-            ctx.lineTo(hx, hy);
-            ctx.lineTo(hx - headLen * Math.cos(ang + Math.PI / 6), hy - headLen * Math.sin(ang + Math.PI / 6));
-            ctx.stroke();
-          } else if (head === 'circle') {
-            ctx.arc(hx, hy, headLen / 2, 0, Math.PI * 2);
-            if (fill === 'solid') ctx.fill();
-            ctx.stroke();
-          } else if (head === 'square') {
-            const s = headLen / 2;
-            ctx.rect(hx - s, hy - s, headLen, headLen);
-            if (fill === 'solid') ctx.fill();
-            ctx.stroke();
-          }
-        };
-        if (dir === 'right' || dir === 'both') drawHead(x2, y2, angle);
-        if (dir === 'left' || dir === 'both') drawHead(x1, y1, angle + Math.PI);
-        if (dir === 'up') drawHead(x2, y2, -Math.PI / 2);
-        if (dir === 'down') drawHead(x2, y2, Math.PI / 2);
+        paintArrowStroke(ctx, s);
       }
       ctx.restore();
       return;
@@ -10310,6 +10267,117 @@ function redrawInk() {
   if (selectedStrokes.length && inkOverlay) {
     drawSelectionHandles(inkOverlay.penCtx);
   }
+}
+function arrowInkStyle() {
+  return {
+    arrowHead: window._arrowHead || 'triangle',
+    arrowDir: window._arrowDir || 'right',
+    arrowFill: window._arrowFill || 'none',
+    dash: window._arrowDash || ''
+  };
+}
+function arrowInkGeometry(stroke) {
+  let start = stroke.pts[0];
+  let end = stroke.pts.at(-1);
+  const direction = stroke.arrowDir;
+  const axis = direction === 'up' || direction === 'down' ? 1 : 0;
+  if (start[axis] > end[axis] || (start[axis] === end[axis] && start[1 - axis] > end[1 - axis])) {
+    [start, end] = [end, start];
+  }
+  const angle = Math.atan2(end[1] - start[1], end[0] - start[0]);
+  const length = 10 + 2 * Math.min(stroke.width, Number.MAX_SAFE_INTEGER);
+  const heads = [];
+  function addHead(center, heading) {
+    if (stroke.arrowHead === 'circle' || stroke.arrowHead === 'square') {
+      heads.push({ center, radius: length / 2 });
+    } else {
+      const [x, y] = center;
+      const wing = offset => [x - length * Math.cos(heading + offset), y - length * Math.sin(heading + offset)];
+      heads.push({ points: [wing(-Math.PI / 6), center, wing(Math.PI / 6)] });
+    }
+  }
+  if (stroke.arrowHead !== 'none') {
+    if (direction === 'left' || direction === 'both' || direction === 'up') addHead(start, angle + Math.PI);
+    if (direction === 'right' || direction === 'both' || direction === 'down') addHead(end, angle);
+  }
+  const hatch = stroke.arrowFill === 'hatch' && stroke.arrowHead !== 'open'
+    ? heads.flatMap(head => arrowHatchLines(head, stroke.arrowHead)) : [];
+  return { start, end, heads, hatch };
+}
+function arrowHatchLines(head, shape) {
+  const step = 6 * Math.SQRT2;
+  if (shape === 'circle') {
+    const [x, y] = head.center;
+    const lines = [];
+    const count = Math.min(24, Math.ceil(head.radius / 3));
+    for (let i = 0; i < count; i++) {
+      const offset = head.radius * (2 * (i + 0.5) / count - 1);
+      const shift = offset / Math.SQRT2;
+      const half = Math.sqrt(head.radius ** 2 - offset ** 2) / Math.SQRT2;
+      lines.push([[x + shift - half, y + shift + half], [x + shift + half, y + shift - half]]);
+    }
+    return lines;
+  }
+  const points = head.points || [
+    [-1, -1], [1, -1], [1, 1], [-1, 1]
+  ].map(offset => head.center.map((value, i) => value + offset[i] * head.radius));
+  const sums = points.map(([x, y]) => x + y);
+  const low = Math.min(...sums), span = Math.max(...sums) - low;
+  const count = Math.min(24, Math.ceil(span / step));
+  const lines = [];
+  for (let i = 0; i < count; i++) {
+    const sum = low + span * (i + 0.5) / count;
+    const xs = points.flatMap(([x], i) => {
+      const j = (i + 1) % points.length;
+      const a = sums[i], b = sums[j];
+      return (a <= sum && sum < b) || (b <= sum && sum < a) ? [x + (points[j][0] - x) * (sum - a) / (b - a)] : [];
+    });
+    if (xs.length < 2) continue;
+    const left = Math.min(...xs), right = Math.max(...xs);
+    lines.push([[left, sum - left], [right, sum - right]]);
+  }
+  return lines;
+}
+function paintArrowStroke(ctx, stroke) {
+  const { start, end, heads, hatch } = arrowInkGeometry(stroke);
+  ctx.save();
+  ctx.strokeStyle = ctx.fillStyle = stroke.color;
+  ctx.lineWidth = stroke.width;
+  ctx.globalAlpha = stroke.alpha ?? 1;
+  if (stroke.dash) {
+    ctx.setLineDash(stroke.dash.split(/\s+/).map(Number));
+    ctx.lineCap = 'butt';
+  }
+  ctx.beginPath();
+  ctx.moveTo(...start);
+  ctx.lineTo(...end);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.lineCap = 'round';
+  for (const head of heads) {
+    ctx.beginPath();
+    if (head.points) {
+      ctx.moveTo(...head.points[0]);
+      ctx.lineTo(...head.points[1]);
+      ctx.lineTo(...head.points[2]);
+      if (stroke.arrowHead === 'triangle') ctx.closePath();
+    } else {
+      const [x, y] = head.center;
+      const r = head.radius;
+      if (stroke.arrowHead === 'circle') ctx.arc(x, y, r, 0, Math.PI * 2);
+      else ctx.rect(x - r, y - r, 2 * r, 2 * r);
+    }
+    if (stroke.arrowFill === 'solid' && stroke.arrowHead !== 'open') ctx.fill();
+    ctx.stroke();
+  }
+  if (hatch.length) {
+    ctx.lineWidth = Math.min(2, stroke.width);
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    for (const [from, to] of hatch) { ctx.moveTo(...from); ctx.lineTo(...to); }
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 function paintFreehandStroke(ctx, s) {
   ctx.save();
@@ -10379,7 +10447,8 @@ function annotationWidth(tool) {
 }
 function annotationOpacity(tool) {
   if (tool === 'highlighter') return window._highlighterOpacity ?? 0.2;
-  return tool === 'pen' ? window._penOpacity ?? 1 : 1;
+  if (tool === 'pen') return window._penOpacity ?? 1;
+  return tool === 'arrow' ? window._arrowOpacity ?? 1 : 1;
 }
 function annotationColor(tool) {
   return tool === 'highlighter' ? highlighterColor || '#fdd835' : window._color || '#FFEB3B';
@@ -10602,11 +10671,9 @@ function onOverlayDown(e) {
     // The view transform scales the width along with the stroke's points.
     width: annotationWidth(tool),
     alpha: annotationOpacity(tool),
-    dash: tool === 'arrow' ? (window._arrowDash || '') : (tool === 'highlighter' ? '' : window._dash || ''),
+    dash: tool === 'highlighter' ? '' : window._dash || '',
     penStyle: window._penStyle || 'ballpoint',
-    arrowHead: window._arrowHead || 'triangle',
-    arrowDir: window._arrowDir || 'right',
-    arrowFill: window._arrowFill || 'none',
+    ...(tool === 'arrow' ? arrowInkStyle() : {}),
     pts: [],
     pressures: [],
     startPt: null,
@@ -10806,7 +10873,7 @@ function loadInk(node, markupOverride) {
   const svg = document.createDocumentFragment();
   markup.content.querySelectorAll('svg.' + cls).forEach(ink => svg.appendChild(ink));
   const strokes = [];
-  svg.querySelectorAll('polyline').forEach(p => {
+  svg.querySelectorAll('svg > polyline').forEach(p => {
     strokes.push({
       color: p.getAttribute('stroke') || '#FFEB3B',
       width: parseFloat(p.getAttribute('stroke-width')) || 3,
@@ -10816,7 +10883,7 @@ function loadInk(node, markupOverride) {
       pts: (p.getAttribute('points') || '').split(' ').filter(Boolean).map(s => s.split(',').map(Number))
     });
   });
-  svg.querySelectorAll('rect').forEach(r => {
+  svg.querySelectorAll('svg > rect').forEach(r => {
     const x = parseFloat(r.getAttribute('x')) || 0;
     const y = parseFloat(r.getAttribute('y')) || 0;
     const w = parseFloat(r.getAttribute('width')) || 0;
@@ -10831,7 +10898,7 @@ function loadInk(node, markupOverride) {
       pts: [[x, y], [x + w, y + h]]
     });
   });
-  svg.querySelectorAll('line').forEach(l => {
+  svg.querySelectorAll('svg > line').forEach(l => {
     const x1 = parseFloat(l.getAttribute('x1')) || 0;
     const y1 = parseFloat(l.getAttribute('y1')) || 0;
     const x2 = parseFloat(l.getAttribute('x2')) || 0;
@@ -10846,7 +10913,7 @@ function loadInk(node, markupOverride) {
       pts: [[x1, y1], [x2, y2]]
     });
   });
-  svg.querySelectorAll('polygon').forEach(p => {
+  svg.querySelectorAll('svg > polygon').forEach(p => {
     const shape = p.getAttribute('data-shape') || 'polygon';
     const pts = (p.getAttribute('points') || '').split(' ').filter(Boolean).map(s => s.split(',').map(Number));
     if (pts.length < 3) return;
@@ -10862,7 +10929,7 @@ function loadInk(node, markupOverride) {
       poly: pts.map(point => point.slice())
     });
   });
-  svg.querySelectorAll('ellipse').forEach(e => {
+  svg.querySelectorAll('svg > ellipse').forEach(e => {
     const cx = parseFloat(e.getAttribute('cx')) || 0;
     const cy = parseFloat(e.getAttribute('cy')) || 0;
     const rx = parseFloat(e.getAttribute('rx')) || 0;
@@ -10877,7 +10944,43 @@ function loadInk(node, markupOverride) {
       pts: [[cx - rx, cy - ry], [cx + rx, cy + ry]]
     });
   });
+  svg.querySelectorAll('svg > g[data-shape="arrow"]').forEach(group => {
+    const line = group.querySelector(':scope > line');
+    if (!line) return;
+    const coordinates = ['x1', 'y1', 'x2', 'y2'].map(name => parseFloat(line.getAttribute(name)));
+    if (!coordinates.every(Number.isFinite)) return;
+    const width = parseFloat(group.getAttribute('stroke-width'));
+    strokes.push({
+      shape: 'arrow', tool: 'pen', pts: [coordinates.slice(0, 2), coordinates.slice(2)],
+      color: group.getAttribute('stroke') || '#FFEB3B', width: Number.isFinite(width) && width > 0 ? width : 2,
+      alpha: parseFloat(group.getAttribute('stroke-opacity') || '1'), rotation: parseFloat(group.getAttribute('data-rotation')) || 0,
+      arrowHead: group.getAttribute('data-arrow-head') || 'triangle', arrowDir: group.getAttribute('data-arrow-dir') || 'right',
+      arrowFill: group.getAttribute('data-arrow-fill') || 'none', dash: line.getAttribute('stroke-dasharray') || ''
+    });
+  });
   return strokes;
+}
+function arrowInkMarkup(stroke, opacity, rotation) {
+  const { start, end, heads, hatch } = arrowInkGeometry(stroke);
+  const dash = stroke.dash ? ` stroke-dasharray="${stroke.dash}" stroke-linecap="butt"` : '';
+  const shaft = `<line x1="${start[0]}" y1="${start[1]}" x2="${end[0]}" y2="${end[1]}"${dash}/>`;
+  const fill = stroke.arrowFill === 'solid' && stroke.arrowHead !== 'open' ? stroke.color : 'none';
+  const markers = heads.map(head => {
+    if (head.points) {
+      const tag = stroke.arrowHead === 'open' ? 'polyline' : 'polygon';
+      return `<${tag} points="${head.points.map(point => point.join(',')).join(' ')}" fill="${fill}"/>`;
+    }
+    const [x, y] = head.center;
+    const r = head.radius;
+    return stroke.arrowHead === 'circle'
+      ? `<ellipse cx="${x}" cy="${y}" rx="${r}" ry="${r}" fill="${fill}"/>`
+      : `<rect x="${x - r}" y="${y - r}" width="${2 * r}" height="${2 * r}" fill="${fill}"/>`;
+  }).join('');
+  const hatchMarkup = hatch.map(([[x1, y1], [x2, y2]]) =>
+    `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke-width="${Math.min(2, stroke.width)}" stroke-linecap="butt"/>`).join('');
+  return `<g data-shape="arrow" data-arrow-head="${stroke.arrowHead}" data-arrow-dir="${stroke.arrowDir}" data-arrow-fill="${stroke.arrowFill}"
+    data-rotation="${stroke.rotation || 0}" stroke="${stroke.color}" stroke-width="${stroke.width}" stroke-opacity="${opacity}"
+    fill-opacity="${opacity}" stroke-linecap="round" stroke-linejoin="round"${rotation}>${shaft}${markers}${hatchMarkup}</g>`;
 }
 function inkToSvg(strokes, w, h, cls) {
   if (!strokes.length) return '';
@@ -10890,7 +10993,9 @@ function inkToSvg(strokes, w, h, cls) {
       const sw = bounds.maxX - bounds.minX, sh = bounds.maxY - bounds.minY;
       const cx = x + sw / 2, cy = y + sh / 2;
       const rot = s.rotation ? ` transform="rotate(${s.rotation * 180 / Math.PI} ${cx} ${cy})"` : '';
-      if (s.poly?.length >= 3) {
+      if (s.shape === 'arrow' && s.pts.length >= 2) {
+        return arrowInkMarkup(s, op, rot);
+      } else if (s.poly?.length >= 3) {
         const pts = s.poly.map(p => p[0] + ',' + p[1]).join(' ');
         return `<polygon points="${pts}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="${s.shape}" data-rotation="${s.rotation || 0}"${rot}/>`;
       } else if (s.shape === 'rect') {
@@ -13109,7 +13214,11 @@ window.MindMap = {
   getMapInk: () => mapInk,
   setTool: (t) => { window._tool = t; },
   setColor: (c) => { if (window._tool === 'highlighter') highlighterColor = c; else window._color = c; },
-  setWidth: (w) => { if (window._tool === 'highlighter') window._highlighterWidth = w; else window._width = w; },
+  setWidth: (w) => {
+    if (window._tool === 'highlighter') window._highlighterWidth = w;
+    else if (window._tool === 'arrow') window._arrowWidth = w;
+    else window._width = w;
+  },
   setDash: (d) => { window._dash = d; },
   goBack: () => {
     if (goBackMap()) return;
@@ -14510,8 +14619,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
     const imageFrame = readImageInkFrame(source);
     if (inkClass === 'body-ink' && imageFrame) ink.setAttribute('data-image-frame', imageFrame.join(' '));
-    for (const shape of source.children) {
-      if (shape.namespaceURI !== SVG_NS || !INK_SHAPES.has(shape.localName)) continue;
+    function copyShape(shape, arrowGroup = false) {
+      if (shape.namespaceURI !== SVG_NS || (!arrowGroup && !INK_SHAPES.has(shape.localName))) return null;
       const clean = doc.createElementNS(SVG_NS, shape.localName);
       for (const { name, value } of shape.attributes) {
         if (((INK_NUMBERS.has(name) || name === 'points' || name === 'stroke-dasharray') && /^[\d.eE+,\s-]+$/.test(value))
@@ -14519,8 +14628,23 @@ function guardedObserver(name, callback, maxCalls = 50) {
           || ((name === 'stroke-linecap' || name === 'stroke-linejoin') && /^(round|square|butt|miter|bevel)$/.test(value))
           || (name === 'transform' && /^(?:(?:matrix|rotate|scale|translate)\([\d.eE+,\s-]+\)\s*)+$/.test(value))
           || (name === 'data-tool' && /^(pen|hi|highlighter)$/.test(value))
-          || (name === 'data-shape' && (INK_SHAPES.has(value) || ['triangle', 'diamond', 'circle'].includes(value)))) {
+          || (name === 'data-shape' && (arrowGroup || INK_SHAPES.has(value) || ['triangle', 'diamond', 'circle'].includes(value)))
+          || (arrowGroup && name === 'data-arrow-head' && /^(triangle|open|circle|square|none)$/.test(value))
+          || (arrowGroup && name === 'data-arrow-dir' && /^(left|right|up|down|both)$/.test(value))
+          || (arrowGroup && name === 'data-arrow-fill' && /^(none|solid|hatch)$/.test(value))) {
           clean.setAttribute(name, value);
+        }
+      }
+      return clean;
+    }
+    for (const shape of source.children) {
+      const arrowGroup = shape.localName === 'g' && shape.getAttribute('data-shape') === 'arrow';
+      const clean = copyShape(shape, arrowGroup);
+      if (!clean) continue;
+      if (arrowGroup) {
+        for (const part of shape.children) {
+          const safe = copyShape(part);
+          if (safe) clean.appendChild(safe);
         }
       }
       ink.appendChild(clean);
@@ -17471,6 +17595,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const toolbar = createToolbar({ id, rows });
     const menu = toolbar.el;
     const isPen = tool === 'pen';
+    const isArrow = tool === 'arrow';
+    const isHighlighter = tool === 'highlighter';
     menu.classList.add('ink-settings');
     menu.setAttribute('role', 'group');
     menu.setAttribute('aria-label', name + ' settings');
@@ -17479,7 +17605,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
         <span class="ink-settings-color-chip" aria-hidden="true"></span><span>Color</span><span class="ink-settings-color-value"></span>
       </button>
       <div class="ink-settings-palette" role="group" aria-label="Preset colors"></div>`);
-    menu.insertAdjacentHTML('beforeend', isPen
+    menu.insertAdjacentHTML('beforeend', !isHighlighter
       ? `<canvas class="ink-settings-preview" width="500" height="152" role="img" aria-label="${name} stroke preview"></canvas>`
       : `<svg class="ink-settings-preview" viewBox="0 0 250 76" role="img" aria-label="${name} stroke preview">
            <path d="M28 31H222 M28 45H222" fill="none" stroke="#c5cdd6"/>
@@ -17487,15 +17613,19 @@ function guardedObserver(name, callback, maxCalls = 50) {
          </svg>`);
     const sliders = [
       {
-        id: tool + 'Thickness', label: 'Thickness', min: isPen ? 1 : 2, max: isPen ? 24 : 48, unit: ' px',
-        presets: isPen ? [1, 2, 4] : [8, 14, 24],
+        id: tool + 'Thickness', label: 'Thickness', min: isHighlighter ? 2 : 1, max: isArrow ? 12 : isPen ? 24 : 48, unit: ' px',
+        presets: isHighlighter ? [8, 14, 24] : [1, 2, 4],
         read: () => annotationWidth(tool), write: value => MindMap.setWidth(value)
       },
       {
         id: tool + 'Opacity', label: 'Opacity', min: 0, max: 100, unit: '%',
-        presets: isPen ? [25, 50, 100] : [10, 20, 40],
+        presets: isHighlighter ? [10, 20, 40] : [25, 50, 100],
         read: () => Math.round(annotationOpacity(tool) * 100),
-        write: value => { if (isPen) window._penOpacity = value / 100; else window._highlighterOpacity = value / 100; }
+        write: value => {
+          if (isArrow) window._arrowOpacity = value / 100;
+          else if (isPen) window._penOpacity = value / 100;
+          else window._highlighterOpacity = value / 100;
+        }
       }
     ].map(({ id, label, min, max, unit, presets, read, write }) => {
       menu.insertAdjacentHTML('beforeend', `
@@ -17522,10 +17652,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const colorChip = menu.querySelector('.ink-settings-color-chip');
     const colorValue = menu.querySelector('.ink-settings-color-value');
     const palette = menu.querySelector('.ink-settings-palette');
-    const previewCanvas = isPen ? menu.querySelector('canvas.ink-settings-preview').getContext('2d') : null;
+    const previewCanvas = menu.querySelector('canvas.ink-settings-preview')?.getContext('2d');
     const previewPath = menu.querySelector('.ink-settings-preview path:last-child');
-    const styleButtons = menu.querySelectorAll('[data-style]');
-    const dashButtons = menu.querySelectorAll('[data-dash]');
     const previewPoints = isPen ? Array.from({ length: 41 }, (_, i) => [35 + 4.5 * i, 38 - 10 * Math.sin((i - 3) * Math.PI / 14)]) : null;
     const previewPressure = previewPoints?.map((_, i) => 0.5 - 0.3 * Math.cos(i * Math.PI / 20));
 
@@ -17549,31 +17677,43 @@ function guardedObserver(name, callback, maxCalls = 50) {
         for (const button of buttons) button.setAttribute('aria-pressed', String(button.value === input.value));
       }
       if (previewCanvas) {
-        const penStyle = window._penStyle || 'ballpoint';
-        const dash = String(window._dash || '0');
-        for (const [buttons, key, value] of [[styleButtons, 'style', penStyle], [dashButtons, 'dash', dash]]) {
-          for (const button of buttons) {
-            const selected = button.dataset[key] === value;
-            button.classList.toggle('active', selected);
-            button.setAttribute('aria-pressed', String(selected));
-          }
-        }
         previewCanvas.setTransform(2, 0, 0, 2, 0, 0);
         previewCanvas.clearRect(0, 0, 250, 76);
-        previewCanvas.strokeStyle = '#c5cdd6';
-        previewCanvas.lineWidth = 1;
-        previewCanvas.beginPath();
-        previewCanvas.moveTo(28, 31);
-        previewCanvas.lineTo(222, 31);
-        previewCanvas.moveTo(28, 45);
-        previewCanvas.lineTo(222, 45);
-        previewCanvas.stroke();
         previewCanvas.lineCap = previewCanvas.lineJoin = 'round';
-        paintFreehandStroke(previewCanvas, { tool, color, width, alpha, penStyle, dash, pts: previewPoints, pressures: previewPressure });
+        if (isArrow) {
+          const style = arrowInkStyle();
+          setSelectedOptions({ head: style.arrowHead, dir: style.arrowDir, fill: style.arrowFill, dash: style.dash });
+          const vertical = style.arrowDir === 'up' || style.arrowDir === 'down';
+          const padding = 9 + 1.5 * width;
+          const pts = vertical ? [[125, padding], [125, 76 - padding]] : [[35, 38], [215, 38]];
+          paintArrowStroke(previewCanvas, { ...style, color, width, alpha, pts });
+        } else {
+          const penStyle = window._penStyle || 'ballpoint';
+          const dash = String(window._dash || '0');
+          setSelectedOptions({ style: penStyle, dash });
+          previewCanvas.strokeStyle = '#c5cdd6';
+          previewCanvas.lineWidth = 1;
+          previewCanvas.beginPath();
+          previewCanvas.moveTo(28, 31);
+          previewCanvas.lineTo(222, 31);
+          previewCanvas.moveTo(28, 45);
+          previewCanvas.lineTo(222, 45);
+          previewCanvas.stroke();
+          paintFreehandStroke(previewCanvas, { tool, color, width, alpha, penStyle, dash, pts: previewPoints, pressures: previewPressure });
+        }
       } else {
         previewPath.setAttribute('stroke', color);
         previewPath.setAttribute('stroke-width', width);
         previewPath.setAttribute('stroke-opacity', alpha);
+      }
+    }
+    function setSelectedOptions(values) {
+      for (const [key, value] of Object.entries(values)) {
+        for (const button of menu.querySelectorAll(`[data-${key}]`)) {
+          const selected = button.dataset[key] === value;
+          button.classList.toggle('active', selected);
+          button.setAttribute('aria-pressed', String(selected));
+        }
       }
     }
     function pickColor(color) {
@@ -17610,40 +17750,44 @@ function guardedObserver(name, callback, maxCalls = 50) {
   ] });
   const hiTB = createInkToolbar({ id: 'hiContainer', tool: 'highlighter', name: 'Highlighter' });
 
-  // Arrow style container
-  const arrowTB = createToolbar({ id: 'arrowContainer', rows: [
-    { exclusive: true, buttons: [
-      { icon: svg('<path d="M5 12h14M13 6l6 6-6 6"/>'), title: 'Triangle', active: true, data: { head: 'triangle' }, onClick: () => { window._arrowHead = 'triangle'; } },
-      { icon: svg('<path d="M5 12h14"/><path d="M14 8l5 4-5 4"/>'), title: 'Open', data: { head: 'open' }, onClick: () => { window._arrowHead = 'open'; } },
-      { icon: svg('<path d="M5 12h14"/><circle cx="17" cy="12" r="3"/>'), title: 'Circle', data: { head: 'circle' }, onClick: () => { window._arrowHead = 'circle'; } },
-      { icon: svg('<path d="M5 12h14"/><rect x="14" y="9" width="6" height="6"/>'), title: 'Square', data: { head: 'square' }, onClick: () => { window._arrowHead = 'square'; } },
-    ]},
-    { exclusive: true, buttons: [
-      { icon: svg('<path d="M5 12h14M13 6l6 6-6 6"/>'), title: 'Right', active: true, data: { dir: 'right' }, onClick: () => { window._arrowDir = 'right'; } },
-      { icon: svg('<path d="M19 12H5M11 6l-6 6 6 6"/>'), title: 'Left', data: { dir: 'left' }, onClick: () => { window._arrowDir = 'left'; } },
-      { icon: svg('<path d="M12 5v14M6 11l6-6 6 6"/>'), title: 'Up', data: { dir: 'up' }, onClick: () => { window._arrowDir = 'up'; } },
-      { icon: svg('<path d="M12 19V5M6 13l6 6 6-6"/>'), title: 'Down', data: { dir: 'down' }, onClick: () => { window._arrowDir = 'down'; } },
-      { icon: svg('<path d="M5 12h14M5 6l-4 6 4 6M19 6l4 6-4 6"/>'), title: 'Both', data: { dir: 'both' }, onClick: () => { window._arrowDir = 'both'; } },
-    ]},
-    { exclusive: true, buttons: [
-      { icon: svg('<line x1="3" y1="12" x2="21" y2="12" stroke-width="1"/>'), title: 'Thin', data: { width: '1' }, onClick: () => { window._arrowWidth = 1; } },
-      { icon: svg('<line x1="3" y1="12" x2="21" y2="12" stroke-width="2.5"/>'), title: 'Medium', active: true, data: { width: '2' }, onClick: () => { window._arrowWidth = 2; } },
-      { icon: svg('<line x1="3" y1="12" x2="21" y2="12" stroke-width="5"/>'), title: 'Thick', data: { width: '4' }, onClick: () => { window._arrowWidth = 4; } },
-    ]},
-    { exclusive: true, buttons: [
-      { icon: svg('<line x1="3" y1="12" x2="21" y2="12"/>'), title: 'Solid', active: true, data: { dash: '' }, onClick: () => { window._arrowDash = ''; } },
-      { icon: svg('<line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="4 3"/>'), title: 'Dashed', data: { dash: '4 3' }, onClick: () => { window._arrowDash = '4 3'; } },
-      { icon: svg('<line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="1 3"/>'), title: 'Dotted', data: { dash: '1 3' }, onClick: () => { window._arrowDash = '1 3'; } },
-    ]},
-    { exclusive: true, buttons: [
-      { icon: svg('<rect x="4" y="6" width="16" height="12" fill="none"/>'), title: 'None', active: true, data: { fill: 'none' }, onClick: () => { window._arrowFill = 'none'; } },
-      { icon: svg('<rect x="4" y="6" width="16" height="12" fill="currentColor" opacity="0.3"/>'), title: 'Solid', data: { fill: 'solid' }, onClick: () => { window._arrowFill = 'solid'; } },
-      { icon: svg('<rect x="4" y="6" width="16" height="12" fill="url(#hatch)"/>'), title: 'Hatch', data: { fill: 'hatch' }, onClick: () => { window._arrowFill = 'hatch'; } },
-    ]},
-    { colors: loadPalette().slice(0, 9), palette: true, onPick: (c) => { window._color = c; } },
-  ]});
+  function arrowOptionRow(key, label, options, setValue) {
+    return { label, exclusive: true, buttons: options.map(([value, title, icon]) => ({
+      icon: svg(icon), title, data: { [key]: value }, onClick: () => { setValue(value); arrowTB.refresh(); }
+    })) };
+  }
+  const arrowTB = createInkToolbar({ id: 'arrowContainer', tool: 'arrow', name: 'Arrow', rows: [
+    arrowOptionRow('head', 'Head', [
+      ['triangle', 'Triangle', '<path d="M3 12h12m0-5 6 5-6 5z"/>'],
+      ['open', 'Open', '<path d="M3 12h18m-6-5 6 5-6 5"/>'],
+      ['circle', 'Circle', '<path d="M3 12h11"/><circle cx="17" cy="12" r="3"/>'],
+      ['square', 'Square', '<path d="M3 12h11"/><rect x="14" y="9" width="6" height="6"/>']
+    ], value => { window._arrowHead = value; }),
+    arrowOptionRow('dir', 'Direction', [
+      ['right', 'Right', '<path d="M5 12h14M13 6l6 6-6 6"/>'],
+      ['left', 'Left', '<path d="M19 12H5M11 6l-6 6 6 6"/>'],
+      ['up', 'Up', '<path d="M12 5v14M6 11l6-6 6 6"/>'],
+      ['down', 'Down', '<path d="M12 19V5M6 13l6 6 6-6"/>'],
+      ['both', 'Both', '<path d="M5 12h14M5 6l-4 6 4 6M19 6l4 6-4 6"/>']
+    ], value => { window._arrowDir = value; }),
+    arrowOptionRow('dash', 'Line', [
+      ['', 'Solid', '<line x1="3" y1="12" x2="21" y2="12"/>'],
+      ['4 3', 'Dashed', '<line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="4 3"/>'],
+      ['1 3', 'Dotted', '<line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="1 3"/>']
+    ], value => { window._arrowDash = value; }),
+    arrowOptionRow('fill', 'Fill', [
+      ['none', 'None', '<rect x="4" y="6" width="16" height="12" fill="none"/>'],
+      ['solid', 'Solid', '<rect x="4" y="6" width="16" height="12" fill="currentColor" opacity="0.3"/>'],
+      ['hatch', 'Hatch', '<rect x="4" y="6" width="16" height="12"/><path d="m4 12 6-6m-6 12L16 6m-6 12 10-10m-4 10 4-4"/>']
+    ], value => { window._arrowFill = value; })
+  ] });
 
-  wireToolbarButton(document.getElementById('tbArrow'), (e) => { setTool('arrow'); penTB.close(); hiTB.close(); arrowTB.toggle(e.currentTarget); });
+  wireToolbarButton(document.getElementById('tbArrow'), event => {
+    setTool('arrow');
+    penTB.close();
+    hiTB.close();
+    arrowTB.refresh();
+    arrowTB.toggle(event.currentTarget);
+  });
   wireToolbarButton(document.getElementById('tbPen'), event => {
     setTool('pen');
     hiTB.close();
