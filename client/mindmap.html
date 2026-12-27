@@ -1877,6 +1877,19 @@ let mode = 'select';
 // Node creation and DOM helpers
 // =============================================================================
 const PILL_PAD = 14, PILL_BTN = 36, PILL_GAP = 8, CHK_W = 32, DOTS_W = 26, MIN_PILL = 100;
+const BRANCH_LAYOUTS = new Set(['horizontal', 'absolute', 'vertical', 'list', 'top-down']);
+const BRANCH_EDGE_STYLES = new Set(['plain', 'auto-tapered']);
+
+function inheritedBranchSetting(node, key, fallback) {
+  for (let current = node; current; current = current.parent) {
+    if (current[key]) return current[key];
+  }
+  return fallback;
+}
+
+function branchLayoutFor(node) {
+  return inheritedBranchSetting(node, 'branchLayout', 'horizontal');
+}
 
 function measureTitleWidth(titleEl) {
   const probe = document.createElement('span');
@@ -2695,12 +2708,45 @@ function createShadowsForChild(child, previous) {
   return nodes.filter(n => n._isShadow && n._source === child.parent).map(parent => {
     const index = previous ? parent.children.findIndex(n => n._source === previous) : -1;
     const shadow = createShadowNode(child, parent);
+    inheritNodeProperties(shadow, child);
     if (index >= 0) {
       parent.children.pop();
       parent.children.splice(index + 1, 0, shadow);
     }
     return shadow;
   });
+}
+
+function inheritNodeProperties(node, creator) {
+  const oldShape = node.pillShape;
+  Object.assign(node, {
+    pillShape: creator.pillShape || 'rectangle',
+    titleHidden: !!creator.titleHidden,
+    frameShadow: !!creator.frameShadow,
+    background: creator.background ? { ...creator.background } : null,
+    cloud: creator.cloud ? { ...creator.cloud, board: node.type === 'board' && !!creator.cloud.board } : null,
+    layoutMode: creator.layoutMode || 'flow',
+    checkEnabled: !!creator.checkEnabled,
+    checkProgress: !!creator.checkProgress,
+    checkSummary: !!creator.checkSummary,
+    dueDate: creator.dueDate,
+    context: creator.context,
+    tags: creator.tags?.slice()
+  });
+  node.el.classList.replace('shape-' + oldShape, 'shape-' + node.pillShape);
+  updateNodeAppearance(node);
+  if (node.background) applyBoardBackground(node);
+  renderContentElements(node);
+  updateCheckDisplay(node);
+  updateTaskStatus(node);
+  node.updatePillWidth(false);
+}
+
+function createNewNode(title, x, y, parent, { creator = parent, type = 'normal', placeholder = false } = {}) {
+  const node = createNode(title, x, y, parent, type);
+  if (placeholder && title) node.titlePlaceholder = true;
+  if (creator) inheritNodeProperties(node, creator);
+  return node;
 }
 
 function mountBranchNode(node) {
@@ -2715,9 +2761,9 @@ function mountBranchNode(node) {
   parent?.updateFoldBtn?.();
 }
 
-function layoutAffectedBranches(branches) {
+function layoutAffectedBranches(branches, drawNestedEdges = false) {
   const [root, ...relatedRoots] = new Set(branches.map(layoutRootFor));
-  layoutHierarchical(root, { relatedRoots });
+  layoutHierarchical(root, { relatedRoots, drawNestedEdges });
 }
 
 function initAttachmentNode(node, attachment) {
@@ -2726,18 +2772,27 @@ function initAttachmentNode(node, attachment) {
   node.setRolled(false, { animate: false });
 }
 
+const NEW_NODE_LABELS = { canvas: 'New map', document: 'New document', query: 'New query' };
+
+function newBranchNoteY(parent, y) {
+  if (branchLayoutFor(parent) !== 'absolute') return y;
+  return parent.children.reduce((bottom, child) =>
+    sharesParentCanvas(child, parent) ? Math.max(bottom, subtreeBounds(child).maxY + 24) : bottom, y);
+}
+
 function addChildOfType(type, parent = selected, attachment = null) {
   if (!parent) return;
   // Adding through a shadow edits its source while keeping the selection in the active view.
   const source = parent._isShadow && parent._source ? parent._source : parent;
   const x = type === 'floating' ? source.x + nodeW(source) + 80 : source.x + 220;
-  const y = type === 'floating' ? source.y + source.children.filter(c => c.type === 'floating').length * 70 : source.y + 40;
-  const labels = { canvas: 'New map', document: 'New document', query: 'New query' };
-  const label = attachment ? escapeHtml(attachment.name) : labels[type] || (type === 'floating' ? 'Note' : 'New node');
-  const child = createNode(label, x, y, source, labels[type] ? 'normal' : type);
+  const y = type === 'floating' ? source.y + source.children.filter(c => c.type === 'floating').length * 70
+    : newBranchNoteY(source, source.y + 40);
+  const typed = NEW_NODE_LABELS[type];
+  const label = attachment ? escapeHtml(attachment.name) : typed || (type === 'floating' ? 'Note' : 'New node');
+  const child = createNewNode(label, x, y, source, { type: typed ? 'normal' : type, placeholder: !attachment });
   child.side = source.side || 'right';
   child._inBody = !!source._inBody;
-  if (labels[type]) child.bodyType = type;
+  if (typed) child.bodyType = type;
   if (type === 'canvas' && !child._inBody) child.isNestedMapRoot = true;
   if (type === 'floating') child.el.style.outline = '3px dashed #FF9800';
   mountBranchNode(child);
@@ -2756,8 +2811,11 @@ function addSiblingOfType(type, current = selected, attachment = null) {
   const parent = source.parent;
   if (!parent) return;
   const idx = parent.children.indexOf(source);
-  const label = attachment ? escapeHtml(attachment.name) : type === 'floating' ? 'Note' : 'Sibling';
-  const sib = createNode(label, source.x, source.y + 80, null, type);
+  const typed = NEW_NODE_LABELS[type];
+  const label = attachment ? escapeHtml(attachment.name) : typed || (type === 'floating' ? 'Note' : 'Sibling');
+  const sib = createNewNode(label, source.x, newBranchNoteY(parent, source.y + 80), null,
+    { creator: source, type: typed ? 'normal' : type, placeholder: !attachment });
+  if (typed) sib.bodyType = type;
   sib.side = source.side || 'right';
   sib.parent = parent;
   parent.children.splice(idx + 1, 0, sib);
@@ -2775,12 +2833,12 @@ function addSiblingOfType(type, current = selected, attachment = null) {
   selectAndPan(target);
 }
 let typeMenu = null;
-function showTypeMenu(anchor, onPick, floating = false) {
+function showTypeMenu(anchor, onPick, floating = false, editActions = []) {
   if (typeMenu) typeMenu.remove();
   typeMenu = document.createElement('div');
   typeMenu.className = 'type-menu action-menu';
   typeMenu.style.cssText = 'position:fixed;background:#2A2A2A;border:1px solid #555;border-radius:8px;padding:6px;z-index:1010;display:flex;flex-direction:column;gap:4px;overflow:auto;box-sizing:border-box;';
-  const items = [
+  const nodeTypes = onPick ? [
     { t: 'normal', label: 'Node', icon: MENU_ICONS.node },
     { t: 'canvas', label: 'Canvas', icon: MENU_ICONS.canvas },
     { t: 'document', label: 'Document', icon: MENU_ICONS.document },
@@ -2788,14 +2846,16 @@ function showTypeMenu(anchor, onPick, floating = false) {
     ...(floating ? [{ t: 'label', label: 'Text label', icon: MENU_ICONS.label }] : [{ t: 'floating', label: 'Floating', icon: MENU_ICONS.floating }]),
     { t: 'image', label: 'Image', icon: MENU_ICONS.image },
     { t: 'attachment', label: floating ? 'Attachment' : anchor.id === 'btnAddSibling' ? 'Attachment sibling' : 'Attachment child', icon: MENU_ICONS.attachment }
-  ];
+  ] : [];
+  const items = [...editActions, ...nodeTypes];
   items.forEach(it => {
     const b = menuAction(it.label, it.icon);
     b.onpointerdown = (e) => { e.stopPropagation(); };
     b.onclick = (e) => {
       e.stopPropagation();
       e.preventDefault();
-      onPick(it.t);
+      if (it.action) it.action();
+      else onPick(it.t);
       if (typeMenu) { typeMenu.remove(); typeMenu = null; }
     };
     typeMenu.appendChild(b);
@@ -2926,19 +2986,62 @@ function attachmentCaretSpot(owner, editor) {
   return spotInBody(owner, { x: rect.left, y });
 }
 
-function showFloatingCreation(spot) {
-  const { point, owner, root } = spot;
-  const previous = typeMenu?.creationSpot;
-  if (previous && previous.owner === owner && Math.hypot(previous.point.x - point.x, previous.point.y - point.y) < 8) return;
+function editorMenuRange(editor, { x, y }) {
+  const selection = editor.selectionRange();
+  if (selection && !selection.collapsed && Array.from(selection.getClientRects()).some(rect =>
+    x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)) return selection;
+  const caret = document.caretRangeFromPoint?.(x, y);
+  if (caret && editor.view.dom.contains(caret.startContainer)) return caret;
+  const end = document.createRange();
+  end.selectNodeContents(editor.view.dom);
+  end.collapse(false);
+  return end;
+}
+
+function pressMenuTarget(event) {
+  const spot = floatingCreationTarget(event);
+  const editor = mode === 'select' && !editorAnnotating && !resizing &&
+    !event.target.closest('button, .row-grip, .col-grip, .resize, .note-attachment-chip') &&
+    tiptapEditor?.element.contains(event.target) ? tiptapEditor : null;
+  if (!spot && !editor) return null;
+  const point = { x: event.clientX, y: event.clientY };
+  return { point, spot, editor, range: editor && editorMenuRange(editor, point) };
+}
+
+async function pasteEditorText(editor, range) {
+  try {
+    const text = MindMap.readNativeClipboard
+      ? await MindMap.readNativeClipboard()
+      : await navigator.clipboard.readText();
+    if (editor !== tiptapEditor) return;
+    if (!text) { alert('There is no text on the clipboard.'); return; }
+    editor.runCommand('insertText', text, range);
+  } catch {
+    alert('MindNote could not read the clipboard.');
+  }
+}
+
+function showPressMenu(target) {
+  const { point, spot, editor, range } = target;
+  const previous = typeMenu?.pressTarget;
+  if (previous && previous.spot?.owner === spot?.owner && previous.editor === editor &&
+    Math.hypot(previous.point.x - point.x, previous.point.y - point.y) < 8) return;
   if (panStart) endPanMode();
   const anchor = { getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0) };
-  showTypeMenu(anchor, type => {
+  const editActions = [];
+  if (editor) {
+    if (!range.collapsed) editActions.push(
+      { label: 'Cut', icon: MENU_ICONS.cut, action: () => editor.runCommand('cut', null, range) },
+      { label: 'Copy', icon: MENU_ICONS.copy, action: () => editor.runCommand('copy', null, range) });
+    editActions.push({ label: 'Paste', icon: MENU_ICONS.paste, action: () => pasteEditorText(editor, range) });
+  }
+  showTypeMenu(anchor, spot ? type => {
     if (type === 'attachment' || type === 'image') {
-      MindMap.pickAttachment(owner || root, type === 'image' ? 'image/*' : '', { placement: 'floating', spot });
+      MindMap.pickAttachment(spot.owner || spot.root, type === 'image' ? 'image/*' : '', { placement: 'floating', spot });
     }
     else createFloatingAt(spot, type);
-  }, true);
-  typeMenu.creationSpot = spot;
+  } : null, true, editActions);
+  typeMenu.pressTarget = target;
 }
 
 let creationHold = null;
@@ -2949,17 +3052,20 @@ function clearCreationHold() {
 document.addEventListener('pointerdown', event => {
   clearCreationHold();
   if (event.button !== 0 || !event.isPrimary) return;
-  const spot = floatingCreationTarget(event);
-  if (!spot) return;
-  creationHold = { pointer: event.pointerId, spot, threshold: canvasDragThreshold(event), timer: setTimeout(() => {
-    const location = floatingCreationTarget(event);
+  const target = pressMenuTarget(event);
+  if (!target) return;
+  creationHold = { pointer: event.pointerId, point: target.point, threshold: canvasDragThreshold(event), timer: setTimeout(() => {
+    const current = pressMenuTarget(event);
     clearCreationHold();
-    if (location) showFloatingCreation(location);
+    if (current && current.editor === target.editor) {
+      if (target.range && !target.range.collapsed) current.range = target.range;
+      showPressMenu(current);
+    }
   }, 450) };
 }, true);
 document.addEventListener('pointermove', event => {
   if (creationHold?.pointer !== event.pointerId) return;
-  const { point } = creationHold.spot;
+  const { point } = creationHold;
   if (Math.hypot(event.clientX - point.x, event.clientY - point.y) >= creationHold.threshold) clearCreationHold();
 }, true);
 for (const name of ['pointerup', 'pointercancel']) {
@@ -2968,11 +3074,12 @@ for (const name of ['pointerup', 'pointercancel']) {
   }, true);
 }
 document.addEventListener('contextmenu', event => {
-  const spot = floatingCreationTarget(event);
-  if (!spot) return;
+  const target = pressMenuTarget(event);
+  if (!target) return;
   event.preventDefault();
   clearCreationHold();
-  showFloatingCreation(spot);
+  if (target.editor && typeMenu?.pressTarget?.editor === target.editor) return;
+  showPressMenu(target);
 });
 
 // =============================================================================
@@ -3018,6 +3125,8 @@ const MENU_ICONS = {
   share: '<path d="M4 12v8h16v-8M16 6l-4-4-4 4m4-4v13"/>',
   source: '<rect x="3" y="8" width="11" height="13" rx="2"/><path d="M10 14 21 3m-7 0h7v7"/>',
   copy: '<rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 4H4v12"/>',
+  cut: '<circle cx="6" cy="7" r="3"/><circle cx="6" cy="17" r="3"/><path d="m8.5 9 11 11m-11-5L20 4"/>',
+  paste: '<path d="M9 5H5v16h14V5h-4M9 3h6v4H9zm0 9h6m-6 4h6"/>',
   search: '<circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/>',
   promote: '<path d="M5 21V4m0 12h9m-3-4 3 4-3 4M4 7h11m-3-4 4 4-4 4"/>',
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M9 9v11m6-11v11"/>',
@@ -3155,7 +3264,7 @@ function promoteToSubnode(n) {
   if (from === to) return;
   const text = tiptapEditor.state.doc.textBetween(from, to);
   if (!text.trim()) return;
-  const child = createNode(text.slice(0, 50), n.x + 200, n.y + 80, n);
+  const child = createNewNode(text.slice(0, 50), n.x + 200, n.y + 80, n);
   child.titleHtml = text.slice(0, 100);
   child.promotedFrom = n.id;
   child.el.querySelector('.title').innerHTML = child.titleHtml;
@@ -3349,6 +3458,23 @@ function showNodeSettings(n) {
           </fieldset>
         </section>
         <section role="tabpanel" id="nsLayout" hidden>
+          <label>Branch layout
+            <select name="branchLayout">
+              <option value="">Match parent’s layout</option>
+              <option value="horizontal">Horizontal flow</option>
+              <option value="absolute">Free form</option>
+              <option value="vertical">Vertical flow</option>
+              <option value="list">List</option>
+              <option value="top-down">Top-down hierarchy</option>
+            </select>
+          </label>
+          <label>Edge style
+            <select name="branchEdgeStyle">
+              <option value="">Match parent’s style</option>
+              <option value="plain">Plain</option>
+              <option value="auto-tapered">Auto-tapered</option>
+            </select>
+          </label>
           <label>Content block layout <select name="layout"><option value="flow">Flow</option><option value="absolute">Absolute</option></select></label>
           <button class="property-button" type="button" data-property-action="force">Apply and run force layout</button>
         </section>
@@ -3413,6 +3539,12 @@ function showNodeSettings(n) {
   fields.showTitle.closest('label').hidden = n === nodes[0] || n.type === 'board';
   fields.frameShadow.checked = !!n.frameShadow;
   fields.cloud.checked = !!n.cloud;
+  fields.branchLayout.value = n.branchLayout || '';
+  fields.branchEdgeStyle.value = n.branchEdgeStyle || '';
+  if (!n.parent) {
+    fields.branchLayout.options[0].text = 'Default (horizontal flow)';
+    fields.branchEdgeStyle.options[0].text = 'Default (plain)';
+  }
   fields.layout.value = n.layoutMode || 'flow';
   fields.variable.value = n.name || '';
   fields.query.value = n.query || '';
@@ -3453,6 +3585,12 @@ function showNodeSettings(n) {
   dlg.onclose = () => dlg.remove();
   fields.cancel.onclick = () => dlg.close();
   const applyProperties = action => {
+    const branchLayout = fields.branchLayout.value || undefined;
+    const branchLayoutChanged = n.branchLayout !== branchLayout;
+    const edgeStyle = fields.branchEdgeStyle.value || undefined;
+    const edgeStyleChanged = n.branchEdgeStyle !== edgeStyle;
+    n.branchLayout = branchLayout;
+    n.branchEdgeStyle = edgeStyle;
     const oldShape = n.pillShape || 'rectangle';
     n.pillShape = fields.shape.value;
     n.el.classList.replace('shape-' + oldShape, 'shape-' + n.pillShape);
@@ -3482,7 +3620,9 @@ function showNodeSettings(n) {
     n.updatePillWidth(false);
     n.updateFoldBtn();
     n.el.style.transition = transition;
-    layoutAffectedBranches([n]);
+    const nested = branchLayoutChanged ? nodes.filter(node =>
+      node._inBody && node.isNestedMapRoot && node.el.isConnected && isDescendantOf(node, n)) : [];
+    layoutAffectedBranches([n, ...nested], branchLayoutChanged || edgeStyleChanged);
     dlg.close();
     if (action === 'force') layoutForce(nodes[0]);
     if (action === 'table') showTableSchemaDialog(n);
@@ -4425,7 +4565,7 @@ function renderInteractiveEdge(path, edge, nodesInLayer) {
     path.setAttribute('d', (route === 'spline' ? edgeSpline : edgeLine)([start, ...points, end]));
   } else edgeAutoRoute(path, start, end, nodesInLayer, edge.from, edge.to);
   const color = style.color || path.getAttribute('stroke');
-  const width = style.width ?? Number(path.getAttribute('stroke-width'));
+  const width = style.width ?? edge.autoTaperWidth ?? Number(path.getAttribute('stroke-width'));
   const dash = style.pattern ? EDGE_PATTERNS[style.pattern] : path.getAttribute('stroke-dasharray') || '';
   path.setAttribute('stroke', color);
   path.setAttribute('stroke-width', width);
@@ -4440,9 +4580,10 @@ function renderInteractiveEdge(path, edge, nodesInLayer) {
     appendEdgeMarker(defs, path, edge, 'end', color);
   }
   if (style.endMarker === 'none') path.removeAttribute('marker-end');
-  if (style.taper && style.taper !== 'none') {
-    drawEdgeTaper(group, path, style.taper === 'to-start' ? Math.max(.5, width * .25) : width,
-      style.taper === 'to-end' ? Math.max(.5, width * .25) : width, color, dash);
+  const taper = style.taper ?? (edge.autoTaperWidth ? 'to-end' : 'none');
+  if (taper !== 'none') {
+    drawEdgeTaper(group, path, taper === 'to-start' ? Math.max(.5, width * .25) : width,
+      taper === 'to-end' ? Math.max(.5, width * .25) : width, color, dash);
   }
   const selected = activeEdgeKey === edge.key;
   const hit = edgeSvg('path', { class: 'edge-hit', d: path.getAttribute('d'), fill: 'none', stroke: 'transparent',
@@ -4562,9 +4703,12 @@ function editEdgeAppearance(edge) {
     chip.style.background = value;
   });
   addField('Line color', 'color', ink);
-  input('Line width', 'width', style.width ?? edge.width, 'number', .5, 20);
+  const width = input('Line width', 'width', style.width ?? (edge.tree ? '' : edge.width), 'number', .5, 20);
+  if (edge.tree) width.placeholder = String(edge.autoTaperWidth ?? edge.width);
   selectField('Stroke pattern', 'pattern', { default: 'Default', solid: 'Solid', dashed: 'Dashed', dotted: 'Dotted', 'dash-dot': 'Dash-dot' }, style.pattern ?? 'default');
-  selectField('Taper', 'taper', { none: 'None', 'to-end': 'Thinner toward end', 'to-start': 'Thinner toward start' }, style.taper ?? 'none');
+  const tapers = { none: 'None', 'to-end': 'Thinner toward end', 'to-start': 'Thinner toward start' };
+  if (edge.tree) tapers[''] = 'Match branch';
+  selectField('Taper', 'taper', tapers, style.taper ?? (edge.tree ? '' : 'none'));
   selectField('Routing', 'route', EDGE_ROUTES, style.route || 'auto');
   selectField('Start marker', 'startMarker', EDGE_MARKERS, style.startMarker || 'none');
   input('Start marker size', 'startMarkerSize', style.startMarkerSize ?? 13, 'number', 5, 40);
@@ -4588,8 +4732,8 @@ function editEdgeAppearance(edge) {
     const { label, width, pattern, taper, route, startMarker, startMarkerSize, endMarker, endMarkerSize } = values;
     const points = style.points || [];
     edge.update({
-      ...style, label: label.trim(), width: Number(width), pattern: pattern === 'default' ? undefined : pattern,
-      color: lineColor, taper, route, startMarker, endMarker,
+      ...style, label: label.trim(), width: width ? Number(width) : undefined, pattern: pattern === 'default' ? undefined : pattern,
+      color: lineColor, taper: taper || undefined, route, startMarker, endMarker,
       startMarkerSize: Number(startMarkerSize), endMarkerSize: Number(endMarkerSize),
       points: !points.length && ['angular', 'spline'].includes(route) ? [{ along: .5, offset: 0 }] : points
     });
@@ -4633,7 +4777,44 @@ function drawCrossEdges(svg, nodesInLayer) {
   }
 }
 
+function autoTaperWidth(parent, child, depths) {
+  if (inheritedBranchSetting(parent, 'branchEdgeStyle', 'plain') !== 'auto-tapered') return undefined;
+  function depthBelow(node) {
+    if (depths.has(node)) return depths.get(node);
+    const depth = node.children.reduce((max, child) => sharesParentCanvas(child, node)
+      ? Math.max(max, depthBelow(child) + 1) : max, 0);
+    depths.set(node, depth);
+    return depth;
+  }
+  return Math.min(20, 4 + 2 * depthBelow(child));
+}
+
+function treeEdgeGeometry(parent, child, start, end) {
+  const mode = branchLayoutFor(parent);
+  if (mode === 'absolute') {
+    const center = node => ({ x: node.x + nodeW(node) / 2, y: node.y + nodeH(node) / 2 });
+    start = edgeBoundary(parent, center(child));
+    end = edgeBoundary(child, center(parent));
+    return { start, end, d: edgeLine([start, end]) };
+  }
+  if (mode === 'list') {
+    start = { x: parent.x + 8, y: parent.y + nodeH(parent) };
+    end = { x: child.x, y: end.y };
+    return { start, end, d: `M ${start.x} ${start.y} V ${end.y} H ${end.x}` };
+  }
+  if (mode === 'vertical' || mode === 'top-down') {
+    const upward = mode === 'vertical' && child.side === 'left';
+    start = { x: parent.x + layoutNodeWidth(parent) / 2, y: parent.y + (upward ? 0 : nodeH(parent)) };
+    end = { x: child.x + layoutNodeWidth(child) / 2, y: child.y + (upward ? nodeH(child) : 0) };
+    const mid = (start.y + end.y) / 2;
+    return { start, end, d: `M ${start.x} ${start.y} C ${start.x} ${mid}, ${end.x} ${mid}, ${end.x} ${end.y}` };
+  }
+  const mid = (start.x + end.x) / 2;
+  return { start, end, d: `M ${start.x} ${start.y} C ${mid} ${start.y}, ${mid} ${end.y}, ${end.x} ${end.y}` };
+}
+
 function drawBodyEdges() {
+  const depths = new Map();
   document.querySelectorAll('.body-canvas').forEach(canvasLayer => {
     if (editorSaved && !editorSaved.element.contains(canvasLayer)) return;
     keepDocumentTextClear(canvasLayer);
@@ -4658,14 +4839,15 @@ function drawBodyEdges() {
       const x2 = goLeft ? n.x + layoutNodeWidth(n) : n.x;
       const y2 = n.y + cEl.offsetHeight / 2;
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', `M ${x1} ${y1} C ${(x1+x2)/2} ${y1}, ${(x1+x2)/2} ${y2}, ${x2} ${y2}`);
+      const { start, end, d } = treeEdgeGeometry(p, n, { x: x1, y: y1 }, { x: x2, y: y2 });
+      path.setAttribute('d', d);
       path.setAttribute('stroke', '#666');
       path.setAttribute('fill', 'none');
       path.setAttribute('stroke-width', '2');
       svg.appendChild(path);
-      const start = { x: x1, y: y1 }, end = { x: x2, y: y2 };
       renderInteractiveEdge(path, {
         key: `tree-${p.id}-${n.id}`, from: p, to: n, start, end,
+        tree: true, autoTaperWidth: autoTaperWidth(p, n, depths),
         color: path.getAttribute('stroke'), width: Number(path.getAttribute('stroke-width')),
         style: n.parentEdge || {}, update: appearance => { n.parentEdge = appearance; }
       }, nodesIn);
@@ -4679,6 +4861,7 @@ function drawEdges() {
     return;
   }
   edgesSvg.innerHTML = '';
+  const depths = new Map();
   const isVisible = (n) => n.el && n.el.parentNode && n.el.style.display !== 'none';
   const visibleNodes = nodes.filter(n => !n._inBody && isVisible(n));
   visibleNodes.forEach(n => {
@@ -4698,7 +4881,7 @@ function drawEdges() {
     const x2 = goLeft ? n.x + layoutNodeWidth(n) : n.x;
     const y2 = n.y + (tb2 && !n.titleHidden ? tb2.offsetHeight / 2 : n.el.offsetHeight / 2);
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    const d = `M ${x1} ${y1} C ${(x1+x2)/2} ${y1}, ${(x1+x2)/2} ${y2}, ${x2} ${y2}`;
+    const { start, end, d } = treeEdgeGeometry(p, n, { x: x1, y: y1 }, { x: x2, y: y2 });
     path.setAttribute('d', d);
     path.setAttribute('stroke', (p.depthColor) || '#666');
     path.setAttribute('fill', 'none');
@@ -4710,9 +4893,9 @@ function drawEdges() {
     path.dataset.tgt = n.id;
     path.dataset.implicit = '1';
     edgesSvg.appendChild(path);
-    const start = { x: x1, y: y1 }, end = { x: x2, y: y2 };
       renderInteractiveEdge(path, {
         key: `tree-${p.id}-${n.id}`, from: p, to: n, start, end,
+        tree: true, autoTaperWidth: autoTaperWidth(p, n, depths),
         color: path.getAttribute('stroke'), width: Number(path.getAttribute('stroke-width')),
         style: n.parentEdge || {}, update: appearance => { n.parentEdge = appearance; }
       }, visibleNodes);
@@ -5463,11 +5646,13 @@ function endDrag(ev) {
     queueJmmLayoutSave();
     return;
   } else if (d.n.parent && !d.n.isNestedMapRoot) {
-    const mid = d.n.parent.x + d.n.parent.el.offsetWidth / 2;
-    const newSide = d.n.x + d.n.el.offsetWidth / 2 < mid ? 'left' : 'right';
-    if (d.n.side !== newSide) {
-      d.n.side = newSide;
-      setSideRecursive(d.n, newSide);
+    const parent = d.n.parent;
+    const layout = branchLayoutFor(parent);
+    if (layout === 'horizontal' || layout === 'vertical') {
+      const coordinate = node => layout === 'horizontal'
+        ? node.x + node.el.offsetWidth / 2 : node.y + node.el.offsetHeight / 2;
+      const side = coordinate(d.n) < coordinate(parent) ? 'left' : 'right';
+      if (d.n.side !== side) setSideRecursive(d.n, side);
     }
     const layoutRoot = layoutRootFor(d.n);
     if (layoutRoot) layoutHierarchical(layoutRoot);
@@ -5838,14 +6023,118 @@ let layoutInProgress = false;
 
 function layoutRootFor(n) {
   if (!n) return nodes[0];
-  if (n._inBody || n.isNestedMapRoot) {
+  if (n._inBody) {
     let r = n;
     while (r && !r.isNestedMapRoot && r.parent) r = r.parent;
     if (r && r.isNestedMapRoot) return r;
   }
   return nodes[0];
 }
-function layoutNodeGeometry(root, isNestedLayout) {
+
+function layoutBranchModes(root, isNestedLayout, savedGeometry) {
+  const hGap = 40, vGap = 24;
+
+  function stack(plans, axis, gap, center) {
+    const min = axis === 'x' ? 'minX' : 'minY';
+    const max = axis === 'x' ? 'maxX' : 'maxY';
+    const span = plan => plan.bounds[max] - plan.bounds[min];
+    const length = plans.reduce((sum, plan) => sum + span(plan) + gap, -gap);
+    let cursor = center == null ? 0 : center - length / 2;
+    for (const plan of plans) {
+      plan[axis] = cursor - plan.bounds[min];
+      cursor += span(plan) + gap;
+    }
+  }
+
+  function planBranch(node, mode) {
+    const width = layoutNodeWidth(node);
+    const height = Math.max(nodeH(node), 36);
+    const children = node.folded ? [] : node.children.filter(child =>
+      child.type !== 'floating' && sharesParentCanvas(child, node) &&
+      child.el.isConnected && child.el.style.display !== 'none')
+      .map(child => planBranch(child, child.branchLayout || mode));
+    const before = children.filter(child => child.node.side === 'left');
+    const after = children.filter(child => child.node.side !== 'left');
+    const bounds = { minX: 0, minY: 0, maxX: width, maxY: height };
+
+    switch (mode) {
+      case 'absolute': {
+        // When importing a map without coordinates, start its unplaced notes in a column.
+        const unplaced = new Set(children.filter(({ node: child }) => {
+          const saved = savedGeometry?.get(child.id);
+          return savedGeometry && (saved?.x == null || saved?.y == null);
+        }));
+        stack([...unplaced], 'y', vGap);
+        for (const child of children) {
+          if (unplaced.has(child)) child.x = width + hGap - child.bounds.minX;
+          else {
+            child.x = child.node.x - node.x;
+            child.y = child.node.y - node.y;
+          }
+        }
+        break;
+      }
+      case 'vertical':
+        stack(before, 'x', hGap, width / 2);
+        stack(after, 'x', hGap, width / 2);
+        for (const child of before) child.y = -vGap - child.bounds.maxY;
+        for (const child of after) child.y = height + vGap - child.bounds.minY;
+        break;
+      case 'top-down':
+        stack(children, 'x', hGap, width / 2);
+        for (const child of children) child.y = height + vGap - child.bounds.minY;
+        break;
+      case 'list':
+        stack(children, 'y', vGap);
+        for (const child of children) {
+          child.x = 22;
+          child.y += height + vGap;
+        }
+        break;
+      default:
+        stack(before, 'y', vGap, height / 2);
+        stack(after, 'y', vGap, height / 2);
+        for (const child of before) child.x = -hGap - child.bounds.maxX;
+        for (const child of after) child.x = width + hGap - child.bounds.minX;
+    }
+    for (const child of children) {
+      bounds.minX = Math.min(bounds.minX, child.x + child.bounds.minX);
+      bounds.minY = Math.min(bounds.minY, child.y + child.bounds.minY);
+      bounds.maxX = Math.max(bounds.maxX, child.x + child.bounds.maxX);
+      bounds.maxY = Math.max(bounds.maxY, child.y + child.bounds.maxY);
+    }
+    if (node.type === 'board') {
+      const frameWidth = node.boardW || BOARD_MIN_W;
+      const frameX = node.side === 'left' ? width - frameWidth : 0;
+      bounds.minX = Math.min(bounds.minX, frameX);
+      bounds.minY = Math.min(bounds.minY, -BOARD_FRAME_TOP);
+      bounds.maxX = Math.max(bounds.maxX, frameX + frameWidth);
+      bounds.maxY = Math.max(bounds.maxY, (node.boardH || BOARD_MIN_H) - BOARD_FRAME_TOP);
+    }
+    return { node, children, bounds, x: 0, y: 0 };
+  }
+
+  function place(plan, x, y) {
+    shiftNode(plan.node, x - plan.node.x, y - plan.node.y);
+    for (const child of plan.children) place(child, x + child.x, y + child.y);
+  }
+
+  const roots = isNestedLayout ? [root] : nodes.filter(node => !node.parent && node.el.style.display !== 'none');
+  for (const node of roots) {
+    const relative = node !== root && node._rootDx != null;
+    place(planBranch(node, branchLayoutFor(node)),
+      relative ? root.x + node._rootDx : node.x, relative ? root.y + node._rootDy : node.y);
+  }
+  const inLayout = node => isNestedLayout ? layoutRootFor(node) === root : !node._inBody;
+  boardsDeepestFirst().filter(inLayout).forEach(fitBoardToDescendants);
+}
+
+function layoutNodeGeometry(root, isNestedLayout, savedGeometry) {
+  if (branchLayoutFor(root) !== 'horizontal' || nodes.some(node => node.branchLayout && node.branchLayout !== 'horizontal' &&
+    (isNestedLayout ? node.el.parentElement === root.el.parentElement : !node._inBody))) {
+    layoutBranchModes(root, isNestedLayout, savedGeometry);
+    return;
+  }
   const rootX = root.x;
   const rootY = root.y;
   const hGap = 40;
@@ -6063,10 +6352,10 @@ function layoutHierarchical(root, { savedGeometry, reflow = true, anchor, relate
       const saved = savedGeometry.get(n.id);
       return saved?.x == null || saved?.y == null;
     }))) {
-      layoutNodeGeometry(root, isNestedLayout);
+      layoutNodeGeometry(root, isNestedLayout, savedGeometry);
       const otherRoots = savedGeometry ? nodes.filter(n => n._inBody && n.isNestedMapRoot) : relatedRoots;
       for (const other of otherRoots) {
-        layoutNodeGeometry(other, !!(other._inBody || other.isNestedMapRoot));
+        layoutNodeGeometry(other, !!(other._inBody || other.isNestedMapRoot), savedGeometry);
       }
     }
     if (savedGeometry) restoreMapGeometry(root, savedGeometry);
@@ -6636,6 +6925,13 @@ function wireToolbarButton(btn, action) {
     action(e);
   };
 }
+function titleEditRange(editor, node) {
+  const range = document.createRange();
+  range.selectNodeContents(editor.view.dom);
+  if (!(node._source || node).titlePlaceholder) range.collapse(false);
+  return range;
+}
+
 function openTiptapEditor(n, field, draft = null) {
   if ((n.bodyType === 'canvas' || n.attachment || n._source?.attachment) && field === 'body') return;
   if (editingNode && (editingNode !== n || editingField !== field)) closeTiptapEditor({ reflow: false });
@@ -6864,10 +7160,13 @@ function openTiptapEditor(n, field, draft = null) {
   // Load ink even when opening the editor in text mode.
   ensureInkOverlay().strokes = loadInk(n);
   showInkPreview(n);
-  requestAnimationFrame(() => { 
-    if (tiptapEditor) {
-      tiptapEditor.commands.focus('end');
-    }
+  const editor = tiptapEditor;
+  const startingText = editor.getText();
+  requestAnimationFrame(() => {
+    if (editor !== tiptapEditor) return;
+    if (field === 'title' && !draft && (n._source || n).titlePlaceholder && editor.getText() === startingText) {
+      editor.focusSelection(titleEditRange(editor, n));
+    } else editor.commands.focus('end');
   });
   // Single post-commit sync. Selection-guarded: does not clear the caret,
   // and updateLiveFormulas never rewrites td/th textContent.
@@ -6875,6 +7174,7 @@ function openTiptapEditor(n, field, draft = null) {
     if (tiptapEditor) updateLiveFormulas(tiptapEditor);
   });
   updateToolbarState(tiptapEditor);
+  return editor;
 }
 
 let gripDragging = false;
@@ -7470,6 +7770,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
     return;
   }
   const node = editingNode;
+  const titleOwner = node._source || node;
   const field = editingField;
   const host = field === 'body' ? node.el.querySelector('.body-content') : node.el.querySelector('.title');
   const titlebar = field === 'title' ? host.closest('.titlebar') : null;
@@ -7486,7 +7787,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
   const text = tiptapEditor.getText() || '';
   const prev = {
     titleHtml: node.titleHtml, bodyHtml: node.bodyHtml, html: node.html, text: node.text,
-    tableSchema: node.tableSchema, tableRows: node.tableRows
+    tableSchema: node.tableSchema, tableRows: node.tableRows, titlePlaceholder: titleOwner.titlePlaceholder
   };
   if (field === 'body') {
     if (node.query !== undefined) {
@@ -7571,6 +7872,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
     node.titleHtml = ink + html;
     node.html = ink + html;
     node.text = text;
+    if (titleOwner.titlePlaceholder && text !== noteText(prev.titleHtml)) delete titleOwner.titlePlaceholder;
   }
   node.el.classList.remove('editing');
   delete node.el.dataset.annotating;
@@ -7620,14 +7922,16 @@ function closeTiptapEditor({ reflow = true } = {}) {
   if (isQuery) updateQueryNodes();
   const next = {
     titleHtml: node.titleHtml, bodyHtml: node.bodyHtml, html: node.html, text: node.text,
-    tableSchema: node.tableSchema, tableRows: node.tableRows
+    tableSchema: node.tableSchema, tableRows: node.tableRows, titlePlaceholder: titleOwner.titlePlaceholder
   };
   if (prev.titleHtml !== next.titleHtml || prev.bodyHtml !== next.bodyHtml) {
-    const restore = snapshot => {
+    const restore = ({ titlePlaceholder, ...snapshot }) => {
       Object.assign(node, snapshot);
       if (host) host.innerHTML = (field === 'body' ? node.bodyHtml : node.titleHtml) || '';
-      if (field === 'title') layoutEditedTitle(node);
-      else layoutHierarchical(nodes[0]);
+      if (field === 'title') {
+        titleOwner.titlePlaceholder = titlePlaceholder;
+        layoutEditedTitle(node);
+      } else layoutHierarchical(nodes[0]);
     };
     pushHistory({ undo: () => restore(prev), redo: () => restore(next) });
     MindMap.saveLibraryEdit?.();
@@ -9258,7 +9562,7 @@ function inkToSvg(strokes, w, h, cls) {
 document.addEventListener('scroll', syncInkOverlay, true);
 function addTypedNode(owner, bodyType, label) {
   if (!owner || !owner.el) return null;
-  const child = createNode(label || 'New', owner.x + 40, owner.y + 40, owner, 'normal');
+  const child = createNewNode(label || 'New', owner.x + 40, owner.y + 40, owner, { placeholder: true });
   child.bodyType = bodyType;
   child.side = owner.side || 'right';
   if (typeof fadeIn === 'function') fadeIn(child);
@@ -9450,11 +9754,15 @@ function createFloatingAt(spot, type, attachment = null) {
   const { owner, root } = spot;
   if (!nodes.includes(root) || (owner && !nodes.includes(owner))) return;
   const body = owner?.el.querySelector(':scope > .body');
-  const labels = { canvas: 'New map', document: 'New document', query: 'New query' };
-  const label = attachment ? escapeHtml(attachment.name) : type === 'label' ? '' : labels[type] || 'New note';
-  const n = createNode(label, Math.round(spot.x), Math.round(spot.y), owner);
-  if (labels[type]) n.bodyType = type;
-  if (type === 'label') { n.titleHidden = true; n.pillShape = 'unframed'; n.el.classList.replace('shape-rectangle', 'shape-unframed'); }
+  const typed = NEW_NODE_LABELS[type];
+  const label = attachment ? escapeHtml(attachment.name) : type === 'label' ? '' : typed || 'New note';
+  const n = createNewNode(label, Math.round(spot.x), Math.round(spot.y), owner, { placeholder: !attachment });
+  if (typed) n.bodyType = type;
+  if (type === 'label') {
+    n.titleHidden = true;
+    n.el.classList.replace('shape-' + n.pillShape, 'shape-unframed');
+    n.pillShape = 'unframed';
+  }
   if (type === 'query') n.query = '';
   if (attachment) {
     if (body && spot.y + n.el.offsetHeight + 80 > body.clientHeight) {
@@ -9491,7 +9799,7 @@ function addNestedMap(owner) {
   const canvasLayer = ensureBodyCanvas(bodyEl);
   const lockedW = bodyEl.offsetWidth || 200;
   const lockedH = bodyEl.offsetHeight || 120;
-  const child = createNode('New map', 0, 0, owner, 'normal');
+  const child = createNewNode('New map', 0, 0, owner, { placeholder: true });
   child._inBody = true;
   child.isNestedMapRoot = true;
   child.bodyType = 'canvas';
@@ -9503,7 +9811,6 @@ function addNestedMap(owner) {
   child.el.style.position = 'absolute';
   child.el.style.zIndex = '10';
   child.el.style.pointerEvents = 'auto';
-  child.el.style.width = '120px';
   child.el.style.minWidth = '100px';
   child.x = 40;
   child.y = 40;
@@ -13729,6 +14036,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
       type: ['normal', 'board', 'floating'].includes(raw.type) ? raw.type : 'normal',
       pillShape: ['rectangle', 'sharp', 'ellipse', 'underline', 'unframed'].includes(raw.pillShape) ? raw.pillShape : 'rectangle'
     };
+    if (raw.titlePlaceholder === true) node.titlePlaceholder = true;
+    if (BRANCH_LAYOUTS.has(raw.branchLayout)) node.branchLayout = raw.branchLayout;
+    if (BRANCH_EDGE_STYLES.has(raw.branchEdgeStyle)) node.branchEdgeStyle = raw.branchEdgeStyle;
     for (const key of ['name', 'dueDate', 'context', 'query', 'gtdView', 'queryText']) {
       if (typeof raw[key] === 'string') node[key] = raw[key];
     }
@@ -14143,10 +14453,21 @@ function guardedObserver(name, callback, maxCalls = 50) {
       location.href = 'mindnote:map-library';
     });
   }
-  window.MindMap.enableNativeMapLibrary = (id, session) => {
+  let clipboardRequest = null;
+  window.MindMap.finishNativeClipboardRead = text => {
+    const resolve = clipboardRequest;
+    clipboardRequest = null;
+    resolve?.(text);
+  };
+  window.MindMap.enableNativeMapLibrary = (id, session, supportsClipboard = false) => {
     nativeLibraryEnabled = true;
     libraryActive = mapDocumentId(id);
     librarySession = mapDocumentId(session);
+    if (supportsClipboard) MindMap.readNativeClipboard = () => new Promise(resolve => {
+      if (clipboardRequest) { resolve(null); return; }
+      clipboardRequest = resolve;
+      location.href = 'mindnote:paste-text';
+    });
     if (libraryActive) scheduleLibrarySave();
   };
   window.MindMap.getNativeMapLibraryRequest = () => libraryRequest?.request;
@@ -14434,7 +14755,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
         } else {
           const source = {
             schemaVersion: SCHEMA_VERSION, documentId: createJmmId(), name: label,
-            nodes: [{ id: 1, parentId: null, titleHtml: escapeHtml(label) }], nextNodeId: 2
+            nodes: [{ id: 1, parentId: null, branchEdgeStyle: 'auto-tapered',
+              titleHtml: `<strong><span style="font-size: 22px;">${escapeHtml(label)}</span></strong>` }],
+            nextNodeId: 2
           };
           await archiveLibraryImport(source, label + '.jmm');
           return;
@@ -14892,13 +15215,8 @@ document.addEventListener('keydown', (e) => {
   // Typing starts title edit
   if (!ctrl && !e.altKey && e.key.length === 1 && !e.metaKey) {
     e.preventDefault();
-    openTiptapEditor(n, 'title');
-    setTimeout(() => {
-      if (tiptapEditor) {
-        tiptapEditor.commands.insertContent(e.key);
-        tiptapEditor.commands.focus('end');
-      }
-    }, 50);
+    const editor = openTiptapEditor(n, 'title');
+    editor?.runCommand('insertText', e.key, titleEditRange(editor, n));
     return;
   }
 });

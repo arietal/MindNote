@@ -1339,8 +1339,9 @@ async function run() {
       await selectNode(views.report);
       await mapPage.keyboard.press('Enter');
       assert.deepEqual(await mapPage.evaluate(() => [
-        !!selected._isShadow, selected.parent.id, selected.parent.children[selected.parent.children.indexOf(selected) - 1].id
-      ]), [false, 4060, 4061]);
+        !!selected._isShadow, selected.parent.id, selected._source?.context,
+        selected._source?.parent.children[selected._source.parent.children.indexOf(selected._source) - 1].id
+      ]), [true, 4065, 'work', 4061]);
 
       await selectNode(views.template);
       await mapPage.keyboard.press('Enter');
@@ -1377,6 +1378,218 @@ async function run() {
   });
 
   // === Add Child/Sibling ===
+  test('new nodes inherit their creator settings and replace the default title on first edit', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1050, height: 800 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 8520, titleHtml: 'Parent', pillShape: 'ellipse', frameShadow: true, layoutMode: 'absolute',
+            background: { type: 'color', color: '#dfedff' }, cloud: { shape: 'rect', border: '#3949ab' },
+            checkEnabled: true, checked: true, dueDate: '2035-06-15', context: 'work', tags: ['review'],
+            name: 'parentData', tableSchema: [{ name: 'value', type: 'number' }], bodyHtml: '<p>Parent text</p>' },
+          { id: 8521, parentId: 8520, titleHtml: 'Sibling template', side: 'left', pillShape: 'underline',
+            background: { type: 'color', color: '#fff3db' }, checkEnabled: true, checkProgress: true,
+            context: 'home', tags: ['planning'], name: 'siblingData', progress: 0.75 },
+          { id: 8522, parentId: 8520, titleHtml: 'New node' }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      await preview.keyboard.press('Tab');
+      const inherited = id => preview.evaluate(id => {
+        const creator = nodes.find(node => node.id === id);
+        const child = selected;
+        const appearance = ['pillShape', 'titleHidden', 'frameShadow', 'background', 'cloud'];
+        const tasks = ['checkEnabled', 'checkProgress', 'checkSummary', 'dueDate', 'context', 'tags'];
+        const comparable = value => value == null || value === false ? null : value;
+        return {
+          settings: [...appearance, 'layoutMode', ...tasks].every(key =>
+            JSON.stringify(comparable(child[key])) === JSON.stringify(comparable(creator[key]))),
+          independent: ['background', 'cloud', 'tags'].every(key => !creator[key] || child[key] !== creator[key]),
+          data: [child.name, child.bodyHtml, child.tableSchema ?? null, child.query ?? null],
+          completion: [!!child.checked, child._progress || 0]
+        };
+      }, id);
+      assert.deepEqual(await inherited(8520), {
+        settings: true, independent: true, data: ['', '', null, null], completion: [false, 0]
+      });
+      const title = preview.locator('.node.selected > .titlebar > .title');
+      const editor = title.locator('.ProseMirror[contenteditable="true"]');
+      const done = preview.getByRole('button', { name: 'Done', exact: true });
+      await title.dblclick();
+      await preview.waitForFunction(() => window.getSelection().toString() === 'New node');
+      await preview.keyboard.insertText('Child notes');
+      await done.click();
+      assert.equal(await preview.evaluate(() => noteText(selected.titleHtml)), 'Child notes');
+      await title.dblclick();
+      await editor.waitFor();
+      assert.equal(await preview.evaluate(() => window.getSelection().toString()), '');
+      await done.click();
+
+      await preview.evaluate(() => selectAndPan(nodes.find(node => node.id === 8521)));
+      await preview.keyboard.press('Enter');
+      assert.deepEqual(await inherited(8521), {
+        settings: true, independent: true, data: ['', '', null, null], completion: [false, 0]
+      });
+      const newId = await preview.evaluate(() => {
+        const id = selected.id;
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        selectAndPan(nodes.find(node => node.id === id));
+        return id;
+      });
+      await preview.keyboard.type('Next task');
+      await done.click();
+      assert.equal(await title.textContent(), 'Next task');
+      assert.equal(await preview.evaluate(id => nodes.find(node => node.id === id).titlePlaceholder, newId), undefined);
+
+      await preview.evaluate(() => selectAndPan(nodes.find(node => node.id === 8522)));
+      await title.dblclick();
+      await editor.waitFor();
+      assert.equal(await preview.evaluate(() => window.getSelection().toString()), '');
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('branch layouts inherit through descendants until a node overrides or matches its parent', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1200, height: 860 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 8540, titleHtml: 'Root', x: 600, y: 420 },
+          { id: 8541, parentId: 8540, titleHtml: 'Right', side: 'right' },
+          { id: 8542, parentId: 8540, titleHtml: 'Left', side: 'left' },
+          { id: 8543, parentId: 8541, titleHtml: 'Grandchild' },
+          { id: 8544, parentId: 8541, titleHtml: 'Other grandchild' },
+          { id: 8545, parentId: 8543, titleHtml: 'Leaf' }
+        ] });
+      });
+      const setLayout = async (id, value) => {
+        await preview.evaluate(id => showNodeSettings(nodes.find(node => node.id === id)), id);
+        const properties = preview.getByRole('dialog', { name: 'Node properties' });
+        await properties.getByRole('tab', { name: 'Layout' }).click();
+        await properties.getByRole('combobox', { name: 'Branch layout' }).selectOption(value);
+        await properties.getByRole('button', { name: 'Apply', exact: true }).click();
+      };
+      const boxes = () => preview.evaluate(() => nodes.map(node => ({
+        id: node.id, x: node.x, y: node.y, mode: branchLayoutFor(node)
+      })).sort((a, b) => a.id - b.id));
+      const offsets = async () => {
+        const [root, right, left] = await boxes();
+        return [right, left].map(child => [child.x - root.x, child.y - root.y]);
+      };
+      const [root, right, left] = await boxes();
+      assert.ok(left.x < root.x && right.x > root.x);
+      await setLayout(8540, 'top-down');
+      const hierarchy = await boxes();
+      assert.ok(hierarchy.slice(1).every(node => node.y > hierarchy[0].y && node.mode === 'top-down'));
+      assert.equal(hierarchy[1].y, hierarchy[2].y);
+      assert.notEqual(hierarchy[1].x, hierarchy[2].x);
+
+      await setLayout(8543, 'list');
+      await setLayout(8540, 'vertical');
+      const vertical = await boxes();
+      assert.ok(vertical[1].y > vertical[0].y && vertical[2].y < vertical[0].y);
+      assert.deepEqual(vertical.map(node => node.mode), ['vertical', 'vertical', 'vertical', 'list', 'vertical', 'list']);
+      assert.equal(vertical[5].x - vertical[3].x, 22);
+
+      const expectedOffsets = await offsets();
+      await setLayout(8540, 'absolute');
+      assert.deepEqual(await offsets(), expectedOffsets);
+      assert.equal((await boxes())[3].mode, 'list');
+      await preview.evaluate(() => selectAndPan(nodes.find(node => node.id === 8541)));
+      const bar = preview.locator('.node.selected > .titlebar');
+      await preview.waitForFunction(() => !selected.el.getAnimations().some(animation => animation.playState === 'running'));
+      const drag = await bar.boundingBox();
+      await preview.mouse.move(drag.x + 25, drag.y + 16);
+      await preview.mouse.down();
+      await preview.mouse.move(drag.x + 95, drag.y + 51, { steps: 5 });
+      await preview.mouse.up();
+      const dragged = await offsets();
+      assert.deepEqual(dragged[0], [expectedOffsets[0][0] + 70, expectedOffsets[0][1] + 35]);
+      await setLayout(8543, '');
+      assert.ok((await boxes()).every(node => node.mode === 'absolute'));
+      await preview.evaluate(() => select(nodes.find(node => node.id === 8540)));
+      await preview.keyboard.press('Tab');
+      assert.deepEqual(await preview.evaluate(() => [selected.branchLayout, branchLayoutFor(selected)]), [undefined, 'absolute']);
+
+      const saved = await preview.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+      assert.equal(saved.nodes.find(node => node.id === 8540).branchLayout, 'absolute');
+      assert.equal(saved.nodes.find(node => node.id === 8543).branchLayout, undefined);
+      await preview.evaluate(map => loadJsonData(map), saved);
+      assert.deepEqual(await offsets(), dragged);
+      await setLayout(8540, 'list');
+      const list = await boxes();
+      assert.ok(list[2].y > list[1].y);
+      assert.equal(list[1].x, list[2].x);
+      await setLayout(8540, 'horizontal');
+      const horizontal = await boxes();
+      assert.ok(horizontal[2].x < horizontal[0].x && horizontal[1].x > horizontal[0].x);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('new maps have a prominent root and edge taper follows the depth of each branch', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1200, height: 860 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.locator('#tbBack').click();
+      const manager = preview.getByRole('dialog', { name: 'My maps' });
+      await manager.getByRole('button', { name: 'New map', exact: true }).click();
+      await manager.getByLabel('Map name').fill('Tapered map');
+      await manager.getByRole('button', { name: 'Create', exact: true }).click();
+      await manager.waitFor({ state: 'hidden' });
+      const rootTitle = preview.locator('.node > .titlebar .title strong span').getByText('Tapered map');
+      assert.deepEqual(await rootTitle.evaluate(title => {
+        const style = getComputedStyle(title);
+        return [style.fontSize, style.fontWeight];
+      }), ['22px', '700']);
+      const { root, first, second } = await preview.evaluate(() => {
+        const root = nodes[0];
+        addChildOfType('normal', root);
+        addChildOfType('normal', root);
+        return { root: root.id, first: root.children[0].id, second: root.children[1].id };
+      });
+      const stroke = (from, to) => preview.locator(`#edges [data-src="${from}"][data-tgt="${to}"][data-implicit]`);
+      const width = async (from, to) => Number(await stroke(from, to).getAttribute('stroke-width'));
+      assert.equal(await width(root, first), 4);
+      assert.equal(await width(root, second), 4);
+      assert.equal(await stroke(root, first).getAttribute('stroke'), 'transparent');
+
+      const grandchild = await preview.evaluate(id => {
+        addChildOfType('normal', nodes.find(node => node.id === id));
+        return selected.id;
+      }, first);
+      assert.equal(await width(root, first), 6);
+      assert.equal(await width(root, second), 4);
+      assert.equal(await width(first, grandchild), 4);
+      await preview.evaluate(() => doUndo());
+      assert.equal(await width(root, first), 4);
+      await preview.evaluate(() => doRedo());
+      assert.equal(await width(root, first), 6);
+
+      await preview.evaluate(() => {
+        for (let i = 0; i < 9; i++) addChildOfType('normal', selected);
+      });
+      assert.equal(await width(root, first), 20);
+      assert.equal(await width(root, second), 4);
+      await preview.evaluate(() => showNodeSettings(nodes[0]));
+      const properties = preview.getByRole('dialog', { name: 'Node properties' });
+      await properties.getByRole('tab', { name: 'Layout' }).click();
+      await properties.getByRole('combobox', { name: 'Edge style' }).selectOption('plain');
+      await properties.getByRole('button', { name: 'Apply', exact: true }).click();
+      assert.equal(await width(root, first), 2);
+      assert.notEqual(await stroke(root, first).getAttribute('stroke'), 'transparent');
+      const saved = await preview.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+      assert.equal(saved.nodes[0].branchEdgeStyle, 'plain');
+      assert.match(saved.nodes[0].titleHtml, /font-size: 22px/);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('add child creates node', async () => {
     await page.click('.node');
     const before = (await page.$$('.node')).length;
@@ -2525,6 +2738,57 @@ async function run() {
       assert.match(finalMap.nodes.find(n => n.id === 7301).bodyHtml, /Unsaved draft/);
     } finally {
       await preview.close();
+    }
+  });
+
+  test('long-press Paste replaces the editor selection with clipboard text', async () => {
+    for (const native of [false, true]) {
+      const preview = await browser.newPage({
+        viewport: { width: 720, height: 760 }, isMobile: true, hasTouch: true,
+        permissions: ['clipboard-read', 'clipboard-write']
+      });
+      try {
+        if (native) {
+          await preview.route(MAP_URL, async route => {
+            const response = await route.fetch();
+            const body = (await response.text())
+              .replace("location.href = 'mindnote:paste-text';",
+                "queueMicrotask(() => MindMap.finishNativeClipboardRead('clipboard <text>'));");
+            await route.fulfill({ response, body });
+          });
+        }
+        await preview.goto(MAP_URL);
+        await preview.evaluate(async native => {
+          if (native) MindMap.enableNativeMapLibrary(null, null, true);
+          else await navigator.clipboard.writeText('clipboard <text>');
+          loadJsonData({ schemaVersion: 2, nodes: [
+            { id: 8530, titleHtml: 'Paste here', bodyHtml: '<p>Before word after</p>',
+              bodyW: 340, bodyH: 200, rolledUp: false }
+          ] });
+          selectAndPan(nodes[0]);
+          openTiptapEditor(nodes[0], 'body');
+        }, native);
+        const editor = preview.locator('.ProseMirror[contenteditable="true"]');
+        const point = await editor.locator('p').first().evaluate(paragraph => {
+          const range = document.createRange();
+          range.setStart(paragraph.firstChild, 7);
+          range.setEnd(paragraph.firstChild, 11);
+          tiptapEditor.focusSelection(range);
+          const rect = range.getBoundingClientRect();
+          return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        });
+        const touch = await preview.context().newCDPSession(preview);
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+        const paste = preview.locator('.type-menu').getByRole('button', { name: 'Paste', exact: true });
+        await paste.waitFor();
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await paste.tap();
+        await editor.getByText('Before clipboard <text> after', { exact: true }).waitFor();
+        await preview.getByRole('button', { name: 'Done', exact: true }).tap();
+        assert.match(await preview.evaluate(() => nodes[0].bodyHtml), /Before clipboard &lt;text&gt; after/);
+      } finally {
+        await preview.close();
+      }
     }
   });
 

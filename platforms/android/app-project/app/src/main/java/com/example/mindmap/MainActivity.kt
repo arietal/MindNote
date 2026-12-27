@@ -2,6 +2,7 @@ package com.example.mindmap
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
@@ -195,6 +196,8 @@ class MainActivity : AppCompatActivity() {
                         pickJmm(view)
                     } else if (command == "map-library") {
                         handleMapLibraryRequest(view)
+                    } else if (command == "paste-text") {
+                        readClipboardText(view)
                     } else if (command == "save-jmm") {
                         prepareExport(view, "window.MindMap.prepareNativeJmm()")
                     } else if (command == "pick-attachment" || command == "pick-pdf-attachment") {
@@ -428,7 +431,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed || page != recoveryPage) return@runOnUiThread
                 val id = if (restored && active != null) JSONObject.quote(active) else "null"
-                view.evaluateJavascript("window.MindMap.enableNativeMapLibrary($id, $sessionArgument)") {
+                view.evaluateJavascript("window.MindMap.enableNativeMapLibrary($id, $sessionArgument, true)") {
                     if (isFinishing || isDestroyed || page != recoveryPage) return@evaluateJavascript
                     bundledPageReady = true
                     recoveryAvailable = supported
@@ -439,6 +442,15 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }.start()
+    }
+
+    private fun readClipboardText(view: WebView) {
+        val text = if (view.hasWindowFocus()) runCatching {
+            getSystemService(ClipboardManager::class.java)?.primaryClip
+                ?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+        }.getOrNull() else null
+        val payload = text?.let(JSONObject::quote) ?: "null"
+        view.evaluateJavascript("window.MindMap.finishNativeClipboardRead($payload)", null)
     }
 
     private fun scheduleMapCheckpoint(delay: Long = RECOVERY_INTERVAL_MS) {
