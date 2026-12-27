@@ -569,8 +569,9 @@ async function run() {
       const sample = settings.getByRole('img', { name: 'Highlighter stroke preview' }).locator('path').last();
       const style = () => sample.evaluate(el => ['stroke-width', 'stroke-opacity', 'stroke'].map(key => el.getAttribute(key)));
       await hi.tap();
-      assert.equal(await settings.getByRole('button', { name: 'Highlighter color #ffeb3b' }).isVisible(), true);
-      assert.deepEqual(await style(), ['14', '0.2', '#ffeb3b']);
+      assert.equal(await settings.getByRole('button', { name: 'Highlighter color #fdd835' }).isVisible(), true);
+      assert.equal(await settings.getByRole('button', { name: '#fdd835', exact: true }).getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(await style(), ['14', '0.2', '#fdd835']);
       await hi.tap();
       await draw(40);
       await hi.tap();
@@ -583,7 +584,7 @@ async function run() {
       assert.ok(Number(await width.inputValue()) > 14);
       await width.fill('24');
       await opacity.fill('42');
-      await settings.getByRole('button', { name: 'Highlighter color #ffeb3b' }).tap();
+      await settings.getByRole('button', { name: 'Highlighter color #fdd835' }).tap();
       await preview.getByRole('dialog', { name: 'Choose color' }).getByRole('button', { name: '#e3f2fd', exact: true }).tap();
       assert.deepEqual(await style(), ['24', '0.42', '#e3f2fd']);
       const swatch = settings.getByRole('button', { name: '#43a047', exact: true });
@@ -606,7 +607,7 @@ async function run() {
       await opacity.fill('0');
       await hi.tap();
       await draw(190);
-      const strokes = [['hi', 14, 0.2, '#ffeb3b'], ['hi', 24, 0.42, '#43a047'], ['pen', 4, 1, '#43a047'],
+      const strokes = [['hi', 14, 0.2, '#fdd835'], ['hi', 24, 0.42, '#43a047'], ['pen', 4, 1, '#ffeb3b'],
         ['hi', 24, 0.42, '#43a047'], ['hi', 24, 0, '#43a047']];
       const readStrokes = () => preview.evaluate(() => inkOverlay.strokes.map(stroke =>
         [stroke.tool, stroke.width, stroke.alpha, stroke.color.toLowerCase()]));
@@ -1073,6 +1074,7 @@ async function run() {
       assert.equal(await stroke.count(), 2);
       const highlightOpacity = () => stroke.nth(1).evaluate(el => getComputedStyle(el).fillOpacity);
       assert.equal(await highlightOpacity(), '0.2');
+      assert.equal(await stroke.nth(1).getAttribute('fill'), '#fdd835');
       await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
       assert.equal(await stroke.count(), 2);
       assert.equal(await highlightOpacity(), '0.2');

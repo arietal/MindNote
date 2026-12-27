@@ -957,7 +957,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .jmm-reference-stub { color: #56667b; text-decoration: underline dotted; }
   .palette-grid { display: grid; grid-template-columns: repeat(6, 32px); gap: 6px; padding: 4px; }
   .palette-swatch { width: 32px; height: 32px; border: 1px solid #8999a9; border-radius: 50%; cursor: pointer; }
-  .palette-swatch[aria-pressed="true"] { outline: 2px solid #1976d2; outline-offset: 1px; }
+  .palette-swatch[aria-pressed="true"], .highlighter-color-chip.active { outline: 2px solid #1976d2; outline-offset: 1px; }
   .color-trigger { display: inline-flex; align-items: center; gap: 7px; }
   .color-trigger .color-chip { width: 18px; height: 18px; border: 1px solid #8999a9; border-radius: 50%; }
   #colorPickerMenu, #colorEditor { max-width: calc(100vw - 20px); max-height: calc(100dvh - 20px); box-sizing: border-box; padding: 14px; border: 1px solid #b9c4ce; border-radius: 10px; }
@@ -10365,6 +10365,7 @@ function redrawInk() {
 let stylusActive = false;
 let endOverlayInput = null;
 let annotationTouch = null;
+let highlighterColor;
 function annotationWidth(tool) {
   if (tool === 'highlighter') return window._highlighterWidth ?? 14;
   if (tool === 'arrow') return window._arrowWidth || 2;
@@ -10373,8 +10374,8 @@ function annotationWidth(tool) {
 function annotationOpacity(tool) {
   return tool === 'highlighter' ? window._highlighterOpacity ?? 0.2 : 1;
 }
-function annotationColor() {
-  return window._color || '#FFEB3B';
+function annotationColor(tool) {
+  return tool === 'highlighter' ? highlighterColor || '#fdd835' : window._color || '#FFEB3B';
 }
 function isPalm(e) { return stylusActive && e.pointerType === 'touch'; }
 function trackOverlayPointer(start, move, finish) {
@@ -10575,7 +10576,7 @@ function onOverlayDown(e) {
   if (tool === 'fill') {
     const fillStroke = {
       tool: 'fill',
-      color: annotationColor(),
+      color: annotationColor(tool),
       pts: [point(e)],
       alpha: 0.5
     };
@@ -10590,7 +10591,7 @@ function onOverlayDown(e) {
   const stroke = {
     tool: tool === 'highlighter' ? 'hi' : tool === 'eraser' ? 'eraser' : tool === 'fill' ? 'fill' : 'pen',
     shape: isShape ? tool : null,
-    color: annotationColor(),
+    color: annotationColor(tool),
     // The view transform scales the width along with the stroke's points.
     width: annotationWidth(tool),
     alpha: annotationOpacity(tool),
@@ -13100,7 +13101,7 @@ window.MindMap = {
   clearMapInk: () => clearMapInk(),
   getMapInk: () => mapInk,
   setTool: (t) => { window._tool = t; },
-  setColor: (c) => { window._color = c; },
+  setColor: (c) => { if (window._tool === 'highlighter') highlighterColor = c; else window._color = c; },
   setWidth: (w) => { if (window._tool === 'highlighter') window._highlighterWidth = w; else window._width = w; },
   setDash: (d) => { window._dash = d; },
   goBack: () => {
@@ -13136,7 +13137,7 @@ canvas.addEventListener('pointerdown', (e) => {
   currentStroke.setAttribute('fill', 'none');
   const tool = window._tool || 'pen';
   const w = annotationWidth(tool);
-  const color = annotationColor();
+  const color = annotationColor(tool);
   currentStroke.setAttribute('stroke', color);
   currentStroke.dataset.color = color;
   currentStroke.setAttribute('stroke-width', w);
@@ -17491,9 +17492,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
       <span class="highlighter-color-chip" aria-hidden="true"></span><span>Color</span><span class="highlighter-color-value"></span>
     </button>
     <div class="highlighter-palette" role="group" aria-label="Preset colors"></div>
-    <svg class="highlighter-preview" width="100%" height="56" viewBox="0 0 250 56" role="img" aria-label="Highlighter stroke preview">
-      <path d="M28 21H222 M28 35H222" fill="none" stroke="#c5cdd6"/>
-      <path d="M35 30Q80 23 125 28T215 26" fill="none" stroke-linecap="round"/>
+    <svg class="highlighter-preview" width="100%" height="76" viewBox="0 0 250 76" role="img" aria-label="Highlighter stroke preview">
+      <path d="M28 31H222 M28 45H222" fill="none" stroke="#c5cdd6"/>
+      <path d="M35 43C66 43 76 27 106 27S145 48 176 48S202 37 215 31" fill="none" stroke-linecap="round"/>
     </svg>
     <div class="highlighter-slider">
       <label for="highlighterThickness">Thickness</label><output for="highlighterThickness"></output>
@@ -17515,7 +17516,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   const hiThicknessReadout = hiContainer.querySelector('output[for="highlighterThickness"]');
   const hiOpacityReadout = hiContainer.querySelector('output[for="highlighterOpacity"]');
   function updateHighlighterControls() {
-    const color = toHex(annotationColor()).toLowerCase();
+    const color = toHex(annotationColor('highlighter')).toLowerCase();
     const width = annotationWidth('highlighter');
     const opacity = annotationOpacity('highlighter');
     hiColorChip.style.backgroundColor = color;
@@ -17526,6 +17527,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       swatch.setAttribute('aria-label', swatch.dataset.color);
       swatch.setAttribute('aria-pressed', String(swatch.dataset.color === color));
     }
+    hiColorChip.classList.toggle('active', !hiPalette.querySelector('[aria-pressed="true"]'));
     hiThickness.value = width;
     hiOpacity.value = Math.round(opacity * 100);
     hiThicknessReadout.value = hiThickness.value + ' px';
@@ -17547,7 +17549,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     wireToolbarButton(swatch, () => pickHighlighterColor(swatch.dataset.color), () => !swatch._paletteHold);
     hiPalette.appendChild(swatch);
   });
-  wireToolbarButton(hiColorButton, () => showColorPicker(hiColorButton, annotationColor(), pickHighlighterColor));
+  wireToolbarButton(hiColorButton, () => showColorPicker(hiColorButton, annotationColor('highlighter'), pickHighlighterColor));
   hiThickness.oninput = () => { window._highlighterWidth = hiThickness.valueAsNumber; updateHighlighterControls(); };
   hiOpacity.oninput = () => { window._highlighterOpacity = hiOpacity.valueAsNumber / 100; updateHighlighterControls(); };
   if (penContainer) {
