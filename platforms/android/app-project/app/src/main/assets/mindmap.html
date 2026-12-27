@@ -4805,7 +4805,7 @@ function hexToRgba(hex, a) {
 // Use closeSubMenus() before opening a new one, and toggle on the trigger.
 // =============================================================================
 function closeSubMenus(except) {
-  for (const id of ['styleMenu', 'alignMenu', 'valignMenu', 'plusMenu']) {
+  for (const id of ['styleMenu', 'alignMenu', 'valignMenu', 'plusMenu', 'eraserContainer']) {
     const menu = document.getElementById(id);
     if (menu && menu !== except) { menu.classList.remove('open'); menu.style.display = ''; }
   }
@@ -8909,7 +8909,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
   if (annBar) { annBar.classList.remove('open'); annBar.style.display = ''; }
   if (penBar) { penBar.classList.remove('open'); penBar.style.display = ''; }
   if (penStyleBar) { penStyleBar.classList.remove('open'); penStyleBar.style.display = ''; }
-  for (const id of ['penContainer', 'hiContainer', 'arrowContainer']) {
+  for (const id of ['penContainer', 'hiContainer', 'arrowContainer', 'eraserContainer']) {
     const popup = document.getElementById(id);
     if (popup) hidePopupToolbar(popup);
   }
@@ -9048,7 +9048,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
   editingNode = null;
   editingTableSchema = null;
   if (typeof setEditorAnnotate === 'function') setEditorAnnotate(false);
-  ['annBar','penBar','penStyleBar','penContainer','hiContainer','arrowContainer'].forEach(id => {
+  ['annBar','penBar','penStyleBar','penContainer','hiContainer','arrowContainer','eraserContainer'].forEach(id => {
     const b = document.getElementById(id);
     if (b) { b.classList.remove('open'); b.style.display = ''; }
   });
@@ -10143,39 +10143,128 @@ function getSelectionBounds() {
   });
   return { minX, maxX, minY, maxY };
 }
+function rotateInkPoint([x, y], [cx, cy], angle) {
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  return [cx + (x - cx) * cos - (y - cy) * sin, cy + (x - cx) * sin + (y - cy) * cos];
+}
+function inkSelectionFrame() {
+  const single = selectedStrokes.length === 1 ? selectedStrokes[0] : null;
+  const box = single?.bounds || getSelectionBounds();
+  if (!box) return null;
+  const { minX, maxX, minY, maxY } = box;
+  const center = [(minX + maxX) / 2, (minY + maxY) / 2];
+  return {
+    box, center, angle: single?.rotation || 0,
+    corners: [[minX - 4, minY - 4], [maxX + 4, minY - 4], [minX - 4, maxY + 4], [maxX + 4, maxY + 4]],
+    rotateHandle: [center[0], minY - 20]
+  };
+}
 function drawSelectionHandles(ctx) {
-  const b = getSelectionBounds();
-  if (!b) return;
+  const frame = inkSelectionFrame();
+  if (!frame) return;
+  const { box: b, center: [cx, cy], angle, corners, rotateHandle } = frame;
   ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(angle);
+  ctx.translate(-cx, -cy);
   ctx.strokeStyle = '#2196F3';
   ctx.lineWidth = 1;
   ctx.setLineDash([4, 2]);
   ctx.strokeRect(b.minX - 4, b.minY - 4, b.maxX - b.minX + 8, b.maxY - b.minY + 8);
   ctx.setLineDash([]);
-  // Resize handles
-  const handles = [
-    [b.minX - 4, b.minY - 4], [b.maxX + 4, b.minY - 4],
-    [b.minX - 4, b.maxY + 4], [b.maxX + 4, b.maxY + 4]
-  ];
   ctx.fillStyle = '#fff';
-  ctx.strokeStyle = '#2196F3';
-  handles.forEach(([x, y]) => {
+  for (const [x, y] of [...corners, rotateHandle]) {
     ctx.beginPath();
     ctx.arc(x, y, 6, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-  });
-  // Rotate handle
-  const rotX = (b.minX + b.maxX) / 2, rotY = b.minY - 20;
+  }
   ctx.beginPath();
-  ctx.arc(rotX, rotY, 6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(rotX, b.minY - 4);
-  ctx.lineTo(rotX, rotY + 6);
+  ctx.moveTo(cx, b.minY - 4);
+  ctx.lineTo(cx, rotateHandle[1] + 6);
   ctx.stroke();
   ctx.restore();
+}
+function inkGeometry({ pts, poly, bounds, lineStart, lineEnd, rotation, erasures }) {
+  return { pts, poly, bounds, lineStart, lineEnd, rotation, erasures };
+}
+function mapInkGeometry(original, map, { angle = 0, scale = 1, erasureMap = map } = {}) {
+  const { pts, poly, bounds, lineStart, lineEnd, rotation, erasures } = original;
+  const min = bounds && map([bounds.minX, bounds.minY]);
+  const max = bounds && map([bounds.maxX, bounds.maxY]);
+  return {
+    pts: pts.map(map), poly: poly?.map(map),
+    bounds: bounds && { minX: min[0], minY: min[1], maxX: max[0], maxY: max[1] },
+    lineStart: lineStart && map(lineStart), lineEnd: lineEnd && map(lineEnd),
+    rotation: (rotation || 0) + angle,
+    erasures: erasures?.map(trail => ({ ...trail, pts: trail.pts.map(erasureMap), size: trail.size * scale,
+      rotation: (trail.rotation || 0) + angle }))
+  };
+}
+function refreshInkPreview() {
+  redrawInk();
+  if (editingNode) showInkPreview(editingNode);
+}
+function tryTransformInkSelection(event, point) {
+  selectedStrokes = selectedStrokes.filter(stroke => inkOverlay.strokes.includes(stroke));
+  const frame = inkSelectionFrame();
+  if (!frame) return false;
+  const start = point(event);
+  const { box, center, angle, corners, rotateHandle } = frame;
+  const local = rotateInkPoint(start, center, -angle);
+  const screenOffset = point({ clientX: event.clientX + (event.pointerType === 'touch' ? 12 : 8), clientY: event.clientY });
+  const hitRadius = Math.max(6, Math.hypot(screenOffset[0] - start[0], screenOffset[1] - start[1]));
+  const hits = p => Math.hypot(local[0] - p[0], local[1] - p[1]) <= hitRadius;
+  const rotating = hits(rotateHandle);
+  const corner = rotating ? -1 : corners.findIndex(hits);
+  const inside = local[0] >= box.minX - 4 && local[0] <= box.maxX + 4 && local[1] >= box.minY - 4 && local[1] <= box.maxY + 4;
+  if (!rotating && corner < 0 && !inside) { selectedStrokes = []; redrawInk(); return false; }
+  const originals = selectedStrokes.map(stroke => ({ stroke, before: inkGeometry(stroke), bounds: stroke.bounds || strokeBounds(stroke) }));
+  const fixed = corner >= 0 ? rotateInkPoint(corners[3 - corner], center, angle) : null;
+  const handle = corner >= 0 ? rotateInkPoint(corners[corner], center, angle) : null;
+  const diagonal = handle?.map((value, i) => value - fixed[i]);
+  const startAngle = Math.atan2(start[1] - center[1], start[0] - center[0]);
+  let moved = false;
+  trackOverlayPointer(event, ev => {
+    const current = point(ev);
+    const [dx, dy] = current.map((value, i) => value - start[i]);
+    if (!moved && Math.hypot(dx, dy) < 1) return;
+    moved = true;
+    for (const { stroke, before, bounds } of originals) {
+      if (rotating) {
+        const delta = Math.atan2(current[1] - center[1], current[0] - center[0]) - startAngle;
+        const rotate = p => rotateInkPoint(p, center, delta);
+        if (stroke.shape) {
+          const origin = [(bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2];
+          const destination = rotate(origin);
+          const translate = p => p.map((value, i) => value + destination[i] - origin[i]);
+          Object.assign(stroke, mapInkGeometry(before, translate, { angle: delta, erasureMap: rotate }));
+        } else {
+          const next = mapInkGeometry(before, rotate, { angle: delta });
+          next.rotation = 0;
+          Object.assign(stroke, next);
+        }
+      } else if (fixed) {
+        const scale = Math.max(0.1, 1 + (dx * diagonal[0] + dy * diagonal[1]) / Math.hypot(...diagonal) ** 2);
+        Object.assign(stroke, mapInkGeometry(before, p => p.map((value, i) => fixed[i] + (value - fixed[i]) * scale), { scale }));
+      } else {
+        Object.assign(stroke, mapInkGeometry(before, ([x, y]) => [x + dx, y + dy]));
+      }
+    }
+    redrawInk();
+  }, commit => {
+    if (!moved) return;
+    const apply = states => {
+      originals.forEach(({ stroke }, i) => Object.assign(stroke, states[i]));
+      refreshInkPreview();
+    };
+    const before = originals.map(item => item.before);
+    if (!commit) { apply(before); return; }
+    const after = originals.map(({ stroke }) => inkGeometry(stroke));
+    refreshInkPreview();
+    pushHistory({ undo: () => apply(before), redo: () => apply(after) }, inkOverlay.history || history);
+  });
+  return true;
 }
 function redrawInk() {
   const o = inkOverlay; if (!o) return;
@@ -10186,87 +10275,210 @@ function redrawInk() {
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
   });
-  o.strokes.forEach(s => {
-    if (s.pts.length < 2 && !s.shape) return;
-    const ctx = s.tool === 'hi' ? o.hiCtx : o.penCtx;
-    // Handle fill
-    if (s.tool === 'fill' && s.pts.length) {
-      ctx.save();
-      ctx.fillStyle = s.color;
-      ctx.globalAlpha = s.alpha || 0.5;
-      ctx.beginPath();
-      ctx.arc(s.pts[0][0], s.pts[0][1], 20, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      return;
-    }
-    // Handle shapes
-    if (s.shape && (s.pts.length >= 2 || s.bounds)) {
-      ctx.save();
-      ctx.strokeStyle = s.color;
-      ctx.lineWidth = s.width || 2;
-      ctx.globalAlpha = s.alpha ?? 1;
-      const bounds = s.bounds || strokeBounds(s);
-      const x1 = bounds ? bounds.minX : s.pts[0][0];
-      const y1 = bounds ? bounds.minY : s.pts[0][1];
-      const x2 = bounds ? bounds.maxX : s.pts[s.pts.length - 1][0];
-      const y2 = bounds ? bounds.maxY : s.pts[s.pts.length - 1][1];
-      const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
-      if (s.rotation) {
-        ctx.translate(cx, cy);
-        ctx.rotate(s.rotation);
-        ctx.translate(-cx, -cy);
-      }
-      if (s.poly?.length >= 3) {
-        ctx.beginPath();
-        ctx.moveTo(s.poly[0][0], s.poly[0][1]);
-        for (let i = 1; i < s.poly.length; i++) ctx.lineTo(s.poly[i][0], s.poly[i][1]);
-        ctx.closePath();
-        ctx.stroke();
-      } else if (s.shape === 'rect') {
-        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
-      } else if (s.shape === 'circle') {
-        const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
-        const rx = (x2 - x1) / 2, ry = (y2 - y1) / 2;
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, Math.abs(rx), Math.abs(ry), 0, 0, Math.PI * 2);
-        ctx.stroke();
-      } else if (s.shape === 'triangle') {
-        const cx = (x1 + x2) / 2;
-        ctx.beginPath();
-        ctx.moveTo(cx, y1);
-        ctx.lineTo(x2, y2);
-        ctx.lineTo(x1, y2);
-        ctx.closePath();
-        ctx.stroke();
-      } else if (s.shape === 'diamond') {
-        const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
-        ctx.beginPath();
-        ctx.moveTo(cx, y1);
-        ctx.lineTo(x2, cy);
-        ctx.lineTo(cx, y2);
-        ctx.lineTo(x1, cy);
-        ctx.closePath();
-        ctx.stroke();
-      } else if (s.shape === 'line') {
-        const startPt = s.lineStart || s.pts[0];
-        const endPt = s.lineEnd || s.pts[s.pts.length - 1];
-        ctx.beginPath();
-        ctx.moveTo(startPt[0], startPt[1]);
-        ctx.lineTo(endPt[0], endPt[1]);
-        ctx.stroke();
-      } else if (s.shape === 'arrow') {
-        paintArrowStroke(ctx, s);
-      }
-      ctx.restore();
-      return;
-    }
-    paintFreehandStroke(ctx, s);
-  });
+  o.strokes.forEach(s => paintInkStroke(s.tool === 'hi' ? o.hiCtx : o.penCtx, s));
   // Draw selection handles
-  if (selectedStrokes.length && inkOverlay) {
+  selectedStrokes = selectedStrokes.filter(stroke => o.strokes.includes(stroke));
+  if (selectedStrokes.length) {
     drawSelectionHandles(inkOverlay.penCtx);
   }
+}
+let eraserSize = 16;
+let eraserTip = 'round';
+let eraserMode = 'area';
+let maskedInkContext;
+let eraserHitContext;
+
+function squareEraserPolygons({ pts, size, rotation = 0 }) {
+  const r = size / 2;
+  const corners = ([x, y]) => [[x - r, y - r], [x + r, y - r], [x + r, y + r], [x - r, y + r]]
+    .map(point => rotateInkPoint(point, [x, y], rotation));
+  if (pts.length === 1) return [corners(pts[0])];
+  return pts.slice(1).map((point, i) => convexHull([...corners(pts[i]), ...corners(point)]));
+}
+function paintEraserTrail(ctx, erasure) {
+  const { pts, size, tip } = erasure;
+  ctx.beginPath();
+  ctx.fillStyle = ctx.strokeStyle = '#000';
+  if (tip === 'square') {
+    for (const [start, ...rest] of squareEraserPolygons(erasure)) {
+      ctx.moveTo(...start);
+      for (const point of rest) ctx.lineTo(...point);
+      ctx.closePath();
+    }
+    ctx.fill();
+  } else if (pts.length === 1) {
+    ctx.arc(...pts[0], size / 2, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.lineWidth = size;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.moveTo(...pts[0]);
+    for (const point of pts.slice(1)) ctx.lineTo(...point);
+    ctx.stroke();
+  }
+}
+function paintInkStroke(ctx, stroke) {
+  if (!stroke.erasures?.length) { paintInkObject(ctx, stroke); return; }
+  maskedInkContext ??= document.createElement('canvas').getContext('2d');
+  const layer = maskedInkContext;
+  if (layer.canvas.width !== ctx.canvas.width) layer.canvas.width = ctx.canvas.width;
+  if (layer.canvas.height !== ctx.canvas.height) layer.canvas.height = ctx.canvas.height;
+  layer.setTransform(1, 0, 0, 1, 0, 0);
+  layer.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
+  layer.setTransform(ctx.getTransform());
+  layer.globalCompositeOperation = 'source-over';
+  layer.lineCap = layer.lineJoin = 'round';
+  paintInkObject(layer, stroke);
+  layer.globalCompositeOperation = 'destination-out';
+  for (const trail of stroke.erasures) paintEraserTrail(layer, trail);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(layer.canvas, 0, 0);
+  ctx.restore();
+}
+function inkExtent(stroke) {
+  const box = stroke.bounds || strokeBounds(stroke);
+  if (!box) return null;
+  const padding = Math.max(20, 12 + 4 * (stroke.width || 3));
+  if (stroke.rotation) {
+    const cx = (box.minX + box.maxX) / 2, cy = (box.minY + box.maxY) / 2;
+    const r = Math.hypot(box.maxX - box.minX, box.maxY - box.minY) / 2 + padding;
+    return { x: cx - r, y: cy - r, width: 2 * r, height: 2 * r };
+  }
+  return { x: box.minX - padding, y: box.minY - padding,
+    width: box.maxX - box.minX + 2 * padding, height: box.maxY - box.minY + 2 * padding };
+}
+function eraserHitsInk(stroke, box, trail) {
+  const [[x1, y1], [x2, y2] = [x1, y1]] = trail.pts;
+  const r = trail.size / 2 + 1;
+  const left = Math.max(box.x, Math.min(x1, x2) - r), right = Math.min(box.x + box.width, Math.max(x1, x2) + r);
+  const top = Math.max(box.y, Math.min(y1, y2) - r), bottom = Math.min(box.y + box.height, Math.max(y1, y2) + r);
+  if (right <= left || bottom <= top) return false;
+  eraserHitContext ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  const ctx = eraserHitContext;
+  const scale = Math.min(2, 160 / Math.max(right - left, bottom - top));
+  ctx.canvas.width = Math.ceil((right - left) * scale);
+  ctx.canvas.height = Math.ceil((bottom - top) * scale);
+  ctx.setTransform(scale, 0, 0, scale, -left * scale, -top * scale);
+  ctx.lineCap = ctx.lineJoin = 'round';
+  paintInkStroke(ctx, stroke);
+  ctx.globalCompositeOperation = 'destination-in';
+  paintEraserTrail(ctx, trail);
+  const rgba = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
+  for (let i = 3; i < rgba.length; i += 4) if (rgba[i] > 0) return true;
+  return false;
+}
+function eraseInkGesture(event, point) {
+  const overlay = inkOverlay;
+  const before = overlay.strokes;
+  const candidates = before.map(stroke => ({ stroke, box: inkExtent(stroke) })).filter(item => item.box);
+  const erased = new Set();
+  const trail = { pts: [], size: eraserSize, tip: eraserTip };
+  const mode = eraserMode;
+  selectedStrokes = [];
+  function apply(strokes) {
+    overlay.strokes = strokes;
+    redrawInk();
+    if (editingNode) showInkPreview(editingNode);
+  }
+  function move(ev) {
+    if (isPalm(ev)) return;
+    const next = point(ev), previous = trail.pts.at(-1);
+    if (previous && next[0] === previous[0] && next[1] === previous[1]) return;
+    const segment = { ...trail, pts: previous ? [previous, next] : [next] };
+    trail.pts.push(next);
+    for (const { stroke, box } of candidates) {
+      if (!erased.has(stroke) && eraserHitsInk(stroke, box, segment)) erased.add(stroke);
+    }
+    if (!erased.size) return;
+    overlay.strokes = mode === 'object' ? before.filter(stroke => !erased.has(stroke))
+      : before.map(stroke => erased.has(stroke) ? { ...stroke, erasures: [...stroke.erasures || [], trail] } : stroke);
+    redrawInk();
+  }
+  move(event);
+  trackOverlayPointer(event, move, commit => {
+    if (!erased.size) { redrawInk(); return; }
+    if (!commit) { apply(before); return; }
+    const after = overlay.strokes;
+    apply(after);
+    pushHistory({ undo: () => apply(before), redo: () => apply(after) }, overlay.history || history);
+  });
+}
+function paintInkObject(ctx, s) {
+  if (s.pts.length < 2 && !s.shape) return;
+  // Handle fill
+  if (s.tool === 'fill' && s.pts.length) {
+    ctx.save();
+    ctx.fillStyle = s.color;
+    ctx.globalAlpha = s.alpha || 0.5;
+    ctx.beginPath();
+    ctx.arc(s.pts[0][0], s.pts[0][1], 20, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  // Handle shapes
+  if (s.shape && (s.pts.length >= 2 || s.bounds)) {
+    ctx.save();
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = s.width || 2;
+    ctx.globalAlpha = s.alpha ?? 1;
+    const bounds = s.bounds || strokeBounds(s);
+    const x1 = bounds ? bounds.minX : s.pts[0][0];
+    const y1 = bounds ? bounds.minY : s.pts[0][1];
+    const x2 = bounds ? bounds.maxX : s.pts[s.pts.length - 1][0];
+    const y2 = bounds ? bounds.maxY : s.pts[s.pts.length - 1][1];
+    const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+    if (s.rotation) {
+      ctx.translate(cx, cy);
+      ctx.rotate(s.rotation);
+      ctx.translate(-cx, -cy);
+    }
+    if (s.poly?.length >= 3) {
+      ctx.beginPath();
+      ctx.moveTo(s.poly[0][0], s.poly[0][1]);
+      for (let i = 1; i < s.poly.length; i++) ctx.lineTo(s.poly[i][0], s.poly[i][1]);
+      ctx.closePath();
+      ctx.stroke();
+    } else if (s.shape === 'rect') {
+      ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    } else if (s.shape === 'circle') {
+      const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+      const rx = (x2 - x1) / 2, ry = (y2 - y1) / 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, Math.abs(rx), Math.abs(ry), 0, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (s.shape === 'triangle') {
+      const cx = (x1 + x2) / 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x1, y2);
+      ctx.closePath();
+      ctx.stroke();
+    } else if (s.shape === 'diamond') {
+      const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, y1);
+      ctx.lineTo(x2, cy);
+      ctx.lineTo(cx, y2);
+      ctx.lineTo(x1, cy);
+      ctx.closePath();
+      ctx.stroke();
+    } else if (s.shape === 'line') {
+      const startPt = s.lineStart || s.pts[0];
+      const endPt = s.lineEnd || s.pts[s.pts.length - 1];
+      ctx.beginPath();
+      ctx.moveTo(startPt[0], startPt[1]);
+      ctx.lineTo(endPt[0], endPt[1]);
+      ctx.stroke();
+    } else if (s.shape === 'arrow') {
+      paintArrowStroke(ctx, s);
+    }
+    ctx.restore();
+    return;
+  }
+  paintFreehandStroke(ctx, s);
 }
 function arrowInkStyle() {
   return {
@@ -10443,7 +10655,8 @@ let highlighterColor;
 function annotationWidth(tool) {
   if (tool === 'highlighter') return window._highlighterWidth ?? 14;
   if (tool === 'arrow') return window._arrowWidth || 2;
-  return window._width || (tool === 'eraser' ? 16 : 3);
+  if (tool === 'eraser') return eraserSize;
+  return window._width || 3;
 }
 function annotationOpacity(tool) {
   if (tool === 'highlighter') return window._highlighterOpacity ?? 0.2;
@@ -10580,35 +10793,8 @@ function onOverlayDown(e) {
     return [(event.clientX - rect.left) / sx + host.scrollLeft, (event.clientY - rect.top) / sy + host.scrollTop];
   };
   const tool = window._tool || inkTool;
-  // Handle move of selected strokes
-  if (selectedStrokes.length && !['select', 'lasso', 'pen', 'highlighter', 'eraser'].includes(tool)) {
-    const b = getSelectionBounds();
-    const [startX, startY] = point(e);
-    if (b && startX >= b.minX - 10 && startX <= b.maxX + 10 && startY >= b.minY - 10 && startY <= b.maxY + 10) {
-      const originals = selectedStrokes.map(({ pts, poly, bounds, lineStart, lineEnd }) =>
-        ({ pts, poly, bounds, lineStart, lineEnd }));
-      const move = (ev) => {
-        const [x, y] = point(ev);
-        const dx = x - startX, dy = y - startY;
-        const offsetPoint = ([px, py]) => [px + dx, py + dy];
-        selectedStrokes.forEach((s, i) => {
-          const { pts, poly, bounds, lineStart, lineEnd } = originals[i];
-          s.pts = pts.map(offsetPoint);
-          if (poly) s.poly = poly.map(offsetPoint);
-          if (bounds) s.bounds = { minX: bounds.minX + dx, minY: bounds.minY + dy, maxX: bounds.maxX + dx, maxY: bounds.maxY + dy };
-          if (lineStart) s.lineStart = offsetPoint(lineStart);
-          if (lineEnd) s.lineEnd = offsetPoint(lineEnd);
-        });
-        redrawInk();
-      };
-      trackOverlayPointer(e, move, commit => {
-        if (commit) return;
-        selectedStrokes.forEach((stroke, index) => Object.assign(stroke, originals[index]));
-        redrawInk();
-      });
-      return;
-    }
-  }
+  if (tool === 'eraser') { eraseInkGesture(e, point); return; }
+  if (tryTransformInkSelection(e, point)) return;
   // Handle selection tools
   if (tool === 'select' || tool === 'lasso') {
     const selectStroke = { tool: 'select', shape: tool, pts: [], color: '#2196F3', width: 1, alpha: 0.5 };
@@ -10665,7 +10851,7 @@ function onOverlayDown(e) {
   }
   const isShape = ['arrow', 'rect', 'circle', 'line'].includes(tool);
   const stroke = {
-    tool: tool === 'highlighter' ? 'hi' : tool === 'eraser' ? 'eraser' : tool === 'fill' ? 'fill' : 'pen',
+    tool: tool === 'highlighter' ? 'hi' : 'pen',
     shape: isShape ? tool : null,
     color: annotationColor(tool),
     // The view transform scales the width along with the stroke's points.
@@ -10698,91 +10884,71 @@ function onOverlayDown(e) {
     redrawInk();
   };
   add(e);
-  const move = (ev) => add(ev);
-  let holdTimer = null;
-  let recognized = false;
-  let classification;
-  let holdStartPos = null;
+  let holdTimer;
+  let selectionTimer;
+  let holdStart;
+  let recognizedAt;
+  let freehand;
+  let recognized;
+  let dragged = false;
   const HOLD_TOLERANCE = 15;
-  const checkHold = (ev) => {
-    if (recognized) return;
+  function snapshotShape() {
+    return { ...inkGeometry(stroke), shape: stroke.shape, axes: stroke.axes };
+  }
+  function keepStill(ev) {
+    if (stroke.tool !== 'pen' || stroke.shape) return;
     const pos = [ev.clientX, ev.clientY];
-    if (!holdStartPos) holdStartPos = pos;
-    const dist = Math.hypot(pos[0] - holdStartPos[0], pos[1] - holdStartPos[1]);
-    if (dist > HOLD_TOLERANCE) {
-      holdStartPos = pos;
-      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
-    }
-    if (!holdTimer) {
-    holdTimer = setTimeout(() => {
-      if (stroke.tool === 'pen' && !stroke.shape && stroke.pts.length >= 6) {
-        const geo = recognizeGeometry(stroke.pts);
-        if (geo) {
-          // Snapshot freehand state so classification is a separate undo step
-          const freehandPts = stroke.pts.map(p => p.slice());
-          const freehandPressures = stroke.pressures.slice();
-          stroke.shape = geo.type;
-          stroke.bounds = geo.bounds || strokeBounds(stroke);
-          stroke.rotation = geo.rotation || 0;
-          if (geo.corners) stroke.poly = geo.corners;
-          if (geo.axes) stroke.axes = geo.axes;
-          if (geo.type === 'line') {
-            stroke.lineStart = stroke.pts[0].slice();
-            stroke.lineEnd = stroke.pts[stroke.pts.length - 1].slice();
-            stroke.pts = [stroke.lineStart, stroke.lineEnd];
-          }
-          recognized = true;
-          redrawInk();
-          classification = {
-            undo: () => {
-              delete stroke.shape;
-              delete stroke.bounds;
-              delete stroke.rotation;
-              delete stroke.lineStart;
-              delete stroke.lineEnd;
-              delete stroke.poly;
-              delete stroke.axes;
-              stroke.pts = freehandPts.map(p => p.slice());
-              stroke.pressures = freehandPressures.slice();
-              redrawInk();
-              if (editingNode) showInkPreview(editingNode);
-            },
-            redo: () => {
-              stroke.shape = geo.type;
-              stroke.bounds = geo.bounds || strokeBounds(stroke);
-              stroke.rotation = geo.rotation || 0;
-              if (geo.corners) stroke.poly = geo.corners;
-              if (geo.axes) stroke.axes = geo.axes;
-              if (geo.type === 'line') {
-                stroke.lineStart = freehandPts[0].slice();
-                stroke.lineEnd = freehandPts[freehandPts.length - 1].slice();
-                stroke.pts = [stroke.lineStart, stroke.lineEnd];
-              }
-              redrawInk();
-              if (editingNode) showInkPreview(editingNode);
-            }
-          };
-        }
-      }
-    }, 500);
-    }
-  };
-  const moveWithHold = (ev) => {
-    if (recognized && stroke.shape === 'line') {
-      stroke.lineEnd = point(ev);
-      redrawInk();
-      if (editingNode) showInkPreview(editingNode);
-    } else if (!recognized) {
-      move(ev);
-      checkHold(ev);
-    }
-  };
-  trackOverlayPointer(e, moveWithHold, commit => {
+    if (holdStart && Math.hypot(pos[0] - holdStart[0], pos[1] - holdStart[1]) <= HOLD_TOLERANCE) return;
+    holdStart = pos;
     clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => {
+      if (stroke.pts.length < 6) return;
+      const geometry = recognizeGeometry(stroke.pts);
+      if (!geometry) return;
+      freehand = snapshotShape();
+      recognizedAt = stroke.pts.at(-1);
+      stroke.shape = geometry.type;
+      stroke.bounds = geometry.bounds || strokeBounds(stroke);
+      stroke.rotation = geometry.rotation || 0;
+      stroke.poly = geometry.corners;
+      stroke.axes = geometry.axes;
+      if (stroke.shape === 'line') {
+        stroke.lineStart = stroke.pts[0];
+        stroke.lineEnd = stroke.pts.at(-1);
+        stroke.pts = [stroke.lineStart, stroke.lineEnd];
+        stroke.bounds = undefined;
+      }
+      recognized = snapshotShape();
+      redrawInk();
+      selectionTimer = setTimeout(() => { selectedStrokes = [stroke]; redrawInk(); }, 350);
+    }, 500);
+  }
+  trackOverlayPointer(e, ev => {
+    if (isPalm(ev)) return;
+    if (recognized) {
+      const [x, y] = point(ev), [sx, sy] = recognizedAt;
+      if (!dragged && Math.hypot(x - sx, y - sy) < 3) return;
+      dragged = true;
+      clearTimeout(selectionTimer);
+      selectedStrokes = [stroke];
+      Object.assign(stroke, mapInkGeometry(recognized, ([px, py]) => [px + x - sx, py + y - sy]));
+      redrawInk();
+    } else {
+      add(ev);
+      keepStill(ev);
+    }
+  }, commit => {
+    clearTimeout(holdTimer);
+    clearTimeout(selectionTimer);
     if (!commit) { discard(); return; }
     const stack = inkOverlay.history || history;
     pushHistory(addStroke, stack);
-    if (classification) pushHistory(classification, stack);
+    if (!recognized) return;
+    const after = snapshotShape();
+    const apply = state => { Object.assign(stroke, state); refreshInkPreview(); };
+    pushHistory({ undo: () => { selectedStrokes = []; apply(freehand); }, redo: () => apply(recognized) }, stack);
+    if (dragged) pushHistory({ undo: () => apply(recognized), redo: () => apply(after) }, stack);
+    refreshInkPreview();
   });
 }
 function setEditorAnnotate(on) {
@@ -10864,6 +11030,38 @@ function showInkPreview(node) {
   const fresh = tmp.querySelector('svg');
   if (svg) svg.replaceWith(fresh); else host.appendChild(fresh);
 }
+function readInkErasures(wrapper) {
+  let value;
+  try { value = JSON.parse(wrapper.getAttribute('data-ink-erasures')); }
+  catch { return []; }
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(trail => {
+    if (!trail || !['round', 'square'].includes(trail.tip) || !Number.isFinite(trail.size) || trail.size <= 0
+        || !Array.isArray(trail.pts) || !trail.pts.length
+        || !trail.pts.every(point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite))) return [];
+    return [{ tip: trail.tip, size: trail.size, pts: trail.pts, rotation: Number.isFinite(trail.rotation) ? trail.rotation : 0 }];
+  });
+}
+function maskedInkMarkup(markup, erasures, area) {
+  if (!area || !erasures.length) return markup;
+  const { x, y, width, height } = area;
+  const encoded = JSON.stringify(erasures.map(({ tip, size, pts, rotation = 0 }) => ({ tip, size, pts, rotation })));
+  const key = [x, y, width, height].join(',') + encoded;
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i++) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619);
+  const id = `mindnote-ink-mask-${(hash >>> 0).toString(36)}-${key.length.toString(36)}`;
+  const bounds = `x="${x}" y="${y}" width="${width}" height="${height}"`;
+  const holes = erasures.map(trail => {
+    if (trail.tip === 'square') return squareEraserPolygons(trail).map(points =>
+      `<polygon points="${points.map(point => point.join(',')).join(' ')}" fill="#000"/>`).join('');
+    if (trail.pts.length === 1) {
+      const [cx, cy] = trail.pts[0];
+      return `<circle cx="${cx}" cy="${cy}" r="${trail.size / 2}" fill="#000"/>`;
+    }
+    return `<polyline points="${trail.pts.map(point => point.join(',')).join(' ')}" fill="none" stroke="#000" stroke-width="${trail.size}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }).join('');
+  return `<g data-ink-erasures='${encoded}' data-ink-mask-area="${[x, y, width, height].join(' ')}"><mask id="${id}" maskUnits="userSpaceOnUse" ${bounds}><rect ${bounds} fill="#fff"/>${holes}</mask><g mask="url(#${id})">${markup}</g></g>`;
+}
 function loadInk(node, markupOverride) {
   const src = markupOverride ?? (editingField === 'title' ? (node.titleHtml || '') : (node.bodyHtml || ''));
   const cls = editingField === 'title' ? 'title-ink' : 'body-ink';
@@ -10872,9 +11070,17 @@ function loadInk(node, markupOverride) {
   markup.innerHTML = src;
   const svg = document.createDocumentFragment();
   markup.content.querySelectorAll('svg.' + cls).forEach(ink => svg.appendChild(ink));
+  const erasuresByShape = new Map();
+  for (const wrapper of svg.querySelectorAll('svg > g[data-ink-erasures]')) {
+    const shape = wrapper.querySelector(':scope > g > *');
+    if (!shape) continue;
+    erasuresByShape.set(shape, readInkErasures(wrapper));
+    wrapper.replaceWith(shape);
+  }
   const strokes = [];
   svg.querySelectorAll('svg > polyline').forEach(p => {
     strokes.push({
+      erasures: erasuresByShape.get(p),
       color: p.getAttribute('stroke') || '#FFEB3B',
       width: parseFloat(p.getAttribute('stroke-width')) || 3,
       alpha: parseFloat(p.getAttribute('stroke-opacity') || '1'),
@@ -10889,6 +11095,7 @@ function loadInk(node, markupOverride) {
     const w = parseFloat(r.getAttribute('width')) || 0;
     const h = parseFloat(r.getAttribute('height')) || 0;
     strokes.push({
+      erasures: erasuresByShape.get(r),
       shape: 'rect',
       color: r.getAttribute('stroke') || '#FFEB3B',
       width: parseFloat(r.getAttribute('stroke-width')) || 2,
@@ -10904,7 +11111,9 @@ function loadInk(node, markupOverride) {
     const x2 = parseFloat(l.getAttribute('x2')) || 0;
     const y2 = parseFloat(l.getAttribute('y2')) || 0;
     strokes.push({
+      erasures: erasuresByShape.get(l),
       shape: 'line',
+      rotation: parseFloat(l.getAttribute('data-rotation')) || 0,
       color: l.getAttribute('stroke') || '#FFEB3B',
       width: parseFloat(l.getAttribute('stroke-width')) || 2,
       alpha: parseFloat(l.getAttribute('stroke-opacity') || '1'),
@@ -10919,6 +11128,7 @@ function loadInk(node, markupOverride) {
     if (pts.length < 3) return;
     const xs = pts.map(pt => pt[0]), ys = pts.map(pt => pt[1]);
     strokes.push({
+      erasures: erasuresByShape.get(p),
       shape,
       color: p.getAttribute('stroke') || '#FFEB3B',
       width: parseFloat(p.getAttribute('stroke-width')) || 2,
@@ -10935,6 +11145,7 @@ function loadInk(node, markupOverride) {
     const rx = parseFloat(e.getAttribute('rx')) || 0;
     const ry = parseFloat(e.getAttribute('ry')) || 0;
     strokes.push({
+      erasures: erasuresByShape.get(e),
       shape: 'circle',
       color: e.getAttribute('stroke') || '#FFEB3B',
       width: parseFloat(e.getAttribute('stroke-width')) || 2,
@@ -10951,6 +11162,7 @@ function loadInk(node, markupOverride) {
     if (!coordinates.every(Number.isFinite)) return;
     const width = parseFloat(group.getAttribute('stroke-width'));
     strokes.push({
+      erasures: erasuresByShape.get(group),
       shape: 'arrow', tool: 'pen', pts: [coordinates.slice(0, 2), coordinates.slice(2)],
       color: group.getAttribute('stroke') || '#FFEB3B', width: Number.isFinite(width) && width > 0 ? width : 2,
       alpha: parseFloat(group.getAttribute('stroke-opacity') || '1'), rotation: parseFloat(group.getAttribute('data-rotation')) || 0,
@@ -10982,40 +11194,44 @@ function arrowInkMarkup(stroke, opacity, rotation) {
     data-rotation="${stroke.rotation || 0}" stroke="${stroke.color}" stroke-width="${stroke.width}" stroke-opacity="${opacity}"
     fill-opacity="${opacity}" stroke-linecap="round" stroke-linejoin="round"${rotation}>${shaft}${markers}${hatchMarkup}</g>`;
 }
+function inkObjectMarkup(s) {
+  const op = s.alpha ?? (s.tool === 'hi' ? 0.4 : 1);
+  const bounds = s.bounds || (s.pts.length ? strokeBounds(s) : null);
+  if (s.shape && bounds) {
+    const x = bounds.minX, y = bounds.minY;
+    const sw = bounds.maxX - bounds.minX, sh = bounds.maxY - bounds.minY;
+    const cx = x + sw / 2, cy = y + sh / 2;
+    const rot = s.rotation ? ` transform="rotate(${s.rotation * 180 / Math.PI} ${cx} ${cy})"` : '';
+    if (s.shape === 'arrow' && s.pts.length >= 2) {
+      return arrowInkMarkup(s, op, rot);
+    } else if (s.poly?.length >= 3) {
+      const pts = s.poly.map(p => p[0] + ',' + p[1]).join(' ');
+      return `<polygon points="${pts}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="${s.shape}" data-rotation="${s.rotation || 0}"${rot}/>`;
+    } else if (s.shape === 'rect') {
+      return `<rect x="${x}" y="${y}" width="${sw}" height="${sh}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="rect" data-rotation="${s.rotation || 0}"${rot}/>`;
+    } else if (s.shape === 'circle') {
+      const cx = x + sw / 2, cy = y + sh / 2;
+      return `<ellipse cx="${cx}" cy="${cy}" rx="${sw/2}" ry="${sh/2}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="circle" data-rotation="${s.rotation || 0}"${rot}/>`;
+    } else if (s.shape === 'triangle') {
+      const cx = x + sw / 2;
+      return `<polygon points="${cx},${y} ${x+sw},${y+sh} ${x},${y+sh}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="triangle"/>`;
+    } else if (s.shape === 'diamond') {
+      const cx = x + sw / 2, cy = y + sh / 2;
+      return `<polygon points="${cx},${y} ${x+sw},${cy} ${cx},${y+sh} ${x},${cy}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="diamond"/>`;
+    } else if (s.shape === 'line') {
+      const sp = s.lineStart || s.pts[0];
+      const ep = s.lineEnd || s.pts[s.pts.length - 1];
+      return `<line x1="${sp[0]}" y1="${sp[1]}" x2="${ep[0]}" y2="${ep[1]}" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="line" data-rotation="${s.rotation || 0}"${rot}/>`;
+    }
+  }
+  return `<polyline fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-tool="${s.tool || 'pen'}" ${s.dash ? `stroke-dasharray="${s.dash}"` : ''} stroke-linecap="round" stroke-linejoin="round" points="${s.pts.map(p => p[0] + ',' + p[1]).join(' ')}"/>`;
+}
 function inkToSvg(strokes, w, h, cls) {
   if (!strokes.length) return '';
   cls = cls || 'body-ink';
-  const elements = strokes.map(s => {
-    const op = s.alpha ?? (s.tool === 'hi' ? 0.4 : 1);
-    const bounds = s.bounds || (s.pts.length ? strokeBounds(s) : null);
-    if (s.shape && bounds) {
-      const x = bounds.minX, y = bounds.minY;
-      const sw = bounds.maxX - bounds.minX, sh = bounds.maxY - bounds.minY;
-      const cx = x + sw / 2, cy = y + sh / 2;
-      const rot = s.rotation ? ` transform="rotate(${s.rotation * 180 / Math.PI} ${cx} ${cy})"` : '';
-      if (s.shape === 'arrow' && s.pts.length >= 2) {
-        return arrowInkMarkup(s, op, rot);
-      } else if (s.poly?.length >= 3) {
-        const pts = s.poly.map(p => p[0] + ',' + p[1]).join(' ');
-        return `<polygon points="${pts}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="${s.shape}" data-rotation="${s.rotation || 0}"${rot}/>`;
-      } else if (s.shape === 'rect') {
-        return `<rect x="${x}" y="${y}" width="${sw}" height="${sh}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="rect" data-rotation="${s.rotation || 0}"${rot}/>`;
-      } else if (s.shape === 'circle') {
-        const cx = x + sw / 2, cy = y + sh / 2;
-        return `<ellipse cx="${cx}" cy="${cy}" rx="${sw/2}" ry="${sh/2}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="circle" data-rotation="${s.rotation || 0}"${rot}/>`;
-      } else if (s.shape === 'triangle') {
-        const cx = x + sw / 2;
-        return `<polygon points="${cx},${y} ${x+sw},${y+sh} ${x},${y+sh}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="triangle"/>`;
-      } else if (s.shape === 'diamond') {
-        const cx = x + sw / 2, cy = y + sh / 2;
-        return `<polygon points="${cx},${y} ${x+sw},${cy} ${cx},${y+sh} ${x},${cy}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="diamond"/>`;
-      } else if (s.shape === 'line') {
-        const sp = s.lineStart || s.pts[0];
-        const ep = s.lineEnd || s.pts[s.pts.length - 1];
-        return `<line x1="${sp[0]}" y1="${sp[1]}" x2="${ep[0]}" y2="${ep[1]}" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="line"/>`;
-      }
-    }
-    return `<polyline fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-tool="${s.tool || 'pen'}" ${s.dash ? `stroke-dasharray="${s.dash}"` : ''} stroke-linecap="round" stroke-linejoin="round" points="${s.pts.map(p => p[0] + ',' + p[1]).join(' ')}"/>`;
+  const elements = strokes.map(stroke => {
+    const markup = inkObjectMarkup(stroke);
+    return stroke.erasures?.length ? maskedInkMarkup(markup, stroke.erasures, inkExtent(stroke)) : markup;
   }).join('');
   return `<svg class="${cls}" width="${w}" height="${h}" style="position:absolute;left:0;top:0;pointer-events:none;display:block;">${elements}</svg>`;
 }
@@ -14637,17 +14853,32 @@ function guardedObserver(name, callback, maxCalls = 50) {
       }
       return clean;
     }
-    for (const shape of source.children) {
+    function cleanObject(shape) {
       const arrowGroup = shape.localName === 'g' && shape.getAttribute('data-shape') === 'arrow';
       const clean = copyShape(shape, arrowGroup);
-      if (!clean) continue;
-      if (arrowGroup) {
+      if (arrowGroup && clean) {
         for (const part of shape.children) {
           const safe = copyShape(part);
           if (safe) clean.appendChild(safe);
         }
       }
-      ink.appendChild(clean);
+      return clean;
+    }
+    for (const shape of source.children) {
+      if (shape.namespaceURI === SVG_NS && shape.matches('g[data-ink-erasures]')) {
+        const object = shape.querySelector(':scope > g > *');
+        const clean = object && cleanObject(object);
+        if (!clean) continue;
+        const values = shape.getAttribute('data-ink-mask-area')?.trim().split(/\s+/).map(Number);
+        const area = values?.length === 4 && values.every(Number.isFinite) && values[2] > 0 && values[3] > 0
+          ? { x: values[0], y: values[1], width: values[2], height: values[3] } : null;
+        const template = doc.createElement('template');
+        template.innerHTML = `<svg>${maskedInkMarkup(clean.outerHTML, readInkErasures(shape), area)}</svg>`;
+        ink.appendChild(template.content.firstElementChild.firstElementChild);
+      } else {
+        const clean = cleanObject(shape);
+        if (clean) ink.appendChild(clean);
+      }
     }
     return ink;
   }
@@ -17582,8 +17813,6 @@ function guardedObserver(name, callback, maxCalls = 50) {
     Object.entries(toolBtns).forEach(([t, btn]) => btn.classList.toggle('active', t === tool));
     if (window.MindMap) MindMap.setTool(tool);
   }
-  // Eraser and lasso just set the tool; pen and highlighter open containers
-  wireToolbarButton(document.getElementById('tbEraser'), () => { setTool('eraser'); closeSubMenus(); });
   wireToolbarButton(document.getElementById('tbLasso'), () => { setTool('lasso'); closeSubMenus(); });
   wireToolbarButton(document.getElementById('tbSelect'), () => { setTool('select'); closeSubMenus(); });
   wireToolbarButton(document.getElementById('tbRect'), () => { setTool('rect'); closeSubMenus(); });
@@ -17780,6 +18009,67 @@ function guardedObserver(name, callback, maxCalls = 50) {
       ['hatch', 'Hatch', '<rect x="4" y="6" width="16" height="12"/><path d="m4 12 6-6m-6 12L16 6m-6 12 10-10m-4 10 4-4"/>']
     ], value => { window._arrowFill = value; })
   ] });
+
+  const eraserTB = createToolbar({ id: 'eraserContainer', rows: [
+    { label: 'Shape', exclusive: true, buttons: [
+      { title: 'Round', label: 'Round', data: { tip: 'round' }, onClick: () => { eraserTip = 'round'; refreshEraser(); } },
+      { title: 'Square', label: 'Square', data: { tip: 'square' }, onClick: () => { eraserTip = 'square'; refreshEraser(); } }
+    ] },
+    { label: 'Mode', exclusive: true, buttons: [
+      { title: 'Under eraser', label: 'Under eraser', data: { mode: 'area' }, onClick: () => { eraserMode = 'area'; refreshEraser(); } },
+      { title: 'Whole object', label: 'Whole object', data: { mode: 'object' }, onClick: () => { eraserMode = 'object'; refreshEraser(); } }
+    ] }
+  ] });
+  const eraserMenu = eraserTB.el;
+  eraserMenu.classList.add('ink-settings');
+  eraserMenu.setAttribute('role', 'group');
+  eraserMenu.setAttribute('aria-label', 'Eraser settings');
+  eraserMenu.insertAdjacentHTML('beforeend', `
+    <svg class="ink-settings-preview" viewBox="0 0 250 76" role="img" aria-label="Eraser tip preview">
+      <rect x="45" y="36" width="160" height="4" rx="2" fill="#626e7b"/>
+      <rect x="93" y="6" width="64" height="64" fill="#fafbfc" stroke="#1e6b9f" data-eraser-preview/>
+    </svg>
+    <div class="ink-settings-slider">
+      <div class="ink-settings-slider-header">
+        <label for="eraserSize">Size</label>
+        <div class="ink-settings-presets" role="group" aria-label="Size presets">
+          <button type="button" value="8">8 px</button><button type="button" value="16">16 px</button><button type="button" value="32">32 px</button>
+        </div>
+        <output for="eraserSize"></output>
+      </div>
+      <span aria-hidden="true">−</span><input id="eraserSize" type="range" min="4" max="64" step="1">
+      <span aria-hidden="true">+</span>
+    </div>`);
+  const eraserSlider = eraserMenu.querySelector('#eraserSize');
+  const eraserReadout = eraserMenu.querySelector('output');
+  const eraserPreview = eraserMenu.querySelector('[data-eraser-preview]');
+  const eraserPresetButtons = eraserMenu.querySelectorAll('.ink-settings-presets button');
+  function refreshEraser() {
+    eraserSlider.value = eraserSize;
+    eraserReadout.value = eraserSize + ' px';
+    eraserSlider.setAttribute('aria-valuetext', eraserReadout.value);
+    for (const button of eraserPresetButtons) button.setAttribute('aria-pressed', String(Number(button.value) === eraserSize));
+    for (const button of eraserMenu.querySelectorAll('[data-tip], [data-mode]')) {
+      const active = button.dataset.tip === eraserTip || button.dataset.mode === eraserMode;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+    eraserPreview.setAttribute('width', eraserSize);
+    eraserPreview.setAttribute('height', eraserSize);
+    eraserPreview.setAttribute('x', 125 - eraserSize / 2);
+    eraserPreview.setAttribute('y', 38 - eraserSize / 2);
+    eraserPreview.setAttribute('rx', eraserTip === 'round' ? eraserSize / 2 : 0);
+  }
+  eraserSlider.oninput = () => { eraserSize = eraserSlider.valueAsNumber; refreshEraser(); };
+  for (const button of eraserPresetButtons) wireToolbarButton(button, () => { eraserSize = Number(button.value); refreshEraser(); });
+  wireToolbarButton(document.getElementById('tbEraser'), event => {
+    setTool('eraser');
+    penTB.close();
+    hiTB.close();
+    arrowTB.close();
+    refreshEraser();
+    eraserTB.toggle(event.currentTarget);
+  });
 
   wireToolbarButton(document.getElementById('tbArrow'), event => {
     setTool('arrow');

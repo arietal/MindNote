@@ -966,6 +966,136 @@ async function run() {
       circle: 'circle', rotated: 'circle', hook: null, arc: null, scribble: null });
   });
 
+  test('ink eraser clips both tools, removes whole objects, and retains cuts in JMM', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 740 }, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [{ id: 7760, titleHtml: 'Ink eraser', bodyHtml: '<p>Note</p>', rolledUp: false, bodyW: 350, bodyH: 230 }] });
+        select(nodes[0]); panToNodeInstant(nodes[0]); openTiptapEditor(nodes[0], 'body');
+      });
+      await preview.locator('#editAnnotate').tap();
+      const bounds = await preview.locator('#inkOverlay').boundingBox();
+      const drag = async (x, y, toX, toY) => {
+        await preview.mouse.move(bounds.x + x, bounds.y + y);
+        await preview.mouse.down();
+        await preview.mouse.move(bounds.x + toX, bounds.y + toY, { steps: 9 });
+        await preview.mouse.up();
+      };
+      const alpha = () => preview.evaluate(() => [inkOverlay.penCtx, inkOverlay.hiCtx].map((ctx, i) =>
+        [55, 100, 155].map(x => ctx.getImageData(x, i ? 100 : 50, 1, 1).data[3])));
+      await preview.locator('#tbPen').tap();
+      await preview.locator('#tbPen').tap();
+      await drag(25, 50, 190, 50);
+      await preview.locator('#tbHighlighter').tap();
+      await preview.locator('#tbHighlighter').tap();
+      await drag(25, 100, 190, 100);
+      const original = await alpha();
+      assert.ok(original.flat().every(value => value > 0));
+      const eraser = preview.locator('#tbEraser');
+      const settings = preview.getByRole('group', { name: 'Eraser settings' });
+      await eraser.tap();
+      await settings.getByRole('button', { name: 'Square', exact: true }).tap();
+      await settings.getByRole('button', { name: '32 px', exact: true }).tap();
+      assert.equal(await settings.getByRole('slider', { name: 'Size' }).inputValue(), '32');
+      await eraser.tap();
+      await drag(100, 25, 100, 135);
+      const clipped = await alpha();
+      assert.deepEqual(clipped, original.map(([left, , right]) => [left, 0, right]));
+      await preview.locator('#tbUndo').tap();
+      assert.deepEqual(await alpha(), original);
+      await preview.locator('#tbRedo').tap();
+      assert.deepEqual(await alpha(), clipped);
+
+      await eraser.tap();
+      await settings.getByRole('button', { name: 'Round', exact: true }).tap();
+      await settings.getByRole('button', { name: 'Whole object', exact: true }).tap();
+      await settings.getByRole('slider', { name: 'Size' }).fill('8');
+      await eraser.tap();
+      await preview.mouse.click(bounds.x + 55, bounds.y + 50);
+      assert.deepEqual(await alpha(), [[0, 0, 0], clipped[1]]);
+      const persisted = await preview.evaluate(async () => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        const [remaining] = loadInk(nodes[0], nodes[0].bodyHtml);
+        const markup = document.createElement('template');
+        markup.innerHTML = nodes[0].bodyHtml;
+        const svg = markup.content.querySelector('svg.body-ink');
+        svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        const img = new Image();
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.outerHTML);
+        await img.decode();
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        return { tool: remaining.tool, tip: remaining.erasures[0].tip,
+          alpha: [55, 100, 155].map(x => ctx.getImageData(x, 100, 1, 1).data[3]) };
+      });
+      assert.equal(persisted.tool, 'hi');
+      assert.equal(persisted.tip, 'square');
+      assert.ok(persisted.alpha[0] > 0 && persisted.alpha[1] === 0 && persisted.alpha[2] > 0);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('continuing an ink shape hold selects it and enables move, resize and rotation', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 740 }, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [{ id: 7761, titleHtml: 'Ink shape', bodyHtml: '<p>Note</p>', rolledUp: false, bodyW: 350, bodyH: 230 }] });
+        select(nodes[0]); panToNodeInstant(nodes[0]); openTiptapEditor(nodes[0], 'body');
+      });
+      await preview.locator('#editAnnotate').tap();
+      await preview.locator('#tbPen').tap();
+      await preview.locator('#tbPen').tap();
+      const bounds = await preview.locator('#inkOverlay').boundingBox();
+      const touch = await preview.context().newCDPSession(preview);
+      const send = (type, x, y) => touch.send('Input.dispatchTouchEvent', { type,
+        touchPoints: type === 'touchEnd' ? [] : [{ x: bounds.x + x, y: bounds.y + y }] });
+      await send('touchStart', 65, 85);
+      for (let x = 75; x <= 175; x += 10) await send('touchMove', x, 85);
+      await preview.waitForFunction(() => inkOverlay.strokes[0]?.shape === 'line');
+      await preview.waitForFunction(() => selectedStrokes[0] === inkOverlay.strokes[0]);
+      const read = () => preview.evaluate(() => ({ points: inkOverlay.strokes[0].pts, angle: inkOverlay.strokes[0].rotation || 0 }));
+      const before = await read();
+      await send('touchMove', 210, 110);
+      await send('touchEnd');
+      const moved = await read();
+      assert.ok(moved.points[0][0] >= before.points[0][0] + 33 && moved.points[0][1] >= before.points[0][1] + 23);
+
+      const handle = index => preview.evaluate(index => {
+        const frame = inkSelectionFrame();
+        return rotateInkPoint(index === null ? frame.rotateHandle : frame.corners[index], frame.center, frame.angle);
+      }, index);
+      const handleDrag = async ([x, y], [toX, toY]) => {
+        await preview.mouse.move(bounds.x + x, bounds.y + y);
+        await preview.mouse.down();
+        await preview.mouse.move(bounds.x + toX, bounds.y + toY, { steps: 6 });
+        await preview.mouse.up();
+      };
+      const corner = await handle(3);
+      await handleDrag(corner, [corner[0] + 35, corner[1]]);
+      const resized = await read();
+      assert.ok(resized.points[1][0] - resized.points[0][0] > moved.points[1][0] - moved.points[0][0] + 25);
+      const rotate = await handle(null);
+      const center = await preview.evaluate(() => inkSelectionFrame().center);
+      await handleDrag(rotate, [center[0] + 20, center[1]]);
+      assert.ok(Math.abs((await read()).angle - Math.PI / 2) < 0.2);
+      await preview.locator('#tbUndo').tap();
+      assert.equal((await read()).angle, 0);
+      await preview.locator('#tbRedo').tap();
+      const savedRotation = await preview.evaluate(() => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        return loadInk(nodes[0], nodes[0].bodyHtml)[0].rotation;
+      });
+      assert.ok(Math.abs(savedRotation - Math.PI / 2) < 0.2);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('a left-side body resizes from its bottom-left corner and keeps its right edge', async () => {
     const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     try {
