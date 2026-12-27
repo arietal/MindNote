@@ -4651,12 +4651,20 @@ async function run() {
         await preview.getByRole('button', { name: 'Done', exact: true }).tap();
 
         const node = preview.locator('.body-canvas > .node.title-hidden');
+        const body = node.locator(':scope > .body > .body-content');
+        await body.getByText('Review this area', { exact: true }).dblclick();
+        assert.equal(await preview.evaluate(() => editingField), 'body');
+        await body.locator('.ProseMirror[contenteditable="true"]').fill('Review this area again');
+        await preview.getByRole('button', { name: 'Done', exact: true }).tap();
+
         const read = () => node.evaluate(el => {
           const note = nodes.find(item => item.el === el);
           const { x, y } = el.getBoundingClientRect();
-          return { x, y, anchor: note.attachmentAnchor, parent: note.parent.id, hidden: el.hasAttribute('data-outside-attachment') };
+          return { x, y, anchor: note.attachmentAnchor, parent: note.parent.id,
+            title: note.titleHtml, hidden: el.hasAttribute('data-outside-attachment') };
         });
         const placed = await read();
+        assert.equal(placed.title, '');
         assert.equal(placed.parent, 2540);
         assert.equal(placed.anchor.page, pdf ? 2 : 0);
         assert.ok(Math.abs(placed.x - press.x) < 3 && Math.abs(placed.y - press.y) < 3, JSON.stringify({ press, placed }));
@@ -4683,7 +4691,7 @@ async function run() {
           selectAndPan(nodes[0]);
           if (nodes[0].rolledUp) nodes[0].setRolled(false, { animate: false });
         });
-        await node.getByText('Review this area', { exact: true }).waitFor({ state: 'attached' });
+        await node.getByText('Review this area again', { exact: true }).waitFor({ state: 'attached' });
         await preview.waitForFunction(() => !document.querySelector('.body-canvas > .node')?.hasAttribute('data-outside-attachment'));
         assert.deepEqual((await read()).anchor, placed.anchor);
       } finally {

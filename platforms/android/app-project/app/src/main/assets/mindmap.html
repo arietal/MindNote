@@ -2988,6 +2988,8 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     // If double-click landed on an existing nested map node, edit that node instead of creating another
     const nested = e.target.closest('.node');
     if (nested && nested !== n.el && nested.closest('.body-canvas')) {
+      // The label's body or compact preview handles its own double-click.
+      if (nested.classList.contains('text-label')) return;
       const nestedNode = nodes.find(nd => nd.el === nested);
       if (nestedNode) {
         e.stopPropagation();
