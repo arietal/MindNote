@@ -6,6 +6,27 @@ const { pathToFileURL } = require('url');
 
 const MAP_URL = pathToFileURL(path.join(__dirname, 'app/src/main/assets/mindmap.html')).href;
 
+function pdfFixture(pageSizes) {
+  const inkCommands = '0 0 0 rg 60 520 240 130 re f\n';
+  const kids = pageSizes.map((_, index) => `${index + 3} 0 R`).join(' ');
+  const streamId = pageSizes.length + 3;
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    `<< /Type /Pages /Kids [${kids}] /Count ${pageSizes.length} >>`,
+    ...pageSizes.map(size => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${size.join(' ')}] /Contents ${streamId} 0 R >>`),
+    `<< /Length ${inkCommands.length} >>\nstream\n${inkCommands}endstream`
+  ];
+  let text = '%PDF-1.4\n';
+  const offsets = ['0000000000 65535 f \n'];
+  objects.forEach((object, index) => {
+    offsets.push(String(text.length).padStart(10, '0') + ' 00000 n \n');
+    text += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xref = text.length;
+  text += `xref\n0 ${offsets.length}\n${offsets.join('')}trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(text);
+}
+
 async function run() {
   const browser = await chromium.launch();
   const page = await browser.newPage();
@@ -3397,7 +3418,7 @@ async function run() {
       await preview.getByRole('button', { name: 'Attachment child', exact: true }).click();
       await (await filePicker).setFiles({ name: 'Meeting notes.txt', mimeType: 'text/plain', buffer: documentBytes });
       const attachment = preview.locator('.node').filter({ hasText: 'Meeting notes.txt' });
-      await attachment.getByRole('button', { name: 'Save attachment' }).waitFor();
+      await attachment.getByRole('button', { name: 'Attachment actions' }).waitFor();
       const mapDownload = preview.waitForEvent('download');
       await preview.getByRole('button', { name: 'Export JMM' }).click();
       const bytes = await readFile(await (await mapDownload).path());
@@ -3459,8 +3480,9 @@ async function run() {
       assert.equal(await restored.getAttribute('src'), image);
       assert.deepEqual(await restored.evaluate(el => [el.offsetWidth, el.offsetHeight, el.parentElement.offsetWidth, el.parentElement.offsetHeight]), [152, 76, 120, 58]);
       assert.deepEqual(await note.locator('table td').allTextContents(), ['Coffee', '4.50']);
+      await attachment.getByRole('button', { name: 'Attachment actions' }).click();
       const savingFile = preview.waitForEvent('download');
-      await attachment.getByRole('button', { name: 'Save attachment' }).click();
+      await preview.locator('#attachmentMenu').getByRole('button', { name: 'Save attachment' }).click();
       const savedFile = await savingFile;
       assert.equal(savedFile.suggestedFilename(), 'Meeting notes.txt');
       assert.deepEqual(await readFile(await savedFile.path()), documentBytes);
@@ -4313,29 +4335,78 @@ async function run() {
     }
   });
 
+  test('default PDF bodies show the pages and attachment menu on touch screens', async () => {
+    const preview = await browser.newPage({ viewport: { width: 393, height: 760 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.route(MAP_URL, async route => {
+        const response = await route.fetch();
+        const html = (await response.text())
+          .replace("location.protocol === 'file:' && location.pathname === ANDROID_ASSET", 'true');
+        await route.fulfill({ response, body: html });
+      });
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const pdf = pdfFixture([[612, 792], [792, 612], [612, 792]]);
+      await preview.evaluate(content => {
+        loadJsonData({ schemaVersion: 2, name: 'PDF preview', nodes: [
+          { id: 2480, titleHtml: 'Root', branchLayout: 'list' },
+          { id: 2481, parentId: 2480, titleHtml: 'Review', bodyType: 'attachment',
+            attachment: { name: 'Review.pdf', mimeType: 'application/pdf', content },
+            pdfInk: { 2: '<svg class="body-ink" width="792" height="612"><polyline stroke="#009900" points="45,90 84,105"/></svg>' } }
+        ] });
+        selectAndPan(nodes[1]);
+      }, pdf.toString('base64'));
+      await preview.locator('.node.selected .rollup').tap();
+      const reader = preview.locator('.pdf-view');
+      const scroller = preview.locator('.pdf-scroll');
+      const pageNumber = number => reader.getByText(`${number} / 3`, { exact: true });
+      await reader.getByRole('img', { name: 'Page 1 of 3 in Review.pdf' }).waitFor();
+      await preview.waitForFunction(() => document.querySelector('.pdf-scroll').clientHeight >= 200);
+      const viewport = await scroller.boundingBox();
+      const tools = await reader.locator('.pdf-view-tools').boundingBox();
+      assert.ok(tools.height < 50 && viewport.y + viewport.height - tools.y - tools.height > 140);
+      const before = await scroller.evaluate(el => el.scrollTop);
+      const touch = await preview.context().newCDPSession(preview);
+      const point = { x: viewport.x + viewport.width / 2, y: viewport.y + viewport.height - 26 };
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      for (let i = 1; i <= 6; i++) {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: point.x, y: point.y - 14 * i }] });
+      }
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await preview.waitForFunction(top => document.querySelector('.pdf-scroll').scrollTop > top + 30, before);
+      await scroller.evaluate(el => { el.scrollTop = 0; });
+      await pageNumber(1).waitFor();
+      const next = reader.getByRole('button', { name: 'Next PDF page' });
+      await next.tap();
+      await pageNumber(2).waitFor();
+      await next.tap();
+      await pageNumber(3).waitFor();
+      assert.equal(await next.isDisabled(), true);
+
+      const menu = preview.locator('#attachmentMenu');
+      await reader.getByRole('button', { name: 'Attachment actions' }).tap();
+      for (const name of ['Open attachment', 'Edit attachment', 'Save attachment']) {
+        assert.equal(await reader.getByRole('button', { name }).count(), 0);
+        await menu.getByRole('button', { name }).waitFor();
+      }
+      await menu.getByRole('button', { name: 'Close PDF view' }).tap();
+      await reader.waitFor({ state: 'detached' });
+      await preview.getByRole('button', { name: 'View PDF' }).waitFor();
+      await preview.getByRole('button', { name: 'Attachment actions' }).tap();
+      await menu.getByRole('button', { name: 'Open attachment' }).waitFor();
+      assert.equal(await menu.getByRole('button', { name: 'Close PDF view' }).count(), 0);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('PDF annotations follow the page and survive JMM export and reopening', async () => {
     const preview = await browser.newPage({ viewport: { width: 820, height: 740 } });
     preview.setDefaultTimeout(10000);
     try {
       await preview.goto(MAP_URL);
       await preview.waitForFunction(() => initComplete);
-      const inkCommands = '0 0 0 rg 60 520 240 130 re f\n';
-      const pdfObjects = [
-        '<< /Type /Catalog /Pages 2 0 R >>',
-        '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
-        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R >>',
-        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] /Contents 5 0 R >>',
-        `<< /Length ${inkCommands.length} >>\nstream\n${inkCommands}endstream`
-      ];
-      let pdfText = '%PDF-1.4\n';
-      const offsets = ['0000000000 65535 f \n'];
-      pdfObjects.forEach((object, index) => {
-        offsets.push(String(pdfText.length).padStart(10, '0') + ' 00000 n \n');
-        pdfText += `${index + 1} 0 obj\n${object}\nendobj\n`;
-      });
-      const xref = pdfText.length;
-      pdfText += `xref\n0 ${offsets.length}\n${offsets.join('')}trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-      const pdf = Buffer.from(pdfText);
+      const pdf = pdfFixture([[612, 792], [792, 612]]);
       await preview.evaluate(content => {
         loadJsonData({ schemaVersion: 2, name: 'PDF markup', nodes: [
           { id: 2480, titleHtml: 'Root', branchLayout: 'list' },

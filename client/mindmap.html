@@ -1108,8 +1108,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node[data-annotating] > .titlebar > svg.title-ink { visibility: hidden; }
   .live-preview { position: relative; width: 100%; height: 100%; overflow: auto; overscroll-behavior: contain; }
   .note-attachment p { margin: 0 0 6px; overflow-wrap: anywhere; }
-  .note-attachment-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-  .note-attachment-actions button { min-height: 32px; }
+  .attachment-heading { position: relative; min-height: 36px; padding-inline-end: 36px; }
   .note-attachment-chip { display: inline-block; max-width: 100%; box-sizing: border-box; padding: 1px 7px; border: 1px solid #b5c3d1; border-radius: 5px; background: #edf3f8; color: #173c60; overflow-wrap: anywhere; cursor: pointer; }
   .note-attachment-chip::before { content: '📎'; margin-inline-end: 5px; }
   .note-attachment-image { position: relative; }
@@ -1141,15 +1140,16 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .pdf-view-open > :not(.pdf-view) { display: none !important; }
   .node > .body.open > .body-content.pdf-scroll { overflow: auto; touch-action: pan-y; }
   .pdf-pages { display: grid; gap: 10px; padding-block: 4px; }
-  .pdf-view-tools { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; padding: 4px 0; background: #fff; }
-  .pdf-view-tools button { min-height: 36px; }
-  .pdf-view-tools span { font-variant-numeric: tabular-nums; }
+  .pdf-view-tools { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: min(30px, 22%) minmax(0, 1fr) min(30px, 22%) min(30px, 22%); gap: 3px; align-items: center; padding: 3px 0; background: #fff; }
+  .pdf-view-tools button { min-height: 30px; min-width: 0; padding: 0; }
+  .pdf-view-tools span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
   .pdf-view-status:empty { display: none; }
   .pdf-page { position: relative; isolation: isolate; overflow: hidden; width: 100%; max-width: 900px; margin: 0 auto; background: #fff; }
   .pdf-page-image, .pdf-page > .body-ink { position: absolute; inset: 0; width: 100%; height: 100%; }
   .pdf-page.pdf-inking > .body-ink { display: none !important; }
   .image-page > img { display: block; width: 100%; height: auto; }
   .attachment-more { position: absolute; top: 4px; right: 4px; min-width: 28px; min-height: 28px; border: 1px solid #b5c3d1; border-radius: 5px; background: #fff; color: #173c60; cursor: pointer; }
+  .pdf-view-tools > .attachment-more { position: static; min-width: 0; min-height: 30px; }
   #attachmentMenu { z-index: 1022; width: max-content; max-width: min(230px, calc(100vw - 8px)); }
   /* Content elements */
   .content-element { position: absolute; border: 1px dashed #ccc; background: rgba(255,255,255,0.9); min-width: 40px; min-height: 20px; cursor: move; }
@@ -2899,7 +2899,8 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       body.style.visibility = '';
       body.style.height = '0px';
       body.style.maxHeight = '0px';
-      const contentH = n.bodyH || (MindMap.isImageNode(n) ? Math.max(measured, 180) : measured);
+      const minimumH = MindMap.isPdfNode(n) ? 240 : MindMap.isImageNode(n) ? 180 : 0;
+      const contentH = n.bodyH || Math.max(measured, minimumH);
       // Force reflow then animate to target
       body.offsetHeight;
       body.classList.add('open');
@@ -4030,6 +4031,7 @@ const MENU_ICONS = {
   openFile: '<path d="M3 19V5h7l3 4h8l-3 10zm7-6h6m-2-2 2 2-2 2"/>',
   editFile: '<path d="M4 4h9m-9 0v16h16v-8m-11 3 1-4 8-8 3 3-8 8z"/>',
   download: '<path d="M12 3v12m-4-4 4 4 4-4M4 16v5h16v-5"/>',
+  close: '<path d="m6 6 12 12m0-12L6 18"/>',
   insertColumnBefore: '<path d="M10 4h11v16H10zM15.5 4v16M10 12h11M5 8v8m-4-4h8"/>',
   insertColumnAfter: '<path d="M3 4h11v16H3zM8.5 4v16M3 12h11m5-4v8m-4-4h8"/>',
   deleteColumn: '<path d="M3 4h18v16H3zM9 4v16M3 12h6m4-4 4 8m0-8-4 8"/>',
@@ -15024,17 +15026,21 @@ function guardedObserver(name, callback, maxCalls = 50) {
     return { filename: name, mimeType, bytes: jmmBinary(content) };
   }
 
-  function attachmentActions(node, attachment, popup = false) {
+  function attachmentActions(node, attachment, closePreview) {
     const actions = document.createElement('div');
-    actions.className = popup ? 'menu open action-menu' : 'note-attachment-actions';
+    actions.className = 'menu open action-menu';
     const inlineId = attachment.id;
     const target = inlineId ? `${node.id}/${inlineId}` : String(node.id);
-    const add = (label, action, icon) => {
-      const button = popup ? menuAction(label, icon) : document.createElement('button');
-      if (!popup) button.textContent = label;
-      button.type = 'button';
+    const add = (label, icon, action) => {
+      const button = menuAction(label, icon);
       wireToolbarButton(button, () => {
-        document.getElementById('attachmentMenu')?.remove();
+        actions.remove();
+        action();
+      });
+      actions.append(button);
+    };
+    const addFileAction = (label, action, icon) => {
+      add(label, icon, () => {
         if (useNativeJmmSave) {
           location.href = `mindnote:${action}/${target}`;
           return;
@@ -15048,26 +15054,31 @@ function guardedObserver(name, callback, maxCalls = 50) {
           downloadBlob(file.bytes, file.filename, file.mimeType);
         }
       });
-      actions.append(button);
     };
     if (useNativeJmmSave || attachment.mimeType === 'application/pdf' || JMM_IMAGE_MIME.test(attachment.mimeType)) {
-      add('Open attachment', 'open-attachment', MENU_ICONS.openFile);
+      addFileAction('Open attachment', 'open-attachment', MENU_ICONS.openFile);
     }
     if (useNativeJmmSave) {
-      add('Edit attachment', 'edit-attachment', MENU_ICONS.editFile);
+      addFileAction('Edit attachment', 'edit-attachment', MENU_ICONS.editFile);
     }
-    add('Save attachment', 'save-attachment', MENU_ICONS.download);
-    if (popup && !inlineId && JMM_IMAGE_MIME.test(attachment.mimeType)) {
-      const crop = menuAction('Crop image', MENU_ICONS.crop);
-      wireToolbarButton(crop, () => { actions.remove(); showImageCrop(node); });
-      actions.appendChild(crop);
-      if (node.imageCrop) {
-        const save = menuAction('Save cropped image', MENU_ICONS.image);
-        wireToolbarButton(save, () => { actions.remove(); saveCroppedImage(node); });
-        actions.appendChild(save);
-      }
+    addFileAction('Save attachment', 'save-attachment', MENU_ICONS.download);
+    if (!inlineId && JMM_IMAGE_MIME.test(attachment.mimeType)) {
+      add('Crop image', MENU_ICONS.crop, () => showImageCrop(node));
+      if (node.imageCrop) add('Save cropped image', MENU_ICONS.image, () => saveCroppedImage(node));
     }
+    if (closePreview) add('Close PDF view', MENU_ICONS.close, closePreview);
     return actions;
+  }
+
+  function attachmentMenuButton(owner, file, closePreview) {
+    const button = iconBtn('⋯', 'Attachment actions');
+    button.type = 'button';
+    button.className = 'attachment-more';
+    button.setAttribute('aria-label', 'Attachment actions');
+    button.setAttribute('aria-haspopup', 'true');
+    wireToolbarButton(button, event => showAttachmentActions(button, owner, file,
+      event.detail === 0 && event.type === 'click', closePreview));
+    return button;
   }
 
   const FULL_IMAGE_CROP = { left: 0, top: 0, right: 1, bottom: 1 };
@@ -15623,8 +15634,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       page: 1, pages: [], resident: new Set(), visible: false, initializing: true };
     reader.previous = pdfViewButton('Previous PDF page', () => goToPdfPage(reader, reader.page - 1), '‹');
     reader.next = pdfViewButton('Next PDF page', () => goToPdfPage(reader, reader.page + 1), '›');
-    const close = pdfViewButton('Close PDF view', () => closePdfViewer(node), 'Close');
-    tools.append(reader.previous, position, reader.next, close);
+    tools.append(reader.previous, position, reader.next, attachmentMenuButton(owner, file, () => closePdfViewer(node)));
     view.append(tools, status, pageHost);
     attachment.appendChild(view);
     attachment.classList.add('pdf-view-open');
@@ -15821,11 +15831,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     section.classList.add('note-attachment-image');
     const tools = document.createElement('div');
     tools.className = 'image-view-tools';
-    const more = iconBtn('⋯', 'Attachment actions');
-    more.className = 'attachment-more';
-    more.setAttribute('aria-haspopup', 'true');
-    wireToolbarButton(more, event => showAttachmentActions(more, owner, file, event.detail === 0 && event.type === 'click'));
-    tools.appendChild(more);
+    tools.appendChild(attachmentMenuButton(owner, file));
     const stage = document.createElement('div');
     stage.className = 'image-page';
     const image = attachmentImage(file);
@@ -15960,9 +15966,12 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (JMM_IMAGE_MIME.test(file.mimeType)) {
       mountImagePreview(node, owner, file, body, section);
     } else {
+      const heading = document.createElement('div');
+      heading.className = 'attachment-heading';
       const filename = document.createElement('p');
       filename.textContent = file.name;
-      section.append(filename, attachmentActions(owner, file));
+      heading.append(filename, attachmentMenuButton(owner, file));
+      section.appendChild(heading);
       if (file.mimeType === 'application/pdf') {
         section.append(pdfViewButton('View PDF', () => openPdfViewer(node), 'Preview PDF'));
       }
@@ -15998,12 +16007,12 @@ function guardedObserver(name, callback, maxCalls = 50) {
     event.stopPropagation();
     showAttachmentActions(chip, node, file, event.type === 'keydown');
   }
-  function showAttachmentActions(anchor, node, file, focus) {
+  function showAttachmentActions(anchor, node, file, focus, closePreview) {
     const open = document.getElementById('attachmentMenu');
     const same = open?.attachmentAnchor === anchor;
     closeSubMenus();
     if (same) return;
-    const menu = attachmentActions(node, file, true);
+    const menu = attachmentActions(node, file, closePreview);
     menu.id = 'attachmentMenu';
     menu.attachmentAnchor = anchor;
     menu.setAttribute('role', 'group');
