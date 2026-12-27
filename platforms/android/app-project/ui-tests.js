@@ -1304,10 +1304,16 @@ async function run() {
       const actionsButton = preview.getByRole('button', { name: 'Selected ink', exact: true });
       const actions = preview.getByRole('group', { name: 'Selected ink actions' });
       const choose = async (tool, mode) => {
-        await preview.locator(tool).tap();
+        const button = preview.getByRole('button', { name: tool, exact: true });
+        await button.tap();
+        assert.equal(await button.getAttribute('aria-pressed'), 'true');
         await settings.getByRole('button', { name: mode, exact: true }).tap();
       };
-      await choose('#tbLasso', 'Whole object');
+      const lasso = preview.getByRole('button', { name: 'Lasso Select', exact: true });
+      assert.equal(await lasso.innerText(), 'Lasso');
+      await lasso.tap();
+      assert.ok(await settings.getByRole('button', { name: 'Ink inside lasso', exact: true }).isVisible());
+      await settings.getByRole('button', { name: 'Whole object', exact: true }).tap();
       await send('touchStart', [180, 145]);
       for (const point of [[210, 145], [210, 188], [180, 188]]) await send('touchMove', point);
       assert.ok(await previewAlpha(179, 158) > 180, 'The lasso border should close the active selection area');
@@ -1323,10 +1329,16 @@ async function run() {
       await draw([115, 110]);
       assert.deepEqual(await read(), [['#1346aa', 4]]);
 
-      await choose('#tbSelect', 'Ink in area');
+      const rectangle = preview.getByRole('button', { name: 'Rectangle Select', exact: true });
+      assert.equal(await rectangle.innerText(), 'Rectangle');
+      await choose('Rectangle Select', 'Ink inside rectangle');
+      assert.equal(await lasso.getAttribute('aria-pressed'), 'false');
       await send('touchStart', [80, 85]);
+      await send('touchMove', [185, 148]);
       await send('touchMove', [150, 130]);
       assert.ok(await previewAlpha(149, 95) > 180, 'The rectangle border should be visible during the drag');
+      assert.ok(await previewAlpha(120, 95) > 0, 'A rectangular drag should tint the enclosed area');
+      assert.equal(await previewAlpha(170, 95), 0, 'A rectangular drag should follow the current point instead of the trail');
       await send('touchEnd');
       assert.deepEqual(await read(), [['#1346aa', 4]]);
       assert.equal(await preview.evaluate(() => inkOverlay.strokes.length), 2, 'Making the selection alone should leave the ink intact');
@@ -1352,7 +1364,7 @@ async function run() {
       });
       assert.deepEqual(await pixels(), moved);
 
-      await choose('#tbBrushSelect', 'Ink in area');
+      await choose('Brush Select', 'Ink under brush');
       await send('touchStart', [148, 148]);
       await send('touchMove', [148, 190]);
       assert.ok(await previewAlpha(136, 155) > 180, 'The brush border should follow the edge of the swept area');

@@ -1213,6 +1213,9 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .style-menu .seg button.active { background: #d0e8ff; }
   #shapesContainer .seg { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; border: none; }
   #shapesContainer .seg button { justify-content: flex-start; gap: 8px; padding: 9px; border: none; border-radius: 5px; }
+  #inkSelectionModes { display: grid; gap: 2px; border: none; }
+  #inkSelectionModes button { justify-content: flex-start; gap: 8px; padding: 8px; border: none; border-radius: 5px; white-space: nowrap; }
+  #inkSelectionModes button svg { width: 18px; height: 18px; flex: 0 0 18px; }
   #inkSelectionBrushSizes[hidden] { display: none; }
   .style-menu .align-row { display: flex; gap: 6px; align-items: stretch; }
   .style-menu .align-row .seg { flex: 1; display: flex; align-items: stretch; height: 36px; }
@@ -1387,6 +1390,12 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .ann-bar button.active svg { stroke: #fff; }
   .ann-bar button[hidden] { display: none; }
   .ann-bar svg { width: 16px; height: 16px; stroke: #333; fill: none; stroke-width: 2; }
+  .ann-bar .ink-select-tool {
+    width: auto; min-width: 44px; height: 34px; padding: 2px 4px;
+    flex-direction: column; gap: 1px; color: #253641; font: 600 11px/1 system-ui, sans-serif;
+  }
+  .ann-bar .ink-select-tool svg { width: 18px; height: 18px; }
+  .ann-bar .ink-select-tool.active { background: #1766c2; color: #fff; }
   #breadcrumbBar { position: fixed; top: 77px; left: 0; right: 0; min-height: 28px; background: #fff; border-bottom: 1px solid #ddd; display: none; align-items: center; padding: 0 8px; gap: 4px; z-index: 190; font-size: 13px; overflow-x: auto; }
   #breadcrumbBar button { flex-shrink: 0; background: none; border: none; cursor: pointer; color: #1976d2; padding: 2px 4px; font-size: 13px; white-space: nowrap; }
   .sep { width: 1px; height: 20px; background: #ccc; margin: 0 6px; flex-shrink: 0; }
@@ -1482,9 +1491,9 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   <button id="tbPen" class="active" title="Pen"><svg viewBox="0 0 24 24"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/></svg></button>
   <button id="tbHighlighter" title="Highlighter"><svg viewBox="0 0 24 24"><path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 01-2.8 0l-5.2-5.2a2 2 0 010-2.8L14 4"/></svg></button>
   <button id="tbEraser" title="Eraser"><svg viewBox="0 0 24 24"><path d="M20 20H7L3 16l9-9 8 8-4 4z"/><path d="M6.5 13.5l4 4"/></svg></button>
-  <button id="tbLasso" title="Lasso Select"><svg viewBox="0 0 24 24"><path d="M7 22a5 5 0 01-2-4"/><path d="M3.5 13a7 7 0 1112 5"/></svg></button>
-  <button id="tbSelect" title="Rectangle Select"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" stroke-dasharray="3 2"/></svg></button>
-  <button id="tbBrushSelect" title="Brush Select" aria-label="Brush Select"><svg viewBox="0 0 24 24"><path d="M7 17l3-3m0 0 8-10 3 3-10 8zM3 21c0-2 1-4 3-4s3 2 1 3c-1 1-3 1-4 1z"/></svg></button>
+  <button id="tbSelect" class="ink-select-tool" title="Rectangle Select" aria-label="Rectangle Select" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5H4v5m11-5h5v5m0 4v5h-5m-6 0H4v-5" stroke-linejoin="round"/><path d="M11 5h2m7 6v2m-7 6h-2m-7-6v-2" stroke-linecap="round"/></svg><span>Rectangle</span></button>
+  <button id="tbLasso" class="ink-select-tool" title="Lasso Select" aria-label="Lasso Select" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 15c-4 0-6-3-4-7 2-4 9-7 14-3 4 3 3 8-1 10-3 2-7 2-9 0zm0 0c-4 0-5 5-1 5 2 0 3-2 5-2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Lasso</span></button>
+  <button id="tbBrushSelect" class="ink-select-tool" title="Brush Select" aria-label="Brush Select" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17l3-3m0 0 8-10 3 3-10 8zM3 21c0-2 1-4 3-4s3 2 1 3c-1 1-3 1-4 1z" stroke-linejoin="round"/></svg><span>Brush</span></button>
   <button id="tbInkActions" title="Selected ink" aria-label="Selected ink" hidden><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="white"/><circle cx="16" cy="12" r="2" fill="white"/><circle cx="10" cy="17" r="2" fill="white"/></svg></button>
   <div class="sep"></div>
   <button id="tbShapes" title="Shapes" aria-label="Shapes" aria-haspopup="true"><svg viewBox="0 0 24 24"><path d="M7 2l5 8H2zM3 14h8v8H3z"/><circle cx="17.5" cy="16.5" r="4"/></svg></button>
@@ -10431,11 +10440,15 @@ function drawInkSelectionPreview(ctx, mask) {
   if (mask.tip === 'polygon') {
     ctx.beginPath();
     traceInkPolygon(ctx, mask.pts);
+    if (mask.rectangle) {
+      ctx.fillStyle = 'rgba(33, 150, 243, .14)';
+      ctx.fill();
+    }
     ctx.lineWidth = 3 * pixel;
     ctx.strokeStyle = '#fff';
     ctx.stroke();
-    ctx.setLineDash([4 * pixel, 3 * pixel]);
-    ctx.lineWidth = 1.5 * pixel;
+    if (!mask.rectangle) ctx.setLineDash([4 * pixel, 3 * pixel]);
+    ctx.lineWidth = (mask.rectangle ? 2 : 1.5) * pixel;
     ctx.strokeStyle = '#1766c2';
     ctx.stroke();
   } else {
@@ -11035,15 +11048,16 @@ function onOverlayDown(e) {
     return;
   }
   if (tool === 'select' || tool === 'lasso') {
+    const rectangle = tool === 'select';
     const origin = point(e);
     const lasso = [origin];
     let polygon;
     trackOverlayPointer(e, ev => {
       const [x, y] = point(ev);
       if (!polygon && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) return;
-      lasso.push([x, y]);
-      polygon = tool === 'select' ? [origin, [x, origin[1]], [x, y], [origin[0], y]] : lasso;
-      inkSelectionPreview = { tip: 'polygon', pts: polygon };
+      if (!rectangle) lasso.push([x, y]);
+      polygon = rectangle ? [origin, [x, origin[1]], [x, y], [origin[0], y]] : lasso;
+      inkSelectionPreview = { tip: 'polygon', pts: polygon, rectangle };
       redrawInk();
     }, commit => {
       inkSelectionPreview = null;
@@ -18066,7 +18080,11 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   const shapesButton = document.getElementById('tbShapes');
   function setTool(tool) {
-    Object.entries(toolBtns).forEach(([t, btn]) => btn.classList.toggle('active', t === tool));
+    for (const [name, button] of Object.entries(toolBtns)) {
+      const active = name === tool;
+      button.classList.toggle('active', active);
+      if (button.classList.contains('ink-select-tool')) button.setAttribute('aria-pressed', String(active));
+    }
     shapesButton.classList.toggle('active', shapeChoices.some(([name]) => name === tool));
     for (const button of shapesTB.el.querySelectorAll('[data-shape-tool]')) {
       const active = button.dataset.shapeTool === tool;
@@ -18106,7 +18124,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   });
 
   const inkSelectTB = createToolbar({ id: 'inkSelectContainer', rows: [
-    { label: 'Select ink', buttons: [
+    { id: 'inkSelectionModes', buttons: [
       ['object', 'Whole object', '<path d="M4 4h16v16H4zM8 12l3 3 5-6"/>'],
       ['area', 'Ink in area', '<path d="M4 4h16v16H4z" stroke-dasharray="2 2"/><path d="M8 12h8"/>']
     ].map(([mode, label, icon]) => ({
@@ -18124,11 +18142,17 @@ function guardedObserver(name, callback, maxCalls = 50) {
   ] });
   inkSelectTB.el.setAttribute('role', 'group');
   inkSelectTB.el.setAttribute('aria-label', 'Ink selection settings');
-  for (const tool of ['lasso', 'select', 'brush-select']) wireToolbarButton(toolBtns[tool], event => {
+  const inkAreaLabels = { select: 'Ink inside rectangle', lasso: 'Ink inside lasso', 'brush-select': 'Ink under brush' };
+  const inkAreaOption = inkSelectTB.el.querySelector('[data-mode="area"]');
+  for (const [tool, areaLabel] of Object.entries(inkAreaLabels)) wireToolbarButton(toolBtns[tool], event => {
     const anchor = event.currentTarget;
     const alreadyOpen = popupIsOpenAt(inkSelectTB.el, anchor);
     inkSelectTB.close();
     setTool(tool);
+    inkAreaOption.title = areaLabel;
+    inkAreaOption.setAttribute('aria-label', areaLabel);
+    inkAreaOption.querySelector('span').textContent = areaLabel;
+    inkAreaOption.querySelector('svg').replaceWith(anchor.querySelector('svg').cloneNode(true));
     for (const button of inkSelectTB.el.querySelectorAll('[data-mode]')) {
       const active = button.dataset.mode === inkSelectionMode;
       button.classList.toggle('active', active);
