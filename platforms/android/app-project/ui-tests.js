@@ -1211,7 +1211,7 @@ async function run() {
     }
   });
 
-  test('toolbar rectangles and circles follow the finger when the drawing drag reverses', async () => {
+  test('toolbar rectangles, circles and diamonds follow the finger when the drawing drag reverses', async () => {
     const preview = await browser.newPage({ viewport: { width: 520, height: 780 }, isMobile: true, hasTouch: true });
     try {
       await preview.goto(MAP_URL);
@@ -1231,7 +1231,9 @@ async function run() {
         return { shape: stroke.shape, bounds: strokeBounds(stroke) };
       });
       const final = [];
-      for (const [button, shape, x, y] of [['#tbRect', 'rect', 105, 105], ['#tbCircle', 'circle', 230, 150]]) {
+      for (const [button, shape, x, y] of [
+        ['#tbRect', 'rect', 105, 105], ['#tbCircle', 'circle', 230, 150], ['#tbDiamond', 'diamond', 135, 190]
+      ]) {
         await preview.locator(button).tap();
         await send('touchStart', x, y);
         const { bounds: anchor } = await read();

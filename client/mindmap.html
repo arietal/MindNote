@@ -1482,6 +1482,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   <button id="tbArrow" title="Arrow"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
   <button id="tbRect" title="Rectangle"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg></button>
   <button id="tbCircle" title="Circle"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg></button>
+  <button id="tbDiamond" title="Diamond"><svg viewBox="0 0 24 24"><path d="M12 3l9 9-9 9-9-9z"/></svg></button>
   <button id="tbFill" title="Fill"><svg viewBox="0 0 24 24"><path d="M19 11l-8-8-9 9 8 8 9-9z"/><path d="M5 13l6 6"/></svg></button>
 </div>
 <div id="penStyleBar" class="ann-bar">
@@ -10885,7 +10886,7 @@ function onOverlayDown(e) {
     });
     return;
   }
-  const isShape = ['arrow', 'rect', 'circle', 'line'].includes(tool);
+  const isShape = ['arrow', 'rect', 'circle', 'diamond', 'line'].includes(tool);
   const stroke = {
     tool: tool === 'highlighter' ? 'hi' : 'pen',
     shape: isShape ? tool : null,
@@ -11124,9 +11125,9 @@ function loadInk(node, markupOverride) {
     erasuresByShape.set(shape, readInkErasures(wrapper));
     wrapper.replaceWith(shape);
   }
-  const strokes = [];
+  const strokes = new Map();
   svg.querySelectorAll('svg > polyline').forEach(p => {
-    strokes.push({
+    strokes.set(p, {
       erasures: erasuresByShape.get(p),
       color: p.getAttribute('stroke') || '#FFEB3B',
       width: parseFloat(p.getAttribute('stroke-width')) || 3,
@@ -11141,7 +11142,7 @@ function loadInk(node, markupOverride) {
     const y = parseFloat(r.getAttribute('y')) || 0;
     const w = parseFloat(r.getAttribute('width')) || 0;
     const h = parseFloat(r.getAttribute('height')) || 0;
-    strokes.push({
+    strokes.set(r, {
       erasures: erasuresByShape.get(r),
       shape: 'rect',
       color: r.getAttribute('stroke') || '#FFEB3B',
@@ -11157,7 +11158,7 @@ function loadInk(node, markupOverride) {
     const y1 = parseFloat(l.getAttribute('y1')) || 0;
     const x2 = parseFloat(l.getAttribute('x2')) || 0;
     const y2 = parseFloat(l.getAttribute('y2')) || 0;
-    strokes.push({
+    strokes.set(l, {
       erasures: erasuresByShape.get(l),
       shape: 'line',
       rotation: parseFloat(l.getAttribute('data-rotation')) || 0,
@@ -11174,7 +11175,7 @@ function loadInk(node, markupOverride) {
     const pts = (p.getAttribute('points') || '').split(' ').filter(Boolean).map(s => s.split(',').map(Number));
     if (pts.length < 3) return;
     const xs = pts.map(pt => pt[0]), ys = pts.map(pt => pt[1]);
-    strokes.push({
+    strokes.set(p, {
       erasures: erasuresByShape.get(p),
       shape,
       color: p.getAttribute('stroke') || '#FFEB3B',
@@ -11191,7 +11192,7 @@ function loadInk(node, markupOverride) {
     const cy = parseFloat(e.getAttribute('cy')) || 0;
     const rx = parseFloat(e.getAttribute('rx')) || 0;
     const ry = parseFloat(e.getAttribute('ry')) || 0;
-    strokes.push({
+    strokes.set(e, {
       erasures: erasuresByShape.get(e),
       shape: 'circle',
       color: e.getAttribute('stroke') || '#FFEB3B',
@@ -11208,7 +11209,7 @@ function loadInk(node, markupOverride) {
     const coordinates = ['x1', 'y1', 'x2', 'y2'].map(name => parseFloat(line.getAttribute(name)));
     if (!coordinates.every(Number.isFinite)) return;
     const width = parseFloat(group.getAttribute('stroke-width'));
-    strokes.push({
+    strokes.set(group, {
       erasures: erasuresByShape.get(group),
       shape: 'arrow', tool: 'pen', pts: [coordinates.slice(0, 2), coordinates.slice(2)],
       color: group.getAttribute('stroke') || '#FFEB3B', width: Number.isFinite(width) && width > 0 ? width : 2,
@@ -11217,7 +11218,7 @@ function loadInk(node, markupOverride) {
       arrowFill: group.getAttribute('data-arrow-fill') || 'none', dash: line.getAttribute('stroke-dasharray') || ''
     });
   });
-  return strokes;
+  return Array.from(svg.querySelectorAll('svg > *'), element => strokes.get(element)).filter(Boolean);
 }
 function arrowInkMarkup(stroke, opacity, rotation) {
   const { start, end, heads, hatch } = arrowInkGeometry(stroke);
@@ -11264,7 +11265,7 @@ function inkObjectMarkup(s) {
       return `<polygon points="${cx},${y} ${x+sw},${y+sh} ${x},${y+sh}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="triangle"/>`;
     } else if (s.shape === 'diamond') {
       const cx = x + sw / 2, cy = y + sh / 2;
-      return `<polygon points="${cx},${y} ${x+sw},${cy} ${cx},${y+sh} ${x},${cy}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="diamond"/>`;
+      return `<polygon points="${cx},${y} ${x+sw},${cy} ${cx},${y+sh} ${x},${cy}" fill="none" stroke="${s.color}" stroke-width="${s.width}" stroke-opacity="${op}" data-shape="diamond" data-rotation="${s.rotation || 0}"${rot}/>`;
     } else if (s.shape === 'line') {
       const sp = s.lineStart || s.pts[0];
       const ep = s.lineEnd || s.pts[s.pts.length - 1];
@@ -17854,6 +17855,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     arrow: document.getElementById('tbArrow'),
     rect: document.getElementById('tbRect'),
     circle: document.getElementById('tbCircle'),
+    diamond: document.getElementById('tbDiamond'),
     fill: document.getElementById('tbFill')
   };
   function setTool(tool) {
@@ -17864,6 +17866,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   wireToolbarButton(document.getElementById('tbSelect'), () => { setTool('select'); closeSubMenus(); });
   wireToolbarButton(document.getElementById('tbRect'), () => { setTool('rect'); closeSubMenus(); });
   wireToolbarButton(document.getElementById('tbCircle'), () => { setTool('circle'); closeSubMenus(); });
+  wireToolbarButton(document.getElementById('tbDiamond'), () => { setTool('diamond'); closeSubMenus(); });
   wireToolbarButton(document.getElementById('tbFill'), () => { setTool('fill'); closeSubMenus(); });
   const svg = (d) => `<svg viewBox="0 0 24 24" width="18" height="18">${d}</svg>`;
 
