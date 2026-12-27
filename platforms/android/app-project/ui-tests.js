@@ -6,6 +6,13 @@ const { pathToFileURL } = require('url');
 
 const MAP_URL = pathToFileURL(path.join(__dirname, 'app/src/main/assets/mindmap.html')).href;
 
+async function downloadMapArchive(page) {
+  await page.evaluate(() => MindMap.showJmmExport(nodes[0]));
+  const save = page.getByRole('dialog', { name: 'Export JMM archive' }).getByRole('button', { name: 'Save JMM', exact: true });
+  const [download] = await Promise.all([page.waitForEvent('download'), save.click()]);
+  return download;
+}
+
 function pdfFixture(pageSizes) {
   const inkCommands = '0 0 0 rg 60 520 240 130 re f\n';
   const kids = pageSizes.map((_, index) => `${index + 3} 0 R`).join(' ');
@@ -2324,9 +2331,7 @@ async function run() {
       };
       await assertAttached();
 
-      const downloading = preview.waitForEvent('download');
-      await preview.getByRole('button', { name: 'Export JMM' }).tap();
-      const download = await downloading;
+      const download = await downloadMapArchive(preview);
       const picker = preview.waitForEvent('filechooser');
       await preview.locator('#tbBack').tap();
       await preview.getByRole('button', { name: 'Import JMM' }).tap();
@@ -2858,6 +2863,7 @@ async function run() {
       const back = mapPage.locator('#tbBack');
       const preview = mapPage.locator('.live-preview .ProseMirror');
       const drawer = mapPage.getByRole('dialog', { name: 'My maps' });
+      assert.equal(await mapPage.locator('#mainBar').getByRole('button', { name: 'Export JMM', exact: true }).count(), 0);
       await preview.tap();
       assert.equal(await preview.getAttribute('contenteditable'), 'false');
       const viewport = await mapPage.evaluate(() => readJmmViewport());
@@ -3091,9 +3097,7 @@ async function run() {
         return stroke.getAttribute('points');
       });
 
-      const downloading = source.waitForEvent('download');
-      await source.getByRole('button', { name: 'Export JMM' }).click();
-      const download = await downloading;
+      const download = await downloadMapArchive(source);
       assert.equal(download.suggestedFilename(), 'Research notes.jmm');
       const bytes = await readFile(await download.path());
       assert.deepEqual([...bytes.subarray(0, 4)], [0x50, 0x4b, 3, 4]);
@@ -3381,7 +3385,11 @@ async function run() {
         [8741, null, false], [8742, 8741, false]
       ]);
 
-      await preview.evaluate(() => MindMap.showJmmExport(nodes[0]));
+      await preview.evaluate(() => selectAndPan(nodes[0]));
+      await preview.waitForFunction(() => selected && !selected._justSelected);
+      await preview.locator('.node.selected > .titlebar > .dots').tap();
+      await preview.getByRole('button', { name: 'Share', exact: true }).tap();
+      await preview.getByRole('button', { name: 'JMM archive', exact: true }).tap();
       await dialog.getByRole('button', { name: 'Save JMM', exact: true }).tap();
       const full = await preview.evaluate(() => {
         const payload = MindMap.prepareNativeJmm();
@@ -3423,9 +3431,8 @@ async function run() {
       await (await filePicker).setFiles({ name: 'Meeting notes.txt', mimeType: 'text/plain', buffer: documentBytes });
       const attachment = preview.locator('.node').filter({ hasText: 'Meeting notes.txt' });
       await attachment.getByRole('button', { name: 'Attachment actions' }).waitFor();
-      const mapDownload = preview.waitForEvent('download');
-      await preview.getByRole('button', { name: 'Export JMM' }).click();
-      const bytes = await readFile(await (await mapDownload).path());
+      const download = await downloadMapArchive(preview);
+      const bytes = await readFile(await download.path());
       const archive = await preview.evaluate(bytes => {
         const entries = fflate.unzipSync(Uint8Array.from(bytes));
         const map = JSON.parse(fflate.strFromU8(entries['map.json']));
@@ -4943,9 +4950,8 @@ async function run() {
       await preview.locator('#tbBack').click();
       await preview.waitForFunction(() => !editorMaximized);
 
-      const downloaded = preview.waitForEvent('download');
-      await preview.getByRole('button', { name: 'Export JMM', exact: true }).click();
-      const bytes = await readFile(await (await downloaded).path());
+      const download = await downloadMapArchive(preview);
+      const bytes = await readFile(await download.path());
       const archivePdf = await preview.evaluate(bytes => {
         const archive = fflate.unzipSync(Uint8Array.from(bytes));
         const map = JSON.parse(fflate.strFromU8(archive['map.json']));
@@ -5366,9 +5372,8 @@ async function run() {
       await preview.locator('#tbBack').tap();
       await preview.locator('#maxOverlay').waitFor({ state: 'hidden' });
 
-      const downloading = preview.waitForEvent('download');
-      await preview.getByRole('button', { name: 'Export JMM' }).tap();
-      const bytes = await readFile(await (await downloading).path());
+      const download = await downloadMapArchive(preview);
+      const bytes = await readFile(await download.path());
       await preview.reload();
       const picker = preview.waitForEvent('filechooser');
       await preview.locator('#tbBack').tap();
@@ -6070,9 +6075,8 @@ async function run() {
       assert.ok(Math.abs(inserted[4] - caretX) <= 2);
       assert.equal(await paragraph.textContent(), 'Before after');
 
-      const save = preview.waitForEvent('download');
-      await preview.getByRole('button', { name: 'Export JMM' }).click();
-      const archive = await readFile(await (await save).path());
+      const download = await downloadMapArchive(preview);
+      const archive = await readFile(await download.path());
       const open = preview.waitForEvent('filechooser');
       await preview.locator('#tbBack').click();
       await preview.getByRole('button', { name: 'Import JMM' }).click();
