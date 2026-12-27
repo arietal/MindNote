@@ -5953,6 +5953,43 @@ async function run() {
     }
   });
 
+  test('right-click opens the node menu for unselected text labels', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 660 }, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7930, titleHtml: 'Root', x: 280, y: 180 },
+          { id: 7931, x: 425, y: 240, titleHidden: true, pillShape: 'unframed',
+            bodyHtml: '<p>Right-click this label</p>', rolledUp: false }
+        ] });
+        panToNodeInstant(nodes[1]);
+        select(nodes[0]);
+        document.addEventListener('contextmenu', event => { window.labelContextHandled = event.defaultPrevented; });
+      });
+      const label = preview.locator('.text-label');
+      const menu = preview.locator('#menu');
+      for (const rolled of [false, true]) {
+        await preview.evaluate(rolled => { nodes[1].setRolled(rolled, { animate: false }); select(nodes[0]); }, rolled);
+        assert.ok(await label.evaluate(el => !el.classList.contains('selected')));
+        await label.locator(rolled ? '.compact-note' : '.body.open > .body-content')
+          .getByText('Right-click this label', { exact: true }).click({ button: 'right' });
+        assert.deepEqual(await preview.evaluate(() => [selected.id, window.labelContextHandled]), [7931, true]);
+        await menu.getByRole('button', { name: 'Edit title', exact: true }).waitFor({ timeout: 5000 });
+        await preview.mouse.click(8, 640);
+        await menu.waitFor({ state: 'hidden', timeout: 5000 });
+      }
+      await preview.evaluate(() => { nodes[1].setRolled(false, { animate: false }); openTiptapEditor(nodes[1], 'body'); });
+      await label.locator('.ProseMirror[contenteditable="true"]').getByText('Right-click this label', { exact: true })
+        .click({ button: 'right' });
+      await preview.locator('.type-menu').getByRole('button', { name: 'Paste', exact: true }).waitFor({ timeout: 5000 });
+      assert.ok(await menu.isHidden());
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('editing a text label body respects Show title', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 660 }, hasTouch: true });
     preview.setDefaultTimeout(8000);

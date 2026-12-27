@@ -4050,11 +4050,25 @@ for (const name of ['pointerup', 'pointercancel']) {
   }, true);
 }
 document.addEventListener('contextmenu', event => {
+  if (event.defaultPrevented) return;
   const target = pressMenuTarget(event, event.pointerType === 'touch');
-  if (!target) return;
+  if (target) {
+    event.preventDefault();
+    clearCreationHold();
+    showPressMenu(target);
+    return;
+  }
+  if (event.button !== 2 || event.pointerType === 'touch' || mode !== 'select'
+      || editorAnnotating || resizing || linkPick || crossEdgeSource) return;
+  const label = event.target.closest('.node');
+  if (!label?.matches('.text-label:not(.editing)')) return;
+  const node = nodes.find(item => item.el === label);
+  if (!node) return;
   event.preventDefault();
   clearCreationHold();
-  showPressMenu(target);
+  select(node);
+  const anchor = { getBoundingClientRect: () => new DOMRect(event.clientX, event.clientY, 0, 0) };
+  showNodeMenu(node, anchor);
 });
 
 // =============================================================================
