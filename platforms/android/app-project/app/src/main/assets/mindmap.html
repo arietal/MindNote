@@ -2629,7 +2629,10 @@ let mode = 'select';
 // =============================================================================
 // Node creation and DOM helpers
 // =============================================================================
-const PILL_PAD = 14, PILL_BTN = 36, PILL_GAP = 8, CHK_W = 32, DOTS_W = 26, MIN_PILL = 100;
+const MIN_PILL = 100, MAX_PILL = 240;
+// The titlebar includes its padding and borders. Task controls include their margins.
+const PILL_FRAME_WIDTH = 54, PILL_CHECKBOX_WIDTH = 30, PILL_PROGRESS_WIDTH = 68;
+const MAX_TITLE_LINE_WIDTH = MAX_PILL - PILL_FRAME_WIDTH - PILL_CHECKBOX_WIDTH;
 const BRANCH_LAYOUTS = new Set(['horizontal', 'absolute', 'vertical', 'list', 'top-down']);
 const BRANCH_EDGE_STYLES = new Set(['plain', 'auto-tapered']);
 const TITLE_FONT_SIZE = 15;
@@ -2693,38 +2696,63 @@ function updateTitleFont(node, title) {
   return changed;
 }
 
-function measureTitleWidth(titleEl, text) {
+const titleWidthMeasurements = new WeakMap();
+function measureTitleWidth(titleEl, text, maxWidth, fitWrapped) {
+  const markup = text ?? titleEl.innerHTML;
+  const style = titleEl.style.cssText;
+  const cached = titleWidthMeasurements.get(titleEl);
+  if (cached?.markup === markup && cached.text === text && cached.style === style &&
+      cached.maxWidth === maxWidth && cached.fitWrapped === fitWrapped) return cached.width;
+
   const probe = titleEl.cloneNode(false);
   probe.style.position = 'absolute';
   probe.style.visibility = 'hidden';
-  probe.style.whiteSpace = 'nowrap';
-  if (text != null) probe.textContent = text;
-  else probe.innerHTML = titleEl.innerHTML;
+  probe.style.width = 'max-content';
+  if (text != null) probe.textContent = markup;
+  else probe.innerHTML = markup;
   document.body.appendChild(probe);
-  // Keep fractional pixels so the pill rounds up after adding its borders and padding.
-  const w = probe.getBoundingClientRect().width;
+  const naturalWidth = probe.getBoundingClientRect().width;
+  let width = Math.min(Math.ceil(naturalWidth), maxWidth);
+  if (fitWrapped && naturalWidth > maxWidth) {
+    probe.style.width = `${maxWidth}px`;
+    const wrappedHeight = probe.offsetHeight;
+    const textNodes = document.createTreeWalker(probe, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let left = Infinity;
+    let right = -Infinity;
+    for (let node = textNodes.nextNode(); node; node = textNodes.nextNode()) {
+      range.selectNodeContents(node);
+      const rect = range.getBoundingClientRect();
+      if (!rect.width) continue;
+      left = Math.min(left, rect.left);
+      right = Math.max(right, rect.right);
+    }
+    // Block boxes fill the probe. Measure the rendered text so wrapped lines can fit more closely.
+    const compactWidth = Math.ceil(right - left);
+    if (compactWidth > 0 && compactWidth < maxWidth) {
+      probe.style.width = `${compactWidth}px`;
+      if (probe.offsetHeight === wrappedHeight && probe.scrollWidth <= compactWidth) width = compactWidth;
+    }
+  }
   probe.remove();
-  return w;
+  // An image can acquire its intrinsic width after this measurement.
+  if (probe.querySelector('img')) titleWidthMeasurements.delete(titleEl);
+  else titleWidthMeasurements.set(titleEl, { markup, text, style, maxWidth, fitWrapped, width });
+  return width;
 }
 
-function calcPillWidth(n, titleEl) {
-  if (n.titleHidden && !n.el.classList.contains('editing')) return Math.min(240, Math.max(160, n.bodyW || 180));
+function calcPillWidth(n, titleEl, { draft = false } = {}) {
+  const editing = n.el.classList.contains('editing');
+  if (n.titleHidden && !editing) return Math.min(MAX_PILL, Math.max(160, n.bodyW || 180));
   const isFormula = (n.titleHtml || n.text || '').startsWith('=');
-  const showFormula = isFormula && n.el.classList.contains('editing');
-  let text;
-  if (showFormula) {
-    text = measureTitleWidth(titleEl, n.titleHtml || n.text || '');
-  } else if (isFormula && n._formulaValue) {
-    text = measureTitleWidth(titleEl, n._formulaValue);
-  } else {
-    text = measureTitleWidth(titleEl);
-  }
-  // Progress bar is 60px + 8px margin = 68px; checkbox is 18px + 8px = 26px
-  const progressW = n.checkProgress ? 68 : 0;
-  const checkW = (n.checkEnabled && !n.checkProgress) ? CHK_W : 0;
-  const extras = progressW + checkW;
-  const MAX_PILL = 240;
-  return Math.min(MAX_PILL, Math.max(MIN_PILL, Math.ceil(text) + PILL_PAD + PILL_BTN + PILL_GAP + extras));
+  const formulaText = !draft && isFormula ? (editing ? n.titleHtml || n.text || '' : n._formulaValue) : undefined;
+  const frameWidth = n.pillShape === 'unframed' ? 16 : n.pillShape === 'ellipse' ? 44 : PILL_FRAME_WIDTH;
+  const controlWidth = n.checkProgress ? PILL_PROGRESS_WIDTH : n.checkEnabled ? PILL_CHECKBOX_WIDTH : 0;
+  const chrome = frameWidth + controlWidth;
+  // A checkbox changes the frame's width without changing the title's wrapping limit.
+  const maxWidth = Math.min(MAX_TITLE_LINE_WIDTH, MAX_PILL - chrome);
+  const width = measureTitleWidth(titleEl, formulaText, maxWidth, !editing);
+  return Math.max(MIN_PILL, width + chrome);
 }
 
 function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
@@ -7847,12 +7875,7 @@ function openTiptapEditor(n, field, draft = null) {
           // An unrolled title shares the width of its body.
           if (editingNode.rolledUp) {
             const oldW = nodeW(editingNode);
-            const progressW = editingNode.checkProgress ? 68 : 0;
-            const checkW = (editingNode.checkEnabled && !editingNode.checkProgress) ? CHK_W : 0;
-            const extras = progressW + checkW;
-            const MAX_PILL = 240;
-            const measured = measureTitleWidth(host);
-            const newW = Math.min(MAX_PILL, Math.max(MIN_PILL, Math.ceil(measured) + PILL_PAD + PILL_BTN + PILL_GAP + extras));
+            const newW = calcPillWidth(editingNode, host, { draft: true });
             editingNode.el.style.transition = 'none';
             editingNode.el.style.width = newW + 'px';
             if (editingNode.side === 'left' && newW !== oldW) {

@@ -899,6 +899,64 @@ async function run() {
     }
   });
 
+  test('a wrapped left pill fits its title and shrinks when its checkbox is removed', async () => {
+    const preview = await browser.newPage({ viewport: { width: 393, height: 760 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Wrapped left task', nodes: [
+          { id: 8515, titleHtml: 'Root' },
+          { id: 8516, parentId: 8515, side: 'left', titleHtml: 'Task', checkEnabled: true },
+          { id: 8517, parentId: 8515, side: 'left', titleHtml: 'Sibling' }
+        ] });
+        layoutHierarchical(nodes[0]);
+        select(nodes[1]);
+        panToNodeInstant(nodes[1]);
+      });
+      const dimensions = () => preview.evaluate(() => {
+        const [, task, sibling] = nodes;
+        const title = task.el.querySelector('.title');
+        const range = document.createRange();
+        range.selectNodeContents(title.querySelector('p') || title);
+        const lines = [...range.getClientRects()].map(rect => rect.width);
+        return {
+          width: task.el.offsetWidth, height: task.el.offsetHeight, lines,
+          spareWidth: title.offsetWidth - Math.max(...lines),
+          rightOffset: task.x + task.el.offsetWidth - (sibling.x + sibling.el.offsetWidth),
+          checkbox: task.el.querySelector('.chk').offsetWidth > 0
+        };
+      });
+      const title = preview.locator('.node.selected .title');
+      const initial = await dimensions();
+      await title.dblclick();
+      await title.locator('.ProseMirror').press('Control+a');
+      await preview.keyboard.insertText('Tile causes word wrapping');
+      const draft = await dimensions();
+      await preview.getByRole('button', { name: 'Done', exact: true }).tap();
+      const wrapped = await dimensions();
+      assert.equal(await title.textContent(), 'Tile causes word wrapping');
+      assert.equal(wrapped.lines.length, 2);
+      assert.ok(wrapped.height > initial.height);
+      assert.ok(wrapped.width < draft.width && wrapped.spareWidth <= 1, JSON.stringify(wrapped));
+      assert.equal(wrapped.rightOffset, 0);
+      assert.equal(wrapped.checkbox, true);
+
+      await preview.evaluate(() => showNodeSettings(selected));
+      const properties = preview.getByRole('dialog', { name: 'Node properties' });
+      await properties.getByRole('tab', { name: 'Tasks' }).tap();
+      await properties.getByRole('checkbox', { name: 'Enable checkbox' }).uncheck();
+      await properties.getByRole('button', { name: 'Apply', exact: true }).tap();
+      const unchecked = await dimensions();
+      assert.equal(unchecked.checkbox, false);
+      assert.ok(unchecked.width < wrapped.width);
+      assert.deepEqual(unchecked.lines, wrapped.lines);
+      assert.equal(unchecked.rightOffset, 0);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('adding a checkbox reflows the branch at the final pill size', async () => {
     const preview = await browser.newPage({ viewport: { width: 1000, height: 720 } });
     try {
