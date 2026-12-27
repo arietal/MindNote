@@ -14540,6 +14540,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
       closeTiptapEditor();
     } else if (worldStack.length > 1) {
       popWorld();
+    } else if (useNativeJmmSave && e.type === 'click' && !e.isTrusted) {
+      // The Android Back dispatcher invokes tbBack.click() in the WebView.
+      openJsonPicker();
     } else {
       openMapLibrary();
     }

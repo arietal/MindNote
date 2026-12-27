@@ -1877,6 +1877,46 @@ async function run() {
     }
   });
 
+  test('Android system Back opens the native picker from the main map', async () => {
+    const preview = await browser.newPage({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(8000);
+    try {
+      await preview.route(MAP_URL, async route => {
+        const response = await route.fetch();
+        const html = (await response.text())
+          .replace("location.protocol === 'file:' && location.pathname === ANDROID_ASSET", 'true')
+          .replace("location.href = 'mindnote:open-jmm';", 'window.pickerRequests = (window.pickerRequests || 0) + 1;')
+          .replace("location.href = 'mindnote:map-library';",
+            'queueMicrotask(() => MindMap.finishNativeMapLibraryRequest({ maps: [], folders: [] }));');
+        await route.fulfill({ response, body: html });
+      });
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        MindMap.enableNativeMapLibrary(null);
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 4120, titleHtml: 'Android Back', bodyHtml: '<p>Note</p>', rolledUp: false }
+        ] });
+      });
+      // Match the click injected by MainActivity when Android dispatches Back.
+      const pressSystemBack = () => preview.evaluate(() => document.getElementById('tbBack').click());
+      const drawer = preview.getByRole('dialog', { name: 'My maps' });
+      await preview.locator('#tbBack').tap();
+      await drawer.waitFor();
+      await pressSystemBack();
+      await drawer.waitFor({ state: 'hidden' });
+      assert.equal(await preview.evaluate(() => window.pickerRequests || 0), 0);
+
+      await preview.evaluate(() => openTiptapEditor(nodes[0], 'body'));
+      await pressSystemBack();
+      await preview.waitForFunction(() => !tiptapEditor && !editingNode);
+      assert.equal(await preview.evaluate(() => window.pickerRequests || 0), 0);
+
+      await pressSystemBack();
+      assert.equal(await preview.evaluate(() => window.pickerRequests), 1);
+      assert.equal(await drawer.isVisible(), false);
+    } finally { await preview.close(); }
+  });
+
   test('JMM import keeps rich text, formulas and ink while removing active markup', async () => {
     const imported = await browser.newPage({ viewport: { width: 1440, height: 960 } });
     imported.setDefaultTimeout(5000);
