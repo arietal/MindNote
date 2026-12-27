@@ -1107,6 +1107,110 @@ async function run() {
     }
   });
 
+  test('touch resizing changes an ink shape width and height independently', async () => {
+    const preview = await browser.newPage({ viewport: { width: 520, height: 780 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [{ id: 7762, titleHtml: 'Ink canvas', bodyType: 'canvas', rolledUp: false, bodyW: 350, bodyH: 300 }] });
+        select(nodes[0]); panToNodeInstant(nodes[0]); setEditorAnnotate(true);
+      });
+      const touch = await preview.context().newCDPSession(preview);
+      const send = async (type, point) => {
+        const touchPoints = point ? [await preview.evaluate(([x, y]) => {
+          const rect = inkOverlay.pen.getBoundingClientRect();
+          const point = new DOMMatrix(inkOverlay.canvasTransform || undefined).transformPoint({ x, y });
+          return { x: rect.left + point.x * rect.width / inkOverlay.pen.width, y: rect.top + point.y * rect.height / inkOverlay.pen.height };
+        }, point)] : [];
+        await touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+      };
+      await send('touchStart', [60, 65]);
+      for (const point of [[80, 65], [100, 65], [120, 65], [140, 65], [160, 65], [180, 65], [180, 86], [180, 106],
+        [180, 126], [180, 146], [180, 165], [160, 165], [140, 165], [120, 165], [100, 165], [80, 165], [60, 165],
+        [60, 145], [60, 125], [60, 105], [60, 85], [60, 65]]) await send('touchMove', point);
+      await preview.waitForFunction(() => selectedStrokes[0]?.shape === 'rect');
+      await send('touchEnd');
+
+      const read = () => preview.evaluate(() => {
+        const { box, center, angle, corners } = inkSelectionFrame();
+        return { size: [box.maxX - box.minX, box.maxY - box.minY],
+          corners: corners.map(point => rotateInkPoint(point, center, angle)) };
+      });
+      const near = (actual, expected, message) => assert.ok(Math.abs(actual - expected) < 1.5, `${message} (got ${actual}, expected ${expected})`);
+      const before = await read();
+      const [x, y] = before.corners[3];
+      await send('touchStart', [x, y]);
+      await send('touchMove', [x - 28, y + 42]);
+      const mixed = await read();
+      near(mixed.size[0], before.size[0] - 28, 'Dragging inward should shrink the width even as the height grows');
+      near(mixed.size[1], before.size[1] + 42, 'Dragging down should increase the height');
+      await send('touchMove', [x - 36, y - 24]);
+      await send('touchEnd');
+      const shrunk = await read();
+      near(shrunk.size[0], before.size[0] - 36, 'The width should shrink');
+      near(shrunk.size[1], before.size[1] - 24, 'The height should shrink');
+      near(shrunk.corners[0][0], before.corners[0][0], 'The opposite grip should keep its x position');
+      near(shrunk.corners[0][1], before.corners[0][1], 'The opposite grip should keep its y position');
+      await preview.locator('#tbUndo').tap();
+      assert.deepEqual(await read(), before);
+      await preview.locator('#tbRedo').tap();
+      assert.deepEqual(await read(), shrunk);
+
+      // Check the other corner on a rotated ellipse with a cut across its top edge.
+      const ellipse = await preview.evaluate(() => {
+        const bounds = { minX: 70, minY: 75, maxX: 210, maxY: 175 };
+        const rotation = Math.PI / 6;
+        const center = [140, 125];
+        const cut = rotateInkPoint([140, 75], center, rotation);
+        const stroke = { shape: 'circle', tool: 'pen', color: '#003477', width: 4, bounds, rotation,
+          pts: [[70, 75], [210, 175]], erasures: [{ tip: 'square', size: 16, pts: [cut] }] };
+        inkOverlay.strokes = selectedStrokes = [stroke];
+        redrawInk();
+        const start = rotateInkPoint([66, 71], center, rotation);
+        return { start, end: rotateInkPoint([94, 87], center, rotation) };
+      });
+      const rotatedBefore = await read();
+      await send('touchStart', ellipse.start);
+      await send('touchMove', ellipse.end);
+      await send('touchEnd');
+      const rotatedAfter = await read();
+      near(rotatedAfter.size[0], 112, 'The rotated ellipse should shrink along its own width');
+      near(rotatedAfter.size[1], 84, 'The rotated ellipse should shrink along its own height');
+      near(rotatedAfter.corners[3][0], rotatedBefore.corners[3][0], 'The opposite rotated grip should keep its x position');
+      near(rotatedAfter.corners[3][1], rotatedBefore.corners[3][1], 'The opposite rotated grip should keep its y position');
+      const persisted = await preview.evaluate(async () => {
+        setEditorAnnotate(false);
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        const [stroke] = loadInk(nodes[0], nodes[0].bodyHtml);
+        const { bounds, rotation } = stroke;
+        const rx = (bounds.maxX - bounds.minX) / 2, ry = (bounds.maxY - bounds.minY) / 2;
+        const center = [bounds.minX + rx, bounds.minY + ry];
+        const template = document.createElement('template');
+        template.innerHTML = nodes[0].bodyHtml;
+        const svg = template.content.querySelector('svg.body-ink');
+        svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        const img = new Image();
+        img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.outerHTML);
+        await img.decode();
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const alpha = t => {
+          const [x, y] = rotateInkPoint([center[0] + rx * Math.sin(t), center[1] - ry * Math.cos(t)], center, rotation);
+          return ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data[3];
+        };
+        return { width: rx * 2, height: ry * 2, rotation, erased: alpha(0), neighboringInk: alpha(0.5) };
+      });
+      near(persisted.width, rotatedAfter.size[0], 'The saved ellipse should keep its width');
+      near(persisted.height, rotatedAfter.size[1], 'The saved ellipse should keep its height');
+      assert.ok(Math.abs(persisted.rotation - Math.PI / 6) < 0.01);
+      assert.equal(persisted.erased, 0);
+      assert.ok(persisted.neighboringInk > 0);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('a left-side body resizes from its bottom-left corner and keeps its right edge', async () => {
     const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     try {

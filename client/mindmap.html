@@ -10188,8 +10188,9 @@ function drawSelectionHandles(ctx) {
 function inkGeometry({ pts, poly, bounds, lineStart, lineEnd, rotation, erasures }) {
   return { pts, poly, bounds, lineStart, lineEnd, rotation, erasures };
 }
-function mapInkGeometry(original, map, { angle = 0, scale = 1, erasureMap = map } = {}) {
+function mapInkGeometry(original, matrix, { angle = 0, erasureMatrix = matrix } = {}) {
   const { pts, poly, bounds, lineStart, lineEnd, rotation, erasures } = original;
+  const map = ([x, y]) => [matrix.a * x + matrix.c * y + matrix.e, matrix.b * x + matrix.d * y + matrix.f];
   const min = bounds && map([bounds.minX, bounds.minY]);
   const max = bounds && map([bounds.maxX, bounds.maxY]);
   return {
@@ -10197,8 +10198,10 @@ function mapInkGeometry(original, map, { angle = 0, scale = 1, erasureMap = map 
     bounds: bounds && { minX: min[0], minY: min[1], maxX: max[0], maxY: max[1] },
     lineStart: lineStart && map(lineStart), lineEnd: lineEnd && map(lineEnd),
     rotation: (rotation || 0) + angle,
-    erasures: erasures?.map(trail => ({ ...trail, pts: trail.pts.map(erasureMap), size: trail.size * scale,
-      rotation: (trail.rotation || 0) + angle }))
+    erasures: erasures?.map(trail => {
+      const { a, b, c, d, e, f } = erasureMatrix.multiply(new DOMMatrix(trail.transform));
+      return { ...trail, transform: [a, b, c, d, e, f] };
+    })
   };
 }
 function refreshInkPreview() {
@@ -10222,9 +10225,14 @@ function tryTransformInkSelection(event, point) {
   const inside = local[0] >= box.minX - 4 && local[0] <= box.maxX + 4 && local[1] >= box.minY - 4 && local[1] <= box.maxY + 4;
   if (!rotating && corner < 0 && !inside) { selectedStrokes = []; redrawInk(); return false; }
   const originals = selectedStrokes.map(stroke => ({ stroke, before: inkGeometry(stroke), bounds: stroke.bounds || strokeBounds(stroke) }));
-  const fixed = corner >= 0 ? rotateInkPoint(corners[3 - corner], center, angle) : null;
-  const handle = corner >= 0 ? rotateInkPoint(corners[corner], center, angle) : null;
-  const diagonal = handle?.map((value, i) => value - fixed[i]);
+  const fixed = corners[3 - corner];
+  const width = box.maxX - box.minX, height = box.maxY - box.minY;
+  const singleShape = originals.length === 1 ? originals[0].stroke.shape : null;
+  const resizeAxes = corner >= 0 && originals.length === 1 && width > 0 && height > 0
+    && singleShape !== 'line' && singleShape !== 'arrow';
+  const diagonal = corner >= 0 && corners[corner].map((value, i) => value - fixed[i]);
+  const toWorld = new DOMMatrix().translate(...center).rotate(angle * 180 / Math.PI).translate(-center[0], -center[1]);
+  const toLocal = toWorld.inverse();
   const startAngle = Math.atan2(start[1] - center[1], start[0] - center[0]);
   let moved = false;
   trackOverlayPointer(event, ev => {
@@ -10232,25 +10240,48 @@ function tryTransformInkSelection(event, point) {
     const [dx, dy] = current.map((value, i) => value - start[i]);
     if (!moved && Math.hypot(dx, dy) < 1) return;
     moved = true;
+    let transform;
+    let erasureMatrix;
+    if (corner >= 0) {
+      const [x, y] = rotateInkPoint(current, center, -angle);
+      const offsetX = x - local[0], offsetY = y - local[1];
+      const [diagonalX, diagonalY] = diagonal;
+      let resize;
+      if (resizeAxes) {
+        const anchorX = corner % 2 ? box.minX : box.maxX;
+        const anchorY = corner < 2 ? box.maxY : box.minY;
+        const scaleX = Math.max(0.1, 1 + Math.sign(diagonalX) * offsetX / width);
+        const scaleY = Math.max(0.1, 1 + Math.sign(diagonalY) * offsetY / height);
+        resize = new DOMMatrix().translate(anchorX, anchorY).scale(scaleX, scaleY).translate(-anchorX, -anchorY);
+      } else {
+        const scale = Math.max(0.1, 1 + (offsetX * diagonalX + offsetY * diagonalY) / (diagonalX ** 2 + diagonalY ** 2));
+        resize = new DOMMatrix().translate(...fixed).scale(scale).translate(-fixed[0], -fixed[1]);
+      }
+      // Stored points use the shape's unrotated axes. Only its center moves in world space.
+      const resizedCenter = resize.transformPoint({ x: center[0], y: center[1] });
+      const displayedCenter = toWorld.transformPoint(resizedCenter);
+      transform = new DOMMatrix().translate(displayedCenter.x - resizedCenter.x, displayedCenter.y - resizedCenter.y).multiply(resize);
+      erasureMatrix = toWorld.multiply(resize).multiply(toLocal);
+    } else if (!rotating) {
+      transform = new DOMMatrix().translate(dx, dy);
+      erasureMatrix = transform;
+    }
     for (const { stroke, before, bounds } of originals) {
       if (rotating) {
         const delta = Math.atan2(current[1] - center[1], current[0] - center[0]) - startAngle;
-        const rotate = p => rotateInkPoint(p, center, delta);
+        const rotate = new DOMMatrix().translate(...center).rotate(delta * 180 / Math.PI).translate(-center[0], -center[1]);
         if (stroke.shape) {
-          const origin = [(bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2];
-          const destination = rotate(origin);
-          const translate = p => p.map((value, i) => value + destination[i] - origin[i]);
-          Object.assign(stroke, mapInkGeometry(before, translate, { angle: delta, erasureMap: rotate }));
+          const x = (bounds.minX + bounds.maxX) / 2, y = (bounds.minY + bounds.maxY) / 2;
+          const destination = rotate.transformPoint({ x, y });
+          const translate = new DOMMatrix().translate(destination.x - x, destination.y - y);
+          Object.assign(stroke, mapInkGeometry(before, translate, { angle: delta, erasureMatrix: rotate }));
         } else {
           const next = mapInkGeometry(before, rotate, { angle: delta });
           next.rotation = 0;
           Object.assign(stroke, next);
         }
-      } else if (fixed) {
-        const scale = Math.max(0.1, 1 + (dx * diagonal[0] + dy * diagonal[1]) / Math.hypot(...diagonal) ** 2);
-        Object.assign(stroke, mapInkGeometry(before, p => p.map((value, i) => fixed[i] + (value - fixed[i]) * scale), { scale }));
       } else {
-        Object.assign(stroke, mapInkGeometry(before, ([x, y]) => [x + dx, y + dy]));
+        Object.assign(stroke, mapInkGeometry(before, transform, { erasureMatrix }));
       }
     }
     redrawInk();
@@ -10298,7 +10329,9 @@ function squareEraserPolygons({ pts, size, rotation = 0 }) {
   return pts.slice(1).map((point, i) => convexHull([...corners(pts[i]), ...corners(point)]));
 }
 function paintEraserTrail(ctx, erasure) {
-  const { pts, size, tip } = erasure;
+  const { pts, size, tip, transform } = erasure;
+  ctx.save();
+  if (transform) ctx.transform(...transform);
   ctx.beginPath();
   ctx.fillStyle = ctx.strokeStyle = '#000';
   if (tip === 'square') {
@@ -10318,6 +10351,7 @@ function paintEraserTrail(ctx, erasure) {
     for (const point of pts.slice(1)) ctx.lineTo(...point);
     ctx.stroke();
   }
+  ctx.restore();
 }
 function paintInkStroke(ctx, stroke) {
   if (!stroke.erasures?.length) { paintInkObject(ctx, stroke); return; }
@@ -10933,7 +10967,7 @@ function onOverlayDown(e) {
       dragged = true;
       clearTimeout(selectionTimer);
       selectedStrokes = [stroke];
-      Object.assign(stroke, mapInkGeometry(recognized, ([px, py]) => [px + x - sx, py + y - sy]));
+      Object.assign(stroke, mapInkGeometry(recognized, new DOMMatrix().translate(x - sx, y - sy)));
       redrawInk();
     } else {
       add(ev);
@@ -11041,19 +11075,21 @@ function readInkErasures(wrapper) {
     if (!trail || !['round', 'square'].includes(trail.tip) || !Number.isFinite(trail.size) || trail.size <= 0
         || !Array.isArray(trail.pts) || !trail.pts.length
         || !trail.pts.every(point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite))) return [];
-    return [{ tip: trail.tip, size: trail.size, pts: trail.pts, rotation: Number.isFinite(trail.rotation) ? trail.rotation : 0 }];
+    const transform = Array.isArray(trail.transform) && trail.transform.length === 6 && trail.transform.every(Number.isFinite)
+      ? trail.transform : undefined;
+    return [{ tip: trail.tip, size: trail.size, pts: trail.pts, rotation: Number.isFinite(trail.rotation) ? trail.rotation : 0, transform }];
   });
 }
 function maskedInkMarkup(markup, erasures, area) {
   if (!area || !erasures.length) return markup;
   const { x, y, width, height } = area;
-  const encoded = JSON.stringify(erasures.map(({ tip, size, pts, rotation = 0 }) => ({ tip, size, pts, rotation })));
+  const encoded = JSON.stringify(erasures.map(({ tip, size, pts, rotation = 0, transform }) => ({ tip, size, pts, rotation, transform })));
   const key = [x, y, width, height].join(',') + encoded;
   let hash = 2166136261;
   for (let i = 0; i < key.length; i++) hash = Math.imul(hash ^ key.charCodeAt(i), 16777619);
   const id = `mindnote-ink-mask-${(hash >>> 0).toString(36)}-${key.length.toString(36)}`;
   const bounds = `x="${x}" y="${y}" width="${width}" height="${height}"`;
-  const holes = erasures.map(trail => {
+  function holeMarkup(trail) {
     if (trail.tip === 'square') return squareEraserPolygons(trail).map(points =>
       `<polygon points="${points.map(point => point.join(',')).join(' ')}" fill="#000"/>`).join('');
     if (trail.pts.length === 1) {
@@ -11061,6 +11097,10 @@ function maskedInkMarkup(markup, erasures, area) {
       return `<circle cx="${cx}" cy="${cy}" r="${trail.size / 2}" fill="#000"/>`;
     }
     return `<polyline points="${trail.pts.map(point => point.join(',')).join(' ')}" fill="none" stroke="#000" stroke-width="${trail.size}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }
+  const holes = erasures.map(trail => {
+    const hole = holeMarkup(trail);
+    return trail.transform ? `<g transform="matrix(${trail.transform.join(' ')})">${hole}</g>` : hole;
   }).join('');
   return `<g data-ink-erasures='${encoded}' data-ink-mask-area="${[x, y, width, height].join(' ')}"><mask id="${id}" maskUnits="userSpaceOnUse" ${bounds}><rect ${bounds} fill="#fff"/>${holes}</mask><g mask="url(#${id})">${markup}</g></g>`;
 }
