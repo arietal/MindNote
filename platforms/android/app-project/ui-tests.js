@@ -4468,9 +4468,7 @@ async function run() {
         panToNodeInstant(nodes[0]);
         return bytes;
       });
-      await preview.waitForFunction(() => selected && !selected._justSelected);
-      await preview.locator('.node.selected > .titlebar > .dots').click();
-      await preview.getByRole('button', { name: 'Annotate image' }).click();
+      await preview.locator('#editAnnotate').click();
       const area = await preview.locator('#inkOverlay').boundingBox();
       await preview.evaluate(() => { window._color = '#ff0000'; window._width = 10; });
       await preview.mouse.move(area.x + 70, area.y + 70);
@@ -4478,7 +4476,7 @@ async function run() {
       await preview.mouse.move(area.x + 190, area.y + 100, { steps: 8 });
       await preview.mouse.up();
       await preview.locator('#imageInkDone').click();
-      await preview.locator('.note-attachment-image + .attachment-ink polyline').waitFor({ state: 'attached' });
+      await preview.locator('.image-page > .attachment-ink polyline').waitFor({ state: 'attached' });
       const reopened = await preview.evaluate(() => {
         loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
         select(nodes[0]);
@@ -4517,6 +4515,90 @@ async function run() {
         return { red, blue };
       }, pdf.subarray(jpegStart, jpegEnd + 2).toString('base64'));
       assert.ok(colors.red > 30 && colors.blue > 1000, JSON.stringify(colors));
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('attached image preview scrolls and preserves image-anchored ink across crop and reopening', async () => {
+    const preview = await browser.newPage({ viewport: { width: 480, height: 780 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const original = await preview.evaluate(() => {
+        const image = document.createElement('canvas');
+        image.width = 320;
+        image.height = 1500;
+        const paint = image.getContext('2d');
+        paint.fillStyle = '#b9ddff';
+        paint.fillRect(0, 0, image.width, image.height);
+        const bytes = image.toDataURL().split(',')[1];
+        loadJsonData({ schemaVersion: 2, name: 'Tall image', nodes: [
+          { id: 7583, titleHtml: 'Tall image', rolledUp: false, bodyW: 320, bodyH: 300,
+            attachment: { name: 'Tall.png', mimeType: 'image/png', content: bytes } }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        return bytes;
+      });
+      await preview.waitForFunction(() => MindMap.imageAnnotationSurface(nodes[0]));
+      const scroller = preview.locator('.image-scroll');
+      const box = await scroller.boundingBox();
+      const point = { x: box.x + 125, y: box.y + 235 };
+      const touch = await preview.context().newCDPSession(preview);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      for (let i = 1; i <= 8; i++) await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove', touchPoints: [{ x: point.x, y: point.y - i * 23 }]
+      });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await preview.waitForFunction(() => document.querySelector('.image-scroll').scrollTop > 100);
+
+      await preview.locator('#editAnnotate').tap();
+      const overlay = preview.locator('.image-page > #inkOverlay');
+      await overlay.waitFor();
+      const area = await overlay.boundingBox();
+      assert.ok(await overlay.locator('canvas').first().evaluate(canvas => canvas.height) <= box.height + 1);
+      await preview.mouse.move(area.x + 90, area.y + 80);
+      await preview.mouse.down();
+      await preview.mouse.move(area.x + 140, area.y + 110, { steps: 7 });
+      await preview.mouse.up();
+      await preview.locator('#imageInkDone').tap();
+      const ink = preview.locator('.image-page > .attachment-ink');
+      const points = await ink.locator('polyline').getAttribute('points');
+      assert.ok(Number(points.split(' ')[0].split(',')[1]) > 100, 'Ink starts within the scrolled image');
+
+      const beforeRoll = await scroller.evaluate(el => el.scrollTop);
+      const roll = preview.locator('.node.selected > .titlebar > .rollup');
+      await roll.tap();
+      await preview.locator('.node.selected.rolled').waitFor();
+      await roll.tap();
+      await preview.waitForFunction(target => Math.abs(document.querySelector('.image-scroll').scrollTop - target) < 3, beforeRoll);
+      assert.equal(await ink.locator('polyline').getAttribute('points'), points);
+
+      await preview.locator('.attachment-more').tap();
+      await preview.getByRole('button', { name: 'Crop image', exact: true }).tap();
+      const crop = preview.getByRole('dialog', { name: 'Crop image' });
+      await crop.getByRole('button', { name: 'Crop top left' }).press('Shift+ArrowRight');
+      await crop.getByRole('button', { name: 'Apply crop' }).tap();
+      await preview.locator('.attachment-crop-view').waitFor();
+      assert.equal(await ink.locator('polyline').getAttribute('points'), points);
+      assert.equal(Number((await ink.getAttribute('viewBox')).split(' ')[0]), 16);
+
+      await preview.getByRole('button', { name: 'Maximize', exact: true }).tap();
+      await preview.locator('#maxOverlay .image-page').waitFor();
+      assert.equal(await ink.locator('polyline').getAttribute('points'), points);
+      await preview.locator('#tbBack').tap();
+      await preview.waitForFunction(() => !editorMaximized);
+
+      const archive = await preview.evaluate(() => {
+        const data = MindMap.prepareJmmSave().content;
+        const node = JSON.parse(data).nodes[0];
+        loadJsonData(JSON.parse(data));
+        return node;
+      });
+      assert.equal(archive.attachment.content, original);
+      assert.equal(Object.hasOwn(archive, 'imageScroll'), false);
+      assert.equal(await ink.locator('polyline').getAttribute('points'), points);
     } finally {
       await preview.close();
     }

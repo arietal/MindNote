@@ -1112,9 +1112,12 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .note-attachment-actions button { min-height: 32px; }
   .note-attachment-chip { display: inline-block; max-width: 100%; box-sizing: border-box; padding: 1px 7px; border: 1px solid #b5c3d1; border-radius: 5px; background: #edf3f8; color: #173c60; overflow-wrap: anywhere; cursor: pointer; }
   .note-attachment-chip::before { content: '📎'; margin-inline-end: 5px; }
-  .note-attachment-image { position: relative; height: 100%; }
-  .node > .body > .body-content > .attachment-ink { width: 100%; height: 100%; }
-  .node[data-annotating] > .body > .body-content > svg.attachment-ink { display: none !important; }
+  .note-attachment-image { position: relative; }
+  .node > .body.open > .body-content.image-scroll { overflow: auto; touch-action: pan-y; }
+  .image-view-tools { position: sticky; top: 0; z-index: 3; height: 0; }
+  .image-page { position: relative; isolation: isolate; overflow: hidden; width: 100%; max-width: 900px; margin: 0 auto; }
+  .image-page > svg.attachment-ink { width: 100%; height: 100%; }
+  .node[data-annotating] > .body > .body-content .image-page > svg.attachment-ink { visibility: hidden; }
   .note-attachment-image .attachment-crop-view { display: block; width: 100%; height: 100%; overflow: hidden; }
   #imageCropEditor { padding: 14px; max-width: calc(100vw - 28px); border: 1px solid #aaa; border-radius: 10px; box-sizing: border-box; }
   #imageCropEditor::backdrop { background: rgba(0,0,0,.45); }
@@ -1145,7 +1148,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .pdf-page { position: relative; isolation: isolate; overflow: hidden; width: 100%; max-width: 900px; margin: 0 auto; background: #fff; }
   .pdf-page-image, .pdf-page > .body-ink { position: absolute; inset: 0; width: 100%; height: 100%; }
   .pdf-page.pdf-inking > .body-ink { display: none !important; }
-  .note-attachment-image img { display: block; width: 100%; height: 100%; object-fit: contain; }
+  .image-page > img { display: block; width: 100%; height: auto; }
   .attachment-more { position: absolute; top: 4px; right: 4px; min-width: 28px; min-height: 28px; border: 1px solid #b5c3d1; border-radius: 5px; background: #fff; color: #173c60; cursor: pointer; }
   #attachmentMenu { z-index: 1022; width: max-content; max-width: min(230px, calc(100vw - 8px)); }
   /* Content elements */
@@ -2620,7 +2623,7 @@ let jmmLayoutTimer = null;
 const JMM_LAYOUT_PREFIX = 'mindnote-layout-v1:';
 const jmmLayoutCache = new Map();
 const JMM_LAYOUT_KEYS = ['x', 'y', 'side', 'folded', 'rolledUp', 'boardW', 'boardH', 'bodyW',
-  'bodyH', 'pillW', 'layoutMode', 'currentPage', '_manualSize', 'innerPanX', 'innerPanY', 'innerZoom', 'pdfPreview'];
+  'bodyH', 'pillW', 'layoutMode', 'currentPage', '_manualSize', 'innerPanX', 'innerPanY', 'innerZoom', 'pdfPreview', 'imageScroll'];
 let multi = new Set();
 function syncMulti() {
   selectedCloud = null;
@@ -2831,8 +2834,9 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   let rollRevision = 0;
   function setRolled(up, { animate = true, panOnUnroll = false } = {}) {
     const revision = ++rollRevision;
-    if (up && bodyAnnotationNode === n && (n.bodyType === 'canvas' || MindMap.isPdfNode(n))) setEditorAnnotate(false);
+    if (up && bodyAnnotationNode === n && (n.bodyType === 'canvas' || MindMap.isAttachmentInkNode(n))) setEditorAnnotate(false);
     if (up && MindMap.isPdfNode(n)) MindMap.closePdfViewer(n, { keepPreview: true });
+    if (up) MindMap.rememberImageScroll(n);
     n.rolledUp = up;
     updateRollButtons([n]);
     rollup.classList.toggle('icon-unroll', up);
@@ -2867,17 +2871,19 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     } else {
       body.style.transition = animate ? '' : 'none';
       body.style.opacity = '';
-      if (n.bodyHtml) bodyContent.innerHTML = n.bodyHtml;
       el.classList.remove('rolled');
-      // Use the same table presentation before and after the unroll reflow.
-      if (n.tableSchema?.length) updateTableNodes(null, [n]);
-      else showCachedPreview(n);
-      if (n.contentElements.length) renderContentElements(n);
-      if (n.bodyType === 'canvas') {
-        enableBodyCanvas(n);
-        renderCanvasInk(n);
-      }
       if (n.attachment || n._source?.attachment) MindMap.renderAttachment(n, bodyContent);
+      else {
+        if (n.bodyHtml) bodyContent.innerHTML = n.bodyHtml;
+        // Use the same table presentation before and after the unroll reflow.
+        if (n.tableSchema?.length) updateTableNodes(null, [n]);
+        else showCachedPreview(n);
+        if (n.contentElements.length) renderContentElements(n);
+        if (n.bodyType === 'canvas') {
+          enableBodyCanvas(n);
+          renderCanvasInk(n);
+        }
+      }
       const openWidth = Math.max(n.bodyW || 160, calcPillWidth(n, title));
       // Use saved manual height if set, otherwise measure content
       body.style.maxHeight = 'none';
@@ -2893,7 +2899,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       body.style.visibility = '';
       body.style.height = '0px';
       body.style.maxHeight = '0px';
-      const contentH = n.bodyH || measured;
+      const contentH = n.bodyH || (MindMap.isImageNode(n) ? Math.max(measured, 180) : measured);
       // Force reflow then animate to target
       body.offsetHeight;
       body.classList.add('open');
@@ -8651,7 +8657,7 @@ function layoutEditedTitle(node) {
 }
 function closeTiptapEditor({ reflow = true } = {}) {
   document.getElementById('scrollSpacer').style.minHeight = '';
-  const endingPdfInk = MindMap.isPdfNode(bodyAnnotationNode);
+  const endingAttachmentInk = MindMap.isAttachmentInkNode(bodyAnnotationNode);
   if (bodyAnnotationNode) {
     const annotationNode = bodyAnnotationNode;
     setEditorAnnotate(false);
@@ -8679,7 +8685,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
   if (penContainer) { penContainer.classList.remove('open'); penContainer.style.display = ''; }
   const hiContainer = document.getElementById('hiContainer');
   if (hiContainer) { hiContainer.classList.remove('open'); hiContainer.style.display = ''; }
-    if (endingPdfInk || (MindMap.isPdfNode(selected) && !selected.rolledUp)) updateAdaptiveToolbar();
+    if (endingAttachmentInk || (MindMap.isAttachmentInkNode(selected) && !selected.rolledUp)) updateAdaptiveToolbar();
     return;
   }
   const node = editingNode;
@@ -8947,6 +8953,7 @@ function fitMaximized() {
 function setMaximized(on, target = editingNode || selected) {
   if (on) {
     if (!target?.el.isConnected || (editorSaved && (target === editorSaved.node || !editorSaved.element.contains(target.el)))) return;
+    MindMap.rememberImageScroll(target);
     const { el } = target;
     const inlineRect = el.getBoundingClientRect();
     const body = el.querySelector(':scope > .body');
@@ -8979,6 +8986,7 @@ function setMaximized(on, target = editingNode || selected) {
     if (editBar && !editorAnnotating) editBar.style.display = 'flex';
     select(target);
     fitMaximized();
+    MindMap.restoreImageScroll(target);
     animateFullScreenView(overlay, inlineRect, overlay.getBoundingClientRect(), true);
     maxToolbars.forEach(bar => maxHeaderResize.observe(bar, { box: 'border-box' }));
     const breadcrumb = document.getElementById('breadcrumbBar');
@@ -9001,7 +9009,8 @@ function setMaximized(on, target = editingNode || selected) {
     if (!editorSaved) return;
     const { node, element: el, placeholder, previous, viewport, worldDepth } = editorSaved;
     const fullRect = maxOverlay.getBoundingClientRect();
-    if (bodyAnnotationNode === node && (hasTextBody(node) || MindMap.isPdfNode(node))) setEditorAnnotate(false);
+    MindMap.rememberImageScroll(node);
+    if (bodyAnnotationNode === node && (hasTextBody(node) || MindMap.isAttachmentInkNode(node))) setEditorAnnotate(false);
     editorSaved = previous;
     editorMaximized = !!previous;
     el.classList.remove('maximized');
@@ -9033,6 +9042,7 @@ function setMaximized(on, target = editingNode || selected) {
       for (const board of boardsDeepestFirst()) board.placeBoardHandle?.();
     }
     if (viewport) restoreJmmViewport(viewport);
+    MindMap.restoreImageScroll(node);
     if (bodyAnnotationNode?.bodyType === 'canvas') syncInkOverlay();
     else if (!tiptapEditor) closeTiptapEditor();
     if (previous) {
@@ -9244,7 +9254,7 @@ function beginBodyAnnotation(node) {
   const overlay = ensureInkOverlay();
   const pdf = MindMap.isPdfNode(node);
   overlay.strokes = loadInk(node._source || node, pdf ? MindMap.readPdfInk(node) : undefined);
-  overlay.history = pdf || node.bodyType === 'canvas' || hasTextBody(node) ? { undo: [], redo: [] } : null;
+  overlay.history = MindMap.isAttachmentInkNode(node) || node.bodyType === 'canvas' || hasTextBody(node) ? { undo: [], redo: [] } : null;
   selectedStrokes = [];
   selectionBounds = null;
 }
@@ -9252,10 +9262,12 @@ function startCanvasAnnotation(node) {
   beginBodyAnnotation(node);
   setEditorAnnotate(true);
 }
-function startImageAnnotation(node) {
+async function startImageAnnotation(node) {
+  if (bodyAnnotationNode === node) return;
   if (editingNode) closeTiptapEditor({ reflow: false });
-  selectAndPan(node);
   if (node.rolledUp) node.setRolled(false, { animate: false });
+  selectAndPan(node);
+  if (!await MindMap.prepareImagePreview(node) || node.rolledUp || selected !== node || bodyAnnotationNode === node) return;
   beginBodyAnnotation(node);
   ensureImageInkDone();
   setEditorAnnotate(true);
@@ -9309,6 +9321,11 @@ function commitBodyAnnotation(node, host) {
   const page = MindMap.pdfAnnotationSurface(node);
   if (page) {
     MindMap.commitPdfInk(page);
+    return;
+  }
+  const image = MindMap.imageAnnotationSurface(node);
+  if (image) {
+    MindMap.commitImageInk(image);
     return;
   }
   const owner = node._source || node;
@@ -9366,7 +9383,7 @@ function ensureInkOverlay() {
 }
 function inkHost() {
   if (!editingNode) return null;
-  const page = MindMap.pdfAnnotationSurface(bodyAnnotationNode);
+  const page = MindMap.pdfAnnotationSurface(bodyAnnotationNode) || MindMap.imageAnnotationSurface(bodyAnnotationNode);
   if (page) return page.stage;
   if (bodyAnnotationNode) return bodyAnnotationNode.el.querySelector(':scope > .body > .body-content');
   if (editingField === 'title' && tiptapEditor) return editingNode.el.querySelector(':scope > .titlebar');
@@ -9396,9 +9413,39 @@ function syncInkOverlay() {
   const o = ensureInkOverlay();
   const canvasLayer = canvasInkLayer(bodyAnnotationNode);
   const page = MindMap.pdfAnnotationSurface(bodyAnnotationNode);
+  const image = MindMap.imageAnnotationSurface(bodyAnnotationNode);
   let width, height, scaleX = 1, scaleY = 1, translation = '';
   o.canvasTransform = null;
-  if (canvasLayer || page || host.classList.contains('titlebar')) {
+  if (image) {
+    if (o.wrap.parentElement !== host) {
+      canvasInkResize.disconnect();
+      host.appendChild(o.wrap);
+      canvasInkResize.observe(host);
+      canvasInkResize.observe(image.body);
+    }
+    // Keep the drawing buffers as large as the visible part of the image, even for very tall images.
+    const rect = host.getBoundingClientRect();
+    const [mapX, mapY] = inkHostScale(host, rect);
+    const scroll = image.body.getBoundingClientRect();
+    const [scrollX, scrollY] = inkHostScale(image.body, scroll);
+    const viewport = (editorMaximized ? maxOverlay : canvas).getBoundingClientRect();
+    const left = Math.max(rect.left, viewport.left, scroll.left + image.body.clientLeft * scrollX);
+    const top = Math.max(rect.top, viewport.top, scroll.top + image.body.clientTop * scrollY);
+    const right = Math.min(rect.right, viewport.right, scroll.left + (image.body.clientLeft + image.body.clientWidth) * scrollX);
+    const bottom = Math.min(rect.bottom, viewport.bottom, scroll.top + (image.body.clientTop + image.body.clientHeight) * scrollY);
+    const visibleWidth = Math.max(0, right - left);
+    const visibleHeight = Math.max(0, bottom - top);
+    width = Math.ceil(visibleWidth);
+    height = Math.ceil(visibleHeight);
+    scaleX = width ? visibleWidth / (width * mapX) : 0;
+    scaleY = height ? visibleHeight / (height * mapY) : 0;
+    Object.assign(o.wrap.style, { display: 'block', position: 'absolute', right: 'auto', bottom: 'auto',
+      left: `${(left - rect.left) / mapX}px`, top: `${(top - rect.top) / mapY}px`,
+      width: `${visibleWidth / mapX}px`, height: `${visibleHeight / mapY}px` });
+    const x = rect.width / image.region.width;
+    const y = rect.height / image.region.height;
+    o.canvasTransform = [x, 0, 0, y, rect.left - left - image.region.x * x, rect.top - top - image.region.y * y];
+  } else if (canvasLayer || page || host.classList.contains('titlebar')) {
     // Clip to the host's inner edge and move with its frame.
     if (o.wrap.parentElement !== host) {
       canvasInkResize.disconnect();
@@ -10116,12 +10163,15 @@ function onOverlayDown(e) {
   e.preventDefault(); e.stopPropagation();
   const canvasLayer = canvasInkLayer(bodyAnnotationNode);
   const page = MindMap.pdfAnnotationSurface(bodyAnnotationNode);
+  const image = MindMap.imageAnnotationSurface(bodyAnnotationNode);
   const host = canvasLayer || inkHost();
   if (!host) return;
   const surface = host.classList.contains('titlebar') ? inkOverlay.wrap : host;
   const point = event => {
     const rect = surface.getBoundingClientRect();
     if (page) return [(event.clientX - rect.left) * page.width / rect.width, (event.clientY - rect.top) * page.height / rect.height];
+    if (image) return [image.region.x + (event.clientX - rect.left) * image.region.width / rect.width,
+      image.region.y + (event.clientY - rect.top) * image.region.height / rect.height];
     const [sx, sy] = inkHostScale(surface, rect);
     return [(event.clientX - rect.left) / sx + host.scrollLeft, (event.clientY - rect.top) / sy + host.scrollTop];
   };
@@ -10216,7 +10266,7 @@ function onOverlayDown(e) {
     tool: tool === 'highlighter' ? 'hi' : tool === 'eraser' ? 'eraser' : tool === 'fill' ? 'fill' : 'pen',
     shape: isShape ? tool : null,
     color: window._color || '#FFEB3B',
-    width: annotationWidth(tool),
+    width: annotationWidth(tool) * (image ? image.region.width / Math.max(1, host.clientWidth) : 1),
     alpha: tool === 'highlighter' ? 0.35 : 1,
     dash: tool === 'arrow' ? (window._arrowDash || '') : (tool === 'highlighter' ? '' : window._dash || ''),
     penStyle: window._penStyle || 'ballpoint',
@@ -10333,6 +10383,10 @@ function onOverlayDown(e) {
 }
 function setEditorAnnotate(on) {
   const target = editorSaved?.node || editingNode || selected;
+  if (on && !tiptapEditor && !bodyAnnotationNode && MindMap.isImageNode(target)) {
+    startImageAnnotation(target);
+    return;
+  }
   if (on && !tiptapEditor && !bodyAnnotationNode && MindMap.isPdfNode(target)) {
     MindMap.openPdfViewer(target).then(open => {
       if (open && (selected === target || editorSaved?.node === target)) startPdfAnnotation(target);
@@ -10380,7 +10434,7 @@ function setEditorAnnotate(on) {
     inkOverlay.strokes = [];
     inkOverlay.history = null;
     if (!noteBodyInk) document.getElementById('imageInkDone')?.setAttribute('hidden', '');
-    if (MindMap.isPdfNode(endingBodyInk)) updateAdaptiveToolbar();
+    if (MindMap.isAttachmentInkNode(endingBodyInk)) updateAdaptiveToolbar();
     else if (!noteBodyInk || !editorMaximized) editBar.style.display = 'none';
   }
   syncInkOverlay();
@@ -13689,8 +13743,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     annBar.classList.toggle('open', mode === 'annotate');
     if (mode !== 'annotate') penBar.classList.remove('open');
     const editBar = document.getElementById('editBar');
-    const viewingPdf = MindMap.isPdfNode(selected) && !selected.rolledUp;
-    if (editBar) editBar.style.display = mode !== 'annotate' && (editingNode || editorMaximized || viewingPdf) ? 'flex' : 'none';
+    const viewingAttachment = MindMap.isAttachmentInkNode(selected) && !selected.rolledUp;
+    if (editBar) editBar.style.display = mode !== 'annotate' && (editingNode || editorMaximized || viewingAttachment) ? 'flex' : 'none';
     const tbText = document.getElementById('tbText');
     if (tbText) tbText.style.display = (editingNode && editingNode.type !== 'board') ? 'inline-flex' : 'none';
   }
@@ -13837,7 +13891,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       recovery.fullScreen.unshift(frame.node.id);
       if (frame.viewport) recovery.layout.viewport = frame.viewport;
     }
-    if (editingNode && (tiptapEditor || bodyAnnotationNode) && !pdfAnnotationSurface(bodyAnnotationNode)) {
+    if (editingNode && (tiptapEditor || bodyAnnotationNode) && !MindMap.isAttachmentInkNode(bodyAnnotationNode)) {
       const host = inkHost();
       const draft = recovery.draft = {
         nodeId: editingNode.id,
@@ -13997,6 +14051,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
       const value = source.getAttribute(key);
       if (value && /^[\d.eE+,\s-]+$/.test(value)) ink.setAttribute(key, value);
     }
+    const imageFrame = readImageInkFrame(source);
+    if (inkClass === 'body-ink' && imageFrame) ink.setAttribute('data-image-frame', imageFrame.join(' '));
     for (const shape of source.children) {
       if (shape.namespaceURI !== SVG_NS || !INK_SHAPES.has(shape.localName)) continue;
       const clean = doc.createElementNS(SVG_NS, shape.localName);
@@ -14141,6 +14197,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
     const pillW = mapNumber(raw.pillW);
     if (pillW > 0) layout.pillW = Math.max(MIN_PILL, Math.round(pillW));
+    if (Number.isFinite(raw.imageScroll)) layout.imageScroll = Math.max(0, Math.min(1, raw.imageScroll));
     for (const key of ['folded', 'rolledUp', '_manualSize']) {
       if (typeof raw[key] === 'boolean') layout[key] = raw[key];
     }
@@ -14243,6 +14300,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (finishEditing && editingNode && (tiptapEditor || bodyAnnotationNode)) closeTiptapEditor({ reflow: false });
     const records = [];
     const pdfPage = pdfAnnotationSurface(bodyAnnotationNode);
+    const image = imageAnnotationSurface(bodyAnnotationNode);
     const pending = nodes.filter(n => !n.parent).reverse();
     const seen = new Set();
     while (pending.length) {
@@ -14252,6 +14310,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       const record = sanitizeMapNode({
         ...node,
         ...(pdfPage?.owner === node ? { pdfInk: pdfInkByPage(pdfPage, pdfInkDraft(pdfPage)) } : {}),
+        ...(image?.owner === node ? { bodyHtml: imageInkDraft(image) } : {}),
         parent: node.parent?.id ?? null,
         inBody: !!node._inBody,
         shadowSourceId: node._isShadow ? node._source?.id : undefined,
@@ -15026,6 +15085,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const image = document.createElement('img');
     image.src = `data:${file.mimeType};base64,${file.content}`;
     image.alt = file.name;
+    image.decoding = 'async';
+    image.draggable = false;
     return image;
   }
 
@@ -15118,10 +15179,16 @@ function guardedObserver(name, callback, maxCalls = 50) {
     button('Reset crop', () => { crop = { ...FULL_IMAGE_CROP }; update(); });
     button('Cancel', () => dialog.close());
     const apply = button('Apply crop', () => {
+      const ink = imageNodeInk(owner);
+      if (ink && !readImageInkFrame(ink)) {
+        ink.setAttribute('data-image-frame', imageInkFrame(owner, image, ink).join(' '));
+        owner.bodyHtml = imageBodyWithInk(owner, ink.outerHTML);
+      }
       owner.imageCrop = sanitizeImageCrop(crop);
       for (const view of [owner, ...nodes.filter(n => n._source === owner)]) {
         if (!view.rolledUp) renderAttachment(view, view.el.querySelector(':scope > .body > .body-content'));
       }
+      markMapDirty();
       dialog.close();
     });
     apply.disabled = true;
@@ -15136,7 +15203,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
   }
 
   window.MindMap.showImageCrop = showImageCrop;
-  window.MindMap.isImageNode = node => JMM_IMAGE_MIME.test((node._source || node).attachment?.mimeType || '');
+  window.MindMap.isImageNode = node => JMM_IMAGE_MIME.test((node?._source || node)?.attachment?.mimeType || '');
+  window.MindMap.isAttachmentInkNode = node => isPdfNode(node) || MindMap.isImageNode(node);
   let pendingImageExport = null;
   window.MindMap.prepareNativeImageExport = id => {
     const staged = pendingImageExport;
@@ -15637,6 +15705,156 @@ function guardedObserver(name, callback, maxCalls = 50) {
     return template.content.querySelector('svg.body-ink');
   }
 
+  function readImageInkFrame(svg) {
+    const frame = svg?.getAttribute('data-image-frame')?.trim().split(/\s+/).map(Number);
+    return frame?.length === 4 && frame.every(Number.isFinite) && frame[2] > 0 && frame[3] > 0 ? frame : null;
+  }
+
+  function imageInkFrame(owner, image, ink = imageNodeInk(owner)) {
+    const saved = readImageInkFrame(ink);
+    if (saved) return saved;
+    const ratio = image.naturalHeight / image.naturalWidth;
+    const legacyWidth = Number(ink?.getAttribute('width'));
+    const legacyHeight = Number(ink?.getAttribute('height'));
+    if (legacyWidth > 0 && legacyHeight > 0) {
+      // Older ink used the body-sized preview, including its padding and letterboxing.
+      const crop = owner.imageCrop || FULL_IMAGE_CROP;
+      const croppedWidth = crop.right - crop.left;
+      const croppedHeight = crop.bottom - crop.top;
+      const width = Math.min(Math.max(1, legacyWidth - 20) / croppedWidth,
+        Math.max(1, legacyHeight - 16) / (croppedHeight * ratio));
+      const height = width * ratio;
+      return [(legacyWidth - width * croppedWidth) / 2 - crop.left * width,
+        (legacyHeight - height * croppedHeight) / 2 - crop.top * height, width, height];
+    }
+    const width = Math.min(720, image.naturalWidth);
+    return [0, 0, width, width * ratio];
+  }
+
+  function imageInkRegion([x, y, width, height], crop = FULL_IMAGE_CROP) {
+    return { x: x + width * crop.left, y: y + height * crop.top,
+      width: width * (crop.right - crop.left), height: height * (crop.bottom - crop.top) };
+  }
+
+  function positionImageInk(svg, { x, y, width, height }) {
+    svg.setAttribute('viewBox', `${x} ${y} ${width} ${height}`);
+    svg.setAttribute('preserveAspectRatio', 'none');
+  }
+
+  function imageBodyWithInk(owner, markup) {
+    const template = document.createElement('template');
+    template.innerHTML = owner.bodyHtml || '';
+    template.content.querySelectorAll('svg.body-ink').forEach(ink => ink.remove());
+    return markup + template.innerHTML;
+  }
+
+  const imageViews = new WeakMap();
+  function imageAnnotationSurface(node) {
+    const view = imageViews.get(node);
+    return view?.stage.isConnected && view.region ? view : null;
+  }
+
+  function paintImageInk(view) {
+    const ink = imageNodeInk(view.owner);
+    view.frame = imageInkFrame(view.owner, view.image, ink);
+    view.region = imageInkRegion(view.frame, view.crop);
+    view.stage.querySelector(':scope > svg.attachment-ink')?.remove();
+    if (!ink) return;
+    ink.classList.add('attachment-ink');
+    positionImageInk(ink, view.region);
+    view.stage.appendChild(ink);
+  }
+
+  function imageInkDraft(view) {
+    const [, , width, height] = view.frame;
+    const markup = inkToSvg(inkOverlay.strokes, width, height);
+    const imageInk = markup.replace('<svg class="body-ink"', `<svg class="body-ink" data-image-frame="${view.frame.join(' ')}"`);
+    return imageBodyWithInk(view.owner, imageInk);
+  }
+
+  function commitImageInk(view) {
+    const before = view.owner.bodyHtml || '';
+    const after = imageInkDraft(view);
+    if (before === after) return;
+    const apply = html => {
+      view.owner.bodyHtml = html;
+      for (const node of nodes) {
+        if (node !== view.owner && node._source !== view.owner) continue;
+        node.bodyHtml = html;
+        const displayed = imageAnnotationSurface(node);
+        if (displayed) paintImageInk(displayed);
+      }
+      markMapDirty();
+    };
+    apply(after);
+    pushHistory({ undo: () => apply(before), redo: () => apply(after) });
+  }
+
+  function rememberImageScroll(node) {
+    const view = imageAnnotationSurface(node);
+    if (!view || view.restoring || (node.rolledUp && !node.el.classList.contains('maximized'))) return;
+    const range = view.body.scrollHeight - view.body.clientHeight;
+    if (range <= 0) return;
+    const position = Math.max(0, Math.min(1, view.body.scrollTop / range));
+    if (Math.abs(position - (node.imageScroll || 0)) < 0.001) return;
+    node.imageScroll = position;
+    queueJmmLayoutSave();
+  }
+
+  function restoreImageScroll(node) {
+    const view = imageViews.get(node);
+    if (!view) return;
+    view.restoring = true;
+    const revision = ++view.scrollRevision;
+    view.ready.then(async () => {
+      await waitForTransitions(view.body.parentElement, ['height', 'max-height']);
+      await waitForTransitions(node.el, ['width']);
+      if (imageViews.get(node) !== view || revision !== view.scrollRevision) return;
+      if (view.stage.isConnected && (!node.rolledUp || node.el.classList.contains('maximized'))) {
+        view.body.scrollTop = (node.imageScroll || 0) * Math.max(0, view.body.scrollHeight - view.body.clientHeight);
+      }
+      view.restoring = false;
+    });
+  }
+
+  function mountImagePreview(node, owner, file, body, section) {
+    section.classList.add('note-attachment-image');
+    const tools = document.createElement('div');
+    tools.className = 'image-view-tools';
+    const more = iconBtn('⋯', 'Attachment actions');
+    more.className = 'attachment-more';
+    more.setAttribute('aria-haspopup', 'true');
+    wireToolbarButton(more, event => showAttachmentActions(more, owner, file, event.detail === 0 && event.type === 'click'));
+    tools.appendChild(more);
+    const stage = document.createElement('div');
+    stage.className = 'image-page';
+    const image = attachmentImage(file);
+    stage.appendChild(image);
+    section.append(tools, stage);
+    body.classList.add('image-scroll');
+    const view = { owner, file, body, stage, image, crop: owner.imageCrop, scrollRevision: 0 };
+    view.ready = image.decode().then(() => {
+      if (imageViews.get(node) !== view) return false;
+      if (view.crop) {
+        const { width, height } = imageInkRegion([0, 0, image.naturalWidth, image.naturalHeight], view.crop);
+        stage.style.aspectRatio = `${width} / ${height}`;
+        image.replaceWith(renderCroppedImage(image, view.crop));
+      }
+      paintImageInk(view);
+      return true;
+    }).catch(() => false);
+    view.onScroll = () => rememberImageScroll(node);
+    imageViews.set(node, view);
+    body.addEventListener('scroll', view.onScroll, { passive: true });
+    restoreImageScroll(node);
+  }
+
+  window.MindMap.imageAnnotationSurface = imageAnnotationSurface;
+  window.MindMap.commitImageInk = commitImageInk;
+  window.MindMap.rememberImageScroll = rememberImageScroll;
+  window.MindMap.restoreImageScroll = restoreImageScroll;
+  window.MindMap.prepareImagePreview = node => imageViews.get(node)?.ready;
+
   function jpegImagePdf(bytes, width, height) {
     const ascii = new TextEncoder();
     const chunks = [ascii.encode('%PDF-1.4\n')];
@@ -15686,22 +15904,18 @@ function guardedObserver(name, callback, maxCalls = 50) {
       await original.decode();
       const region = selectedImagePixels(original, owner.imageCrop);
       const ink = imageNodeInk(owner);
-      const refW = Number(ink?.getAttribute('width')) || region.width;
-      const refH = Number(ink?.getAttribute('height')) || region.height;
-      const zoom = Math.min(3, 1600 / Math.max(refW, refH));
+      const zoom = Math.min(1, 1600 / Math.max(region.width, region.height));
       const paper = document.createElement('canvas');
-      paper.width = Math.max(1, Math.round(refW * zoom));
-      paper.height = Math.max(1, Math.round(refH * zoom));
+      paper.width = Math.max(1, Math.round(region.width * zoom));
+      paper.height = Math.max(1, Math.round(region.height * zoom));
       const ctx = paper.getContext('2d');
       if (!ctx) throw new Error('Could not render the image');
       ctx.fillStyle = '#fff';
       ctx.fillRect(0, 0, paper.width, paper.height);
-      const fit = Math.min(paper.width / region.width, paper.height / region.height);
-      const width = region.width * fit, height = region.height * fit;
       ctx.drawImage(original, region.x, region.y, region.width, region.height,
-        (paper.width - width) / 2, (paper.height - height) / 2, width, height);
+        0, 0, paper.width, paper.height);
       if (ink) {
-        ink.setAttribute('viewBox', `0 0 ${refW} ${refH}`);
+        positionImageInk(ink, imageInkRegion(imageInkFrame(owner, original, ink), owner.imageCrop));
         ink.setAttribute('width', paper.width);
         ink.setAttribute('height', paper.height);
         const markup = new XMLSerializer().serializeToString(ink);
@@ -15729,22 +15943,22 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const file = owner.attachment;
     const reader = pdfViews.get(node);
     if (reader?.file === file && reader.body === body && reader.view.isConnected) return;
+    const image = imageViews.get(node);
+    if (image?.file === file && image.crop === owner.imageCrop && image.body === body && image.stage.isConnected) {
+      restoreImageScroll(node);
+      return;
+    }
+    if (image) {
+      rememberImageScroll(node);
+      image.body.removeEventListener('scroll', image.onScroll);
+      image.body.classList.remove('image-scroll');
+      imageViews.delete(node);
+    }
     closePdfViewer(node, { keepPreview: isPdfNode(node) });
     const section = document.createElement('div');
     section.className = 'note-attachment';
     if (JMM_IMAGE_MIME.test(file.mimeType)) {
-      section.classList.add('note-attachment-image');
-      const image = attachmentImage(file);
-      if (owner.imageCrop) {
-        image.decode().then(() => {
-          if (image.isConnected && owner.imageCrop) image.replaceWith(renderCroppedImage(image, owner.imageCrop));
-        }).catch(() => {});
-      }
-      const more = iconBtn('⋯', 'Attachment actions');
-      more.className = 'attachment-more';
-      more.setAttribute('aria-haspopup', 'true');
-      wireToolbarButton(more, event => showAttachmentActions(more, owner, file, event.detail === 0 && event.type === 'click'));
-      section.append(image, more);
+      mountImagePreview(node, owner, file, body, section);
     } else {
       const filename = document.createElement('p');
       filename.textContent = file.name;
@@ -15756,17 +15970,6 @@ function guardedObserver(name, callback, maxCalls = 50) {
     body.replaceChildren(section);
     if (file.mimeType === 'application/pdf' && !node.rolledUp && (node.pdfPreview?.open ?? !!owner.pdfInk)) {
       openPdfViewer(node, { focus: false });
-    }
-    if (JMM_IMAGE_MIME.test(file.mimeType)) {
-      const ink = imageNodeInk(owner);
-      if (ink) {
-        ink.classList.add('attachment-ink');
-        const width = Number(ink.getAttribute('width'));
-        const height = Number(ink.getAttribute('height'));
-        if (width > 0 && height > 0) ink.setAttribute('viewBox', `0 0 ${width} ${height}`);
-        ink.setAttribute('preserveAspectRatio', 'none');
-        body.appendChild(ink);
-      }
     }
   }
 
