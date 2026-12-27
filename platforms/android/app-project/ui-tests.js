@@ -980,6 +980,63 @@ async function run() {
     }
   });
 
+  test('panning reaches a floating branch moved left of the root', async () => {
+    for (const touch of [false, true]) {
+      const mapPage = await browser.newPage({ viewport: { width: 820, height: 620 }, isMobile: touch, hasTouch: touch });
+      try {
+        await mapPage.goto(MAP_URL);
+        await mapPage.waitForFunction(() => initComplete);
+        await mapPage.evaluate(zoom => {
+          loadJsonData({ schemaVersion: 2, name: 'Left branch', nodes: [
+            { id: 4180, titleHtml: 'Root', x: 240, y: 350 },
+            { id: 4181, titleHtml: 'Floating branch', x: 590, y: 400 },
+            { id: 4182, parentId: 4181, titleHtml: 'Child', x: 455, y: 400, side: 'left' },
+            { id: 4183, parentId: 4182, titleHtml: 'Far descendant', x: 320, y: 400, side: 'left' }
+          ] });
+          restoreJmmViewport({ zoom, originX: 240, originY: 350, centerX: 500, centerY: 450 });
+        }, touch ? 1.4 : 1);
+        const session = touch && await mapPage.context().newCDPSession(mapPage);
+        const drag = async (start, end) => {
+          if (touch) {
+            await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+            await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [end] });
+            await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          } else {
+            await mapPage.mouse.move(start.x, start.y);
+            await mapPage.mouse.down();
+            await mapPage.mouse.move(end.x, end.y, { steps: 4 });
+            await mapPage.mouse.up();
+          }
+        };
+        const read = () => mapPage.evaluate(() => {
+          const root = nodes[0].el.getBoundingClientRect();
+          const far = nodes[3].el.getBoundingClientRect();
+          return { root: [root.left, root.top], far: [far.left, far.right], width: canvas.clientWidth,
+            positions: nodes.map(n => [n.x, n.y]) };
+        });
+        const box = await mapPage.locator('.title').getByText('Floating branch', { exact: true }).boundingBox();
+        const start = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+        const before = await read();
+        await drag(start, { x: 65, y: start.y });
+        const dropped = await read();
+        assert.ok(dropped.positions[1][0] < dropped.positions[0][0]);
+        assert.ok(dropped.far[0] < 0);
+        assert.ok(dropped.root.every((coordinate, axis) => Math.abs(coordinate - before.root[axis]) <= 1));
+
+        const blank = { x: 100, y: 480 };
+        assert.ok(await mapPage.evaluate(({ x, y }) =>
+          [canvas, content, edgesSvg].includes(document.elementFromPoint(x, y)), blank));
+        await drag(blank, { x: 620, y: blank.y });
+        const panned = await read();
+        assert.ok(panned.far[0] >= 0 && panned.far[1] <= panned.width,
+          `The leftmost descendant should be visible after panning, got ${panned.far}`);
+        assert.deepEqual(panned.positions, dropped.positions);
+      } finally {
+        await mapPage.close();
+      }
+    }
+  });
+
   test('dragging the main root moves its branch with mouse and touch while the canvas stays put', async () => {
     for (const touch of [false, true]) {
       const mapPage = await browser.newPage({ viewport: { width: 820, height: 620 }, isMobile: touch, hasTouch: touch });

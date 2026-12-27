@@ -5062,7 +5062,7 @@ function nodeMapBounds(mapNodes = nodes) {
   return { minX, minY, maxX, maxY };
 }
 window.zoomOffsetX = 0; window.zoomOffsetY = 0;
-function sizeContent({ preserveView = false } = {}) {
+function sizeContent({ preserveView = false, normalizeOrigin = true } = {}) {
   if (editorMaximized) return;
   const b = nodeMapBounds();
   const vw = window.innerWidth, vh = window.innerHeight;
@@ -5070,10 +5070,13 @@ function sizeContent({ preserveView = false } = {}) {
   const padY = Math.min(vh * 0.25, 200);
   const offsetX = padX - b.minX;
   const offsetY = padY - b.minY;
+  const keepDragView = preserveView && !normalizeOrigin;
+  const scrollLeft = keepDragView ? canvas.scrollLeft : 0;
+  const scrollTop = keepDragView ? canvas.scrollTop : 0;
   let scrollDx = 0;
   let scrollDy = 0;
   // Normalize the origin at scale 1.
-  if (!suppressContentPos && (!content.style.transform || content.style.transform === 'none' || content.style.transform === 'scale(1)')) {
+  if (!suppressContentPos && normalizeOrigin && (!content.style.transform || content.style.transform === 'none' || content.style.transform === 'scale(1)')) {
     window._contentChanges = window._contentChanges || [];
     window._contentChanges.push({ from: content.style.top, to: offsetY + 'px', stack: new Error().stack.split('\n').slice(1, 4).join(' | ') });
     if (preserveView) {
@@ -5083,7 +5086,7 @@ function sizeContent({ preserveView = false } = {}) {
     content.style.left = offsetX + 'px';
     content.style.top = offsetY + 'px';
   } else if (!suppressContentPos) {
-    // A growing branch may extend past the scroll origin at the current zoom.
+    // Extend the scroll origin if a branch reaches past it.
     const left = parseFloat(content.style.left) || 0;
     const top = parseFloat(content.style.top) || 0;
     const [originX, originY] = content.style.transformOrigin.split(' ').map(parseFloat);
@@ -5107,14 +5110,18 @@ function sizeContent({ preserveView = false } = {}) {
   const spacer = document.getElementById('scrollSpacer');
   if (spacer) {
     const s = pinchScale || 1;
-    spacer.style.width = Math.max(window.innerWidth, totalW * s) + 'px';
-    spacer.style.height = Math.max(window.innerHeight, totalH * s) + 'px';
+    // Keep the current viewport reachable after rebasing a dragged branch.
+    const viewW = keepDragView ? vw + scrollLeft + scrollDx : vw;
+    const viewH = keepDragView ? vh + scrollTop + scrollDy : vh;
+    spacer.style.width = Math.max(viewW, totalW * s) + 'px';
+    spacer.style.height = Math.max(viewH, totalH * s) + 'px';
   }
   content._offsetX = offsetX;
   content._offsetY = offsetY;
   content._bounds = b;
   syncCanvasBackgroundPattern();
-  if (scrollDx || scrollDy) canvas.scrollBy(scrollDx, scrollDy);
+  if (keepDragView) canvas.scrollTo(scrollLeft + scrollDx, scrollTop + scrollDy);
+  else if (scrollDx || scrollDy) canvas.scrollBy(scrollDx, scrollDy);
 }
 function centerOnRoot() {
   const root = nodes[0];
@@ -5630,6 +5637,7 @@ function endDrag(ev) {
     d.n.el.style.outline = '';
   }
   const reposition = destination?.type === 'reposition';
+  let reflowed = false;
   if (d.reparentMode && !reposition) {
     for (const original of d.group) {
       original.n.el.style.transition = 'none';
@@ -5654,8 +5662,7 @@ function endDrag(ev) {
       const side = coordinate(d.n) < coordinate(parent) ? 'left' : 'right';
       if (d.n.side !== side) setSideRecursive(d.n, side);
     }
-    const layoutRoot = layoutRootFor(d.n);
-    if (layoutRoot) layoutHierarchical(layoutRoot);
+    reflowed = layoutHierarchical(layoutRootFor(d.n));
   }
   // Free roots: update offset from root so the drop position sticks
   if (!d.n.parent && d.n.isFloatingRoot && nodes[0]) {
@@ -5671,6 +5678,7 @@ function endDrag(ev) {
     }
   }
   if (d.n._inBody) drawBodyEdges();
+  else if (!reflowed) sizeContent({ preserveView: true, normalizeOrigin: false });
   if (minimapVisible) drawMinimap();
   queueJmmLayoutSave();
 }
@@ -6331,6 +6339,7 @@ function layoutHierarchical(root, { savedGeometry, reflow = true, anchor, relate
     const gpu = useGPU();
     nodes.forEach(n => setNodePos(n, gpu));
     renderMapLayout(drawNestedEdges || isNestedLayout || !!savedGeometry, initComplete && !savedGeometry);
+    return true;
   } finally { layoutInProgress = false; }
 }
 
