@@ -197,6 +197,17 @@ SOFTWARE.
   #nodeSettings footer { display: flex; justify-content: end; gap: 8px; padding: 10px 16px; border-top: 1px solid #d6dee6; }
   #nodeSettings .property-button { min-height: 38px; padding: 6px 11px; border: 1px solid #b8c6d4; border-radius: 5px; background: #f4f8fc; color: #20405c; font: inherit; font-size: 14px; cursor: pointer; }
   #nodeSettings .property-primary { border-color: #1c65a1; background: #1c65a1; color: #fff; }
+  .jmm-export-dialog { width: min(540px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); box-sizing: border-box; border: 1px solid #b9c4ce; border-radius: 12px; padding: 0; color: #202a34; }
+  .jmm-export-dialog::backdrop { background: #182a3d66; }
+  .jmm-export-dialog h2 { font-size: 18px; margin: 0; }
+  .jmm-export-dialog header, .jmm-export-dialog footer { padding: 14px 16px; }
+  .jmm-export-dialog header p { margin: 8px 0 0; overflow-wrap: anywhere; }
+  .jmm-export-dialog section { padding: 0 16px; }
+  .jmm-export-dialog ul { padding: 0; margin: 0; list-style: none; }
+  .jmm-export-dialog li { display: grid; gap: 5px; padding: 10px 0; border-bottom: 1px solid #d6dee6; overflow-wrap: anywhere; }
+  .jmm-export-dialog footer { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
+  .jmm-export-dialog button, .jmm-export-dialog select { min-height: 38px; padding: 5px 10px; font: inherit; }
+  .jmm-reference-stub { color: #56667b; text-decoration: underline dotted; }
   .palette-grid { display: grid; grid-template-columns: repeat(6, 32px); gap: 6px; padding: 4px; }
   .palette-swatch { width: 32px; height: 32px; border: 1px solid #8999a9; border-radius: 50%; cursor: pointer; }
   .palette-swatch[aria-pressed="true"] { outline: 2px solid #1976d2; outline-offset: 1px; }
@@ -1222,7 +1233,7 @@ window.TiptapBundle = {
     _showVariableAutocomplete(prefix) {
       this._hideAutocomplete();
       const named = window._namedNodes || {};
-      const names = Object.keys(named);
+      const names = Object.keys(named).filter(name => named[name] !== OMITTED_FORMULA_REFERENCE);
       const matches = prefix ? names.filter(n => n.toUpperCase().startsWith(prefix.toUpperCase())) : names;
       if (matches.length === 0) return;
       
@@ -3385,6 +3396,11 @@ function showNodeMenu(n, anchor) {
       menu.appendChild(sourceBtn);
     }
   }
+  if (n.externalReferences?.length) {
+    const references = menuAction('References', MENU_ICONS.crossRef);
+    references.onclick = () => { hideMenu(); MindMap.showExternalReferences(n); };
+    menu.appendChild(references);
+  }
   if (n._isShadow && n._convertible) {
     const conv = menuAction('Convert to copy', MENU_ICONS.copy);
     conv.onclick = () => { convertShadow(n); hideMenu(); };
@@ -3422,6 +3438,7 @@ function showShareMenu(n, anchor) {
   sub.className = 'menu open action-menu';
   sub.style.minWidth = '140px';
   const items = [
+    { icon: MENU_ICONS.document, label: 'JMM archive', fn: () => MindMap.showJmmExport(n) },
     { icon: MENU_ICONS.document, label: 'Document', fn: () => expandToDocument(n) },
     { icon: MENU_ICONS.pdf, label: 'PDF', fn: () => exportToPdf(n) },
     { icon: MENU_ICONS.mapPdf, label: 'Map PDF', fn: () => exportMapToPdf() },
@@ -6549,8 +6566,7 @@ function normalizeFormulaHtml(html, importedNames) {
     let val = span.dataset.formulaValue;
     if (importedNames || val == null || isEditing) {
       try {
-        const named = importedNames || Object.create(null);
-        if (!importedNames) nodes.forEach(n => { if (n.name) named[n.name] = n; });
+        const named = importedNames || namedFormulaNodes(nodes);
         val = String(evalFormula(formula.slice(1), named));
       } catch (e) { val = formula; }
     }
@@ -6742,8 +6758,7 @@ function wrapInlineFormulas(html) {
       span.className = 'formula-span';
       span.dataset.formula = formula;
       try {
-        const named = {};
-        if (typeof nodes !== 'undefined') nodes.forEach(n => { if (n.name) named[n.name] = n; });
+        const named = namedFormulaNodes(nodes);
         span.textContent = String(evalFormula(formula.slice(1), named));
       } catch (e) {
         span.textContent = formula;
@@ -6777,8 +6792,7 @@ function updateLiveFormulas(editor) {
   if (!editor) return;
   updateInlineFormulaDisplay(editor);
   window._formulaDebug = { called: true, cells: 0, formulas: [], styled: 0, positions: window._formulaPositions.size };
-  const named = {};
-  nodes.forEach(n => { if (n.name) named[n.name] = n; });
+  const named = namedFormulaNodes(nodes);
   const sel = window.getSelection();
   const anchorNode = sel && sel.anchorNode;
   // Try multiple DOM sources
@@ -7839,8 +7853,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
     // Evaluate formulas in the HTML
     const tmp = document.createElement('div');
     tmp.innerHTML = html;
-    const named = {};
-    nodes.forEach(n => { if (n.name) named[n.name] = n; });
+    const named = namedFormulaNodes(nodes);
     // Evaluate formulas in table cells
     tmp.querySelectorAll('td, th').forEach(cell => {
       const text = cell.textContent.trim();
@@ -11192,9 +11205,21 @@ class FormulaAST {
   }
 }
 
+const OMITTED_FORMULA_REFERENCE = Object.freeze({});
+function namedFormulaNodes(nodeList) {
+  const named = Object.create(null);
+  for (const node of nodeList) {
+    for (const reference of node.externalReferences || []) {
+      if (reference.kind === 'formula' && reference.name) named[reference.name] ??= OMITTED_FORMULA_REFERENCE;
+    }
+    if (node.name) named[node.name] = node;
+  }
+  return named;
+}
 function formulaReference(node, named) {
   const key = node.scope || node.name;
   let target = hasOwn(named, key) ? named[key] : undefined;
+  if (target === OMITTED_FORMULA_REFERENCE) throw OMITTED_FORMULA_REFERENCE;
   if (node.scope && target) {
     const pending = [target];
     target = undefined;
@@ -11273,8 +11298,7 @@ function evalAST(node, fns, named) {
 }
 
 function pureEvaluateFormulas(nodeList) {
-  const named = Object.create(null);
-  nodeList.forEach(n => { if (n.name) named[n.name] = n; });
+  const named = namedFormulaNodes(nodeList);
   const results = new Map();
   for (const n of nodeList) {
     const raw = noteText(n.titleHtml ?? n.text ?? '').trim();
@@ -11954,8 +11978,7 @@ function showProgressPopup(n, anchor) {
   }), 0);
 }
 function updateTableFormulas() {
-  const named = {};
-  nodes.forEach(n => { if (n.name) named[n.name] = n; });
+  const named = namedFormulaNodes(nodes);
   nodes.forEach(n => {
     const host = n.el.querySelector('.body-content');
     if (!host || n.el.classList.contains('editing')) return;
@@ -12028,12 +12051,18 @@ content.addEventListener('click', followNoteReference);
 document.addEventListener('click', e => {
   if (e.target.closest('#maxOverlay')) followNoteReference(e);
 });
+document.addEventListener('click', e => {
+  if (e.target.closest('a[data-jmm-document]')) followNoteReference(e);
+}, true);
 function followNoteReference(e) {
   const link = e.target.closest('a[data-node-id], a[data-node-ref], a.page-ref[data-page]');
   if (!link || link.closest('[contenteditable="true"]')) return;
   e.preventDefault();
   e.stopPropagation();
   if (link.classList.contains('page-ref')) jumpToPage(Number(link.dataset.node), Number(link.dataset.page));
+  else if (link.dataset.jmmDocument) MindMap.openExternalReference({
+    documentId: link.dataset.jmmDocument, targetId: Number(link.dataset.nodeId)
+  });
   else panToNode(Number(link.dataset.nodeId ?? link.dataset.nodeRef));
 }
 function jumpToPage(nodeId, pageIndex) {
@@ -12537,8 +12566,7 @@ function updateWikiLinks() {
 // returns a Map of nodeId -> evaluated value. No DOM, no side effects.
 
 function updateNamedNodes() {
-  window._namedNodes = Object.create(null);
-  nodes.forEach(n => { if (n.name) window._namedNodes[n.name] = n; });
+  window._namedNodes = namedFormulaNodes(nodes);
 }
 
 function evaluateFormulas() {
@@ -12639,8 +12667,8 @@ function evalFormula(expr, named) {
     if (typeof result === 'number' && !Number.isFinite(result)) return '#NUM';
     if (Object.getPrototypeOf(result) === null) return JSON.stringify(result);
     return result;
-  } catch {
-    return '#ERR';
+  } catch (error) {
+    return error === OMITTED_FORMULA_REFERENCE ? '#REF!' : '#ERR';
   }
 }
 function updateAllLayers() {
@@ -12841,7 +12869,16 @@ function guardedObserver(name, callback, maxCalls = 50) {
     nativeExport = file;
     return { filename: file.filename, mimeType: file.mimeType, size: file.bytes.byteLength };
   }
-  window.MindMap.prepareNativeJmm = () => stageNativeExport(prepareJmmArchive());
+  let pendingJmmExport = null;
+  window.MindMap.prepareNativeJmm = () => {
+    const archive = pendingJmmExport;
+    pendingJmmExport = null;
+    return stageNativeExport(archive || prepareJmmArchive());
+  };
+  window.MindMap.prepareNativeSharedJmm = () => {
+    if (!pendingJmmExport) throw new Error('No JMM archive is ready to share');
+    return window.MindMap.prepareNativeJmm();
+  };
   window.MindMap.prepareNativeAttachment = (id, inlineId) => stageNativeExport(attachmentFile(findAttachment(nodes.find(n => n.id === id), inlineId)));
   window.MindMap.readNativeExportChunk = offset => {
     if (!nativeExport || !Number.isSafeInteger(offset) || offset < 0 || offset >= nativeExport.bytes.length) return null;
@@ -13042,7 +13079,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   const SCHEMA_VERSION = 2;
   const NOTE_ELEMENTS = new Set(('a b blockquote br caption code col colgroup del div em font h1 h2 h3 h4 h5 h6 hr i img li mark ol p pre s small span strike strong sub sup table tbody td th thead tfoot tr u ul').split(' '));
   const REMOVED_ELEMENTS = new Set(['script', 'style', 'template', 'iframe', 'object', 'embed', 'textarea', 'select', 'noscript']);
-  const NOTE_CLASSES = new Set(['formula-value', 'formula-editing', 'formula-span', 'formula-error', 'has-formula', 'wiki-link', 'wiki-missing', 'page-ref']);
+  const NOTE_CLASSES = new Set(['formula-value', 'formula-editing', 'formula-span', 'formula-error', 'has-formula', 'wiki-link', 'wiki-missing', 'page-ref', 'jmm-reference-stub']);
   const NOTE_STYLES = new Set(('color background-color font-family font-size font-weight font-style text-align text-decoration text-decoration-line text-decoration-style text-decoration-color vertical-align white-space width min-width max-width height min-height max-height table-layout border border-width border-style border-color border-top border-right border-bottom border-left border-collapse border-spacing padding padding-top padding-right padding-bottom padding-left').split(' '));
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const HTML_NS = 'http://www.w3.org/1999/xhtml';
@@ -13137,6 +13174,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
         } else if (name === 'title' || (tag === 'img' && name === 'alt')
           || (tag === 'font' && ['color', 'face', 'size'].includes(name))
           || (['span','td','th','p'].includes(tag) && /^(data-formula(?:-value)?|data-align|data-valign)$/.test(name))
+          || (tag === 'a' && name === 'data-jmm-document' && mapDocumentId(value))
           || (tag === 'a' && /^(data-node-ref|data-node-id|data-node|data-page)$/.test(name) && /^\d+$/.test(value))
           || (/^(colspan|rowspan|span|colwidth|width|height|start)$/.test(name) && /^-?\d+(?:[, ]\d+)*%?$/.test(value))) {
           clean.setAttribute(name, value);
@@ -13322,9 +13360,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     activeJmmId ??= createJmmId();
     rememberJmmLayout();
     const name = currentMapName;
-    const stem = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\.jmm$/i, '').trim().replace(/\.+$/, '');
     return {
-      filename: (stem || 'Untitled') + '.jmm',
+      filename: jmmFilename(name),
       map: {
         schemaVersion: SCHEMA_VERSION,
         documentId: activeJmmId,
@@ -13340,6 +13377,455 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const { filename, map } = snapshotJmmMap();
     return { filename, content: JSON.stringify(map, null, 2) };
   }
+
+  function jmmFilename(name) {
+    const stem = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/\.jmm$/i, '').trim().replace(/\.+$/, '');
+    return (stem || 'Untitled') + '.jmm';
+  }
+
+  const JMM_REFERENCE_LABELS = { shadow: 'Shadow', link: 'Node link', edge: 'Connection', wiki: 'Wiki link', formula: 'Formula' };
+  const JMM_WIKI_REFERENCE = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
+  function sanitizeExternalReference(raw) {
+    if (!isMapRecord(raw) || typeof raw.kind !== 'string' || !hasOwn(JMM_REFERENCE_LABELS, raw.kind)
+        || !Number.isSafeInteger(raw.targetId) || raw.targetId < 0) return null;
+    const reference = {
+      kind: raw.kind, targetId: raw.targetId,
+      title: mapString(raw.title).trim().slice(0, 160) || 'Node ' + raw.targetId
+    };
+    const documentId = mapDocumentId(raw.documentId);
+    if (documentId) {
+      reference.documentId = documentId;
+      reference.mapName = mapString(raw.mapName).trim().slice(0, 160);
+    }
+    if (raw.kind === 'formula' && typeof raw.name === 'string' && /^\w{1,160}$/.test(raw.name)) reference.name = raw.name;
+    return reference;
+  }
+
+  function mapJmmNoteMarkup(record, transform) {
+    record.titleHtml = transform(record.titleHtml, true);
+    record.bodyHtml = transform(record.bodyHtml, false);
+    record.pages?.forEach(page => { page.html = transform(page.html, false); });
+    record.contentElements?.forEach(element => { element.content = transform(element.content, false); });
+  }
+
+  function jmmAnchorTarget(anchor) {
+    if (anchor.dataset.jmmDocument || anchor.classList.contains('page-ref')) return null;
+    const id = anchor.dataset.nodeId ?? anchor.dataset.nodeRef ?? /^#node-(\d+)$/.exec(anchor.getAttribute('href') || '')?.[1];
+    return /^\d+$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : null;
+  }
+
+  function jmmFormulaReferences(formula) {
+    if (!formula?.startsWith('=') || formula.length > 4096) return [];
+    try {
+      const references = [];
+      const pending = [new FormulaAST(formula.slice(1)).parse()];
+      while (pending.length) {
+        const part = pending.pop();
+        if (part.type === 'ref') references.push(part.scope || part.name);
+        for (const value of Object.values(part)) {
+          if (value && typeof value === 'object') pending.push(value);
+        }
+      }
+      return references;
+    } catch {
+      return [];
+    }
+  }
+
+  function jmmNodeReferences(record, byName) {
+    const references = new Map();
+    const add = (kind, targetId, name) => {
+      if (Number.isSafeInteger(targetId) && targetId >= 0) {
+        references.set(JSON.stringify([kind, targetId, name]), { kind, targetId, name });
+      }
+    };
+    add('shadow', record.shadowSourceId);
+    add('link', record.nodeLinkId);
+    record.crossEdges?.forEach(edge => add('edge', edge.to));
+    record.softLinks?.forEach(edge => add('edge', edge.target));
+    Object.keys(record.referenceEdges || {}).forEach(id => add('edge', Number(id)));
+    // A shadow's source is reviewed once. Its borrowed markup is scanned with the source.
+    if (record.shadowSourceId != null) return [...references.values()];
+
+    const scan = (html, title) => {
+      if (!html) return html;
+      const template = document.createElement('template');
+      template.innerHTML = html;
+      const body = template.content;
+      body.querySelectorAll('a').forEach(anchor => add('link', jmmAnchorTarget(anchor)));
+      const formulas = new Set([...body.querySelectorAll('[data-formula]')].map(element => element.dataset.formula));
+      if (title) formulas.add(body.textContent.trim());
+      body.querySelectorAll('td, th').forEach(cell => formulas.add(cell.textContent.trim()));
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const { data, parentElement } = walker.currentNode;
+        if (parentElement?.closest('a, svg, [data-formula]')) continue;
+        for (const [, name] of data.matchAll(JMM_WIKI_REFERENCE)) {
+          if (!/^p\d+$/i.test(name.trim())) add('wiki', byName.get(name.trim())?.id);
+        }
+        for (const [formula] of data.matchAll(INLINE_FORMULA_RE)) formulas.add(formula);
+      }
+      for (const formula of formulas) {
+        for (const name of jmmFormulaReferences(formula)) add('formula', byName.get(name)?.id, name);
+      }
+      return html;
+    };
+    // The records are already sanitized. Scan their text without changing the snapshot.
+    mapJmmNoteMarkup(record, scan);
+    return [...references.values()];
+  }
+
+  function planJmmExport(branch) {
+    const { map } = snapshotJmmMap();
+    const byId = new Map(map.nodes.map(node => [node.id, node]));
+    const byName = new Map(map.nodes.filter(node => node.name).map(node => [node.name, node]));
+    const children = new Map();
+    for (const node of map.nodes) {
+      if (!children.has(node.parentId)) children.set(node.parentId, []);
+      children.get(node.parentId).push(node.id);
+    }
+    const wholeMap = branch === nodes[0];
+    if (!byId.has(branch.id)) throw new Error('This branch is no longer available.');
+    function includeBranch(included, id) {
+      const pending = [id];
+      while (pending.length) {
+        const next = pending.pop();
+        if (included.has(next)) continue;
+        included.add(next);
+        const childIds = children.get(next) || [];
+        for (let i = childIds.length - 1; i >= 0; i--) pending.push(childIds[i]);
+      }
+    }
+    const original = new Set(wholeMap ? byId.keys() : []);
+    if (!wholeMap) includeBranch(original, branch.id);
+    const lookup = new Map();
+    function referencesOf(id) {
+      if (!lookup.has(id)) lookup.set(id, jmmNodeReferences(byId.get(id), byName));
+      return lookup.get(id);
+    }
+    const decisions = new Map();
+    const documentId = wholeMap ? map.documentId : createJmmId();
+    const name = wholeMap ? map.name : (byId.get(branch.id).text.trim().slice(0, 160) || 'Untitled branch');
+    const layout = {
+      branchLayout: branchLayoutFor(branch),
+      branchEdgeStyle: inheritedBranchSetting(branch, 'branchEdgeStyle', 'plain'),
+      branchFont: inheritedBranchSetting(branch, 'branchFont', undefined)
+    };
+    const font = autoTitleFontFor(branch);
+    if (font) layout.branchFont = { ...layout.branchFont, startSize: font.size };
+
+    function review(bulk) {
+      const included = new Set(original);
+      const copyRoots = new Set();
+      for (const id of included) {
+        for (const { targetId } of referencesOf(id)) {
+          if (included.has(targetId)) continue;
+          const available = byId.has(targetId);
+          if (bulk) decisions.set(targetId, available ? bulk : 'ignore');
+          if (available && decisions.get(targetId) === 'copy') {
+            copyRoots.add(targetId);
+            includeBranch(included, targetId);
+          }
+        }
+      }
+      const targets = new Map();
+      for (const id of included) {
+        for (const { kind, targetId } of referencesOf(id)) {
+          if (original.has(targetId) || (included.has(targetId) && !original.has(id) && !copyRoots.has(targetId))) continue;
+          if (!targets.has(targetId)) targets.set(targetId, { id: targetId, sources: new Set(), kinds: new Set() });
+          const target = targets.get(targetId);
+          target.sources.add(byId.get(id).text.trim().slice(0, 100) || 'Untitled node');
+          target.kinds.add(JMM_REFERENCE_LABELS[kind]);
+        }
+      }
+      return { included, copyRoots, targets: [...targets.values()] };
+    }
+
+    function externalReference(reference) {
+      const target = byId.get(reference.targetId);
+      return sanitizeExternalReference({
+        ...reference, title: target?.text,
+        documentId: decisions.get(reference.targetId) === 'link' ? map.documentId : null,
+        mapName: map.name
+      });
+    }
+
+    function referenceMarkup(doc, reference) {
+      const element = doc.createElement(reference.documentId ? 'a' : 'span');
+      if (reference.documentId) {
+        element.dataset.jmmDocument = reference.documentId;
+        element.dataset.nodeId = reference.targetId;
+        element.href = '#jmm-' + reference.documentId + '-' + reference.targetId;
+        element.title = 'Open in ' + (reference.mapName || 'the owning map');
+      } else {
+        element.className = 'jmm-reference-stub';
+        element.title = 'Source omitted from this archive';
+      }
+      return element;
+    }
+
+    function resolveMarkup(html, excluded) {
+      if (!html) return html;
+      const template = document.createElement('template');
+      template.innerHTML = html;
+      for (const anchor of template.content.querySelectorAll('a')) {
+        const reference = excluded.get(jmmAnchorTarget(anchor));
+        if (!reference) continue;
+        const replacement = referenceMarkup(anchor.ownerDocument, reference);
+        if (anchor.hasAttribute('style')) replacement.setAttribute('style', anchor.getAttribute('style'));
+        replacement.append(...anchor.childNodes);
+        anchor.replaceWith(replacement);
+      }
+      return renderNoteReferences(template.innerHTML, JMM_WIKI_REFERENCE, (doc, [raw, lookup, label]) => {
+        if (/^p\d+$/i.test(lookup.trim())) return doc.createTextNode(raw);
+        const reference = excluded.get(byName.get(lookup.trim())?.id);
+        if (!reference) return doc.createTextNode(raw);
+        const replacement = referenceMarkup(doc, reference);
+        replacement.textContent = label || lookup;
+        return replacement;
+      });
+    }
+
+    function build({ included }) {
+      const records = new Map();
+      // Preserve the selected branch's root and order. Additional copies retain their IDs so local references still resolve.
+      const order = [...original, ...map.nodes.map(node => node.id).filter(id => included.has(id) && !original.has(id))];
+      for (const id of order) {
+        const record = structuredClone(byId.get(id));
+        if (id === branch.id && !wholeMap) {
+          Object.assign(record, layout);
+          record.parentId = null;
+          delete record.parentEdge;
+        } else if (!included.has(record.parentId)) {
+          record.parentId = null;
+          delete record.parentEdge;
+        }
+        if (!wholeMap) {
+          const parent = records.get(record.parentId);
+          record.inBody = !!(parent && record.inBody && (record.isNestedMapRoot || parent.inBody));
+          if (!parent) record.isNestedMapRoot = false;
+        }
+        const external = referencesOf(id).filter(ref => !included.has(ref.targetId)).map(externalReference);
+        if (external.length) {
+          record.externalReferences = [...record.externalReferences || [], ...external];
+          const excluded = new Map(external.map(ref => [ref.targetId, ref]));
+          if (excluded.has(record.shadowSourceId)) {
+            const reference = excluded.get(record.shadowSourceId);
+            const link = referenceMarkup(document, reference);
+            link.textContent = reference.title;
+            record.titleHtml = escapeHtml(record.text || reference.title);
+            record.bodyHtml = '<p>Source ' + link.outerHTML + '</p>';
+            record.bodyType = 'richtext';
+            record.type = 'normal';
+            record.titleHidden = false;
+            for (const key of ['shadowSourceId', 'convertibleShadow', 'attachment', 'inlineAttachments', 'imageCrop',
+              'pages', 'contentElements', 'boardInk', 'background', 'cloud', 'tableSchema', 'tableRows', 'query', 'shadowView']) delete record[key];
+          }
+          if (excluded.has(record.nodeLinkId)) delete record.nodeLinkId;
+          record.crossEdges = record.crossEdges?.filter(edge => included.has(edge.to));
+          record.softLinks = record.softLinks?.filter(edge => included.has(edge.target));
+          if (record.referenceEdges) {
+            record.referenceEdges = Object.fromEntries(Object.entries(record.referenceEdges).filter(([id]) => included.has(Number(id))));
+          }
+          const missingNames = new Set(external.filter(ref => ref.kind === 'formula').map(ref => ref.name));
+          mapJmmNoteMarkup(record, html => {
+            const resolved = resolveMarkup(html, excluded);
+            if (!missingNames.size || !resolved.includes('data-formula')) return resolved;
+            const template = document.createElement('template');
+            template.innerHTML = resolved;
+            for (const value of template.content.querySelectorAll('[data-formula]')) {
+              if (jmmFormulaReferences(value.dataset.formula).some(name => missingNames.has(name))) {
+                value.textContent = '#REF!';
+                if (value.hasAttribute('data-formula-value')) value.dataset.formulaValue = '#REF!';
+              }
+            }
+            return template.innerHTML;
+          });
+          record.text = noteText(record.titleHtml);
+        }
+        records.set(id, record);
+      }
+      return {
+        filename: jmmFilename(name),
+        map: { ...map, name, documentId, nodes: [...records.values()], mapInk: wholeMap ? map.mapInk : [] }
+      };
+    }
+    return { name, byId, decisions, review, build };
+  }
+
+  let nativeJmmShare = false;
+  function makeJmmDialog(id, title) {
+    document.getElementById(id)?.close();
+    const dialog = document.createElement('dialog');
+    dialog.id = id;
+    dialog.className = 'jmm-export-dialog';
+    const heading = document.createElement('h2');
+    heading.textContent = title;
+    heading.id = id + 'Title';
+    const header = document.createElement('header');
+    header.appendChild(heading);
+    const section = document.createElement('section');
+    const footer = document.createElement('footer');
+    dialog.append(header, section, footer);
+    dialog.setAttribute('aria-labelledby', heading.id);
+    dialog.addEventListener('keydown', event => event.stopPropagation());
+    dialog.onclose = () => dialog.remove();
+    document.body.appendChild(dialog);
+    return { dialog, header, section, footer };
+  }
+  function jmmDialogButton(parent, label, action) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.onclick = action;
+    parent.appendChild(button);
+    return button;
+  }
+
+  async function deliverJmmExport(source, share) {
+    const file = prepareJmmArchive(source);
+    if (useNativeJmmSave) {
+      pendingJmmExport = file;
+      location.href = share ? 'mindnote:share-jmm' : 'mindnote:save-jmm';
+    } else if (share) {
+      const data = { files: [new File([file.bytes], file.filename, { type: file.mimeType })] };
+      if (!navigator.canShare?.(data)) throw new Error('File sharing is unavailable here. Use Save JMM to download the archive.');
+      await navigator.share(data);
+    } else {
+      downloadBlob(file.bytes, file.filename, file.mimeType);
+    }
+  }
+
+  window.MindMap.showJmmExport = branch => {
+    try {
+      const exportPlan = planJmmExport(branch);
+      const { dialog, header, section, footer } = makeJmmDialog('jmmExport', 'Export JMM archive');
+      const title = document.createElement('p');
+      title.textContent = exportPlan.name;
+      header.appendChild(title);
+      section.innerHTML = `
+        <p>Choose what to do with references outside this branch.</p>
+        <p>Ignore leaves a stub. Link opens the owning map from My maps. Copy includes the referenced branch and its attachments.</p>
+        <label>Apply to all
+          <select><option value="">Choose an option</option><option value="ignore">Ignore</option>
+            <option value="link">Link</option><option value="copy">Copy</option></select>
+        </label>
+        <ul></ul>`;
+      const all = section.querySelector('select');
+      const rows = section.querySelector('ul');
+      const status = document.createElement('p');
+      status.setAttribute('role', 'status');
+      header.appendChild(status);
+      const error = document.createElement('p');
+      error.setAttribute('role', 'alert');
+      header.appendChild(error);
+      let current;
+      let busy = false;
+      const cancel = jmmDialogButton(footer, 'Cancel', () => dialog.close());
+      const save = jmmDialogButton(footer, 'Save JMM', () => finish(false));
+      const canShare = useNativeJmmSave ? nativeJmmShare :
+        navigator.canShare?.({ files: [new File(['JMM'], 'map.jmm', { type: JMM_MIME })] });
+      const share = canShare ? jmmDialogButton(footer, 'Share JMM', () => finish(true)) : null;
+      dialog.oncancel = event => { if (busy) event.preventDefault(); };
+
+      function refresh(bulk, focusId) {
+        current = exportPlan.review(bulk);
+        rows.replaceChildren();
+        section.hidden = !current.targets.length;
+        status.textContent = current.included.size + (current.included.size === 1 ? ' node in the archive' : ' nodes in the archive');
+        for (const target of current.targets) {
+          const item = document.createElement('li');
+          const label = document.createElement('label');
+          const targetNode = exportPlan.byId.get(target.id);
+          const name = targetNode?.text.trim().slice(0, 160) || 'Node ' + target.id;
+          label.textContent = name;
+          label.htmlFor = 'jmmReference-' + target.id;
+          const details = document.createElement('small');
+          details.textContent = [...target.kinds].join(', ') + ' from ' + [...target.sources].join(', ');
+          const choice = document.createElement('select');
+          choice.id = label.htmlFor;
+          choice.add(new Option('Choose an option', ''));
+          choice.add(new Option('Ignore', 'ignore'));
+          if (targetNode) {
+            choice.add(new Option('Link', 'link'));
+            choice.add(new Option('Copy', 'copy'));
+          }
+          if (current.included.has(target.id) && !current.copyRoots.has(target.id)) {
+            choice.add(new Option('Included with copied branch', 'included'));
+            choice.value = 'included';
+            choice.disabled = true;
+          } else {
+            choice.value = exportPlan.decisions.get(target.id) || '';
+          }
+          choice.onchange = () => {
+            exportPlan.decisions.set(target.id, choice.value);
+            refresh(null, target.id);
+          };
+          item.append(label, details, choice);
+          rows.appendChild(item);
+        }
+        const unresolved = current.targets.some(target =>
+          !current.included.has(target.id) && !exportPlan.decisions.get(target.id));
+        save.disabled = busy || unresolved;
+        if (share) share.disabled = save.disabled;
+        if (focusId !== undefined) document.getElementById('jmmReference-' + focusId)?.focus();
+      }
+      all.onchange = () => {
+        if (all.value) refresh(all.value);
+        all.value = '';
+      };
+      async function finish(sharing) {
+        if (busy || save.disabled) return;
+        busy = true;
+        dialog.setAttribute('aria-busy', 'true');
+        cancel.disabled = save.disabled = section.inert = true;
+        if (share) share.disabled = true;
+        error.textContent = '';
+        try {
+          await deliverJmmExport(exportPlan.build(current), sharing);
+          dialog.close();
+        } catch (failure) {
+          if (failure.name !== 'AbortError') error.textContent = failure.message || 'Could not export the archive.';
+        } finally {
+          busy = false;
+          dialog.removeAttribute('aria-busy');
+          cancel.disabled = section.inert = false;
+          if (dialog.open) refresh();
+        }
+      }
+      refresh();
+      dialog.showModal();
+    } catch (error) {
+      alert(error.message || 'Could not prepare the JMM export.');
+    }
+  };
+
+  window.MindMap.showExternalReferences = node => {
+    const { dialog, section, footer } = makeJmmDialog('jmmReferences', 'References');
+    const list = document.createElement('ul');
+    const displayed = new Set();
+    for (const reference of node.externalReferences || []) {
+      const key = JSON.stringify([reference.documentId, reference.targetId]);
+      if (displayed.has(key)) continue;
+      displayed.add(key);
+      const item = document.createElement('li');
+      const label = document.createElement('strong');
+      label.textContent = reference.title;
+      item.appendChild(label);
+      if (reference.documentId) {
+        jmmDialogButton(item, 'Open in ' + (reference.mapName || 'owning map'), () =>
+          MindMap.openExternalReference(reference).then(opened => { if (opened) dialog.close(); }));
+      } else {
+        const stub = document.createElement('span');
+        stub.textContent = 'Source omitted from this archive';
+        item.appendChild(stub);
+      }
+      list.appendChild(item);
+    }
+    section.appendChild(list);
+    jmmDialogButton(footer, 'Close', () => dialog.close());
+    dialog.showModal();
+  };
 
   function jmmBase64(bytes) {
     let text = '';
@@ -13470,6 +13956,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   }
 
   function saveJmm() {
+    pendingJmmExport = null;
     if (useNativeJmmSave) {
       location.href = 'mindnote:save-jmm';
       return;
@@ -14108,6 +14595,10 @@ function guardedObserver(name, callback, maxCalls = 50) {
     for (const key of ['mapLink', 'shadowSourceId', 'nodeLinkId']) {
       if (raw[key] != null) node[key] = mapNumber(raw[key]);
     }
+    if (Array.isArray(raw.externalReferences)) {
+      const references = raw.externalReferences.map(sanitizeExternalReference).filter(Boolean);
+      if (references.length) node.externalReferences = references;
+    }
     if (Number.isFinite(raw._progress ?? raw.progress)) node.progress = raw._progress ?? raw.progress;
     if (['richtext', 'canvas', 'document', 'pdf', 'query', 'attachment'].includes(raw.bodyType)) node.bodyType = raw.bodyType;
     const attachment = sanitizeAttachment(raw.attachment);
@@ -14350,8 +14841,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     for (const node of [...nodes].sort((a, b) => nodeDepth(a) - nodeDepth(b))) {
       if (node.parent) node.side ??= node.parent.side || 'right';
     }
-    const named = Object.create(null);
-    nodes.forEach(n => { if (n.name) named[n.name] = n; });
+    const named = namedFormulaNodes(nodes);
     const updateInlineValues = html => html.includes('formula') ? normalizeFormulaHtml(html, named) : html;
     for (const record of map.nodes) {
       const n = nodeMap.get(record.id);
@@ -14518,8 +15008,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
     clipboardRequest = null;
     resolve?.(text);
   };
-  window.MindMap.enableNativeMapLibrary = (id, session, supportsClipboard = false) => {
+  window.MindMap.enableNativeMapLibrary = (id, session, supportsClipboard = false, supportsJmmShare = false) => {
     nativeLibraryEnabled = true;
+    nativeJmmShare = supportsJmmShare;
     libraryActive = mapDocumentId(id);
     librarySession = mapDocumentId(session);
     if (supportsClipboard) MindMap.readNativeClipboard = () => new Promise(resolve => {
@@ -14613,6 +15104,31 @@ function guardedObserver(name, callback, maxCalls = 50) {
     librarySaved = { id, data: JSON.stringify(snapshotJmmMap({ finishEditing: false }).map) };
     MindMap.markRecoveryChanged();
   }
+  window.MindMap.openExternalReference = reference => queueLibraryOperation(async () => {
+    const id = mapDocumentId(reference.documentId);
+    if (!id) return false;
+    try {
+      if (activeJmmId !== id) {
+        const { maps } = await mapLibraryStorage('list');
+        if (!maps.some(map => map.id === id)) {
+          throw new Error('Import the owning map in My maps to open this reference. Map UUID ' + id);
+        }
+        const { bytes, layout } = await mapLibraryStorage('read', { id });
+        const map = decodeJmmBytes(bytes);
+        if (mapDocumentId(map.documentId) !== id) throw new Error('Invalid library map');
+        if (!map.nodes.some(node => Number(node.id) === reference.targetId)) throw new Error('The source node is missing from the owning map.');
+        await keepCurrentLibraryMap();
+        await switchLibraryMap(map, layout);
+      }
+      const target = nodes.find(node => node.id === reference.targetId);
+      if (!target) throw new Error('The source node is missing from the owning map.');
+      goToShadowSource(target);
+      return true;
+    } catch (error) {
+      alert(error.message || 'Could not open the source reference.');
+      return false;
+    }
+  });
   async function archiveLibraryImport(source, filename, layout) {
     const map = sanitizeMap(source);
     const id = map.documentId || createJmmId();
@@ -14895,6 +15411,11 @@ function guardedObserver(name, callback, maxCalls = 50) {
     backHeld = false;
     if (libraryDialog.open) {
       if (!libraryBusy) libraryDialog.close();
+      return;
+    }
+    const jmmDialog = document.querySelector('.jmm-export-dialog[open]');
+    if (jmmDialog) {
+      if (!jmmDialog.hasAttribute('aria-busy')) jmmDialog.close();
       return;
     }
     const dialog = document.querySelector('#colorEditor[open]') || document.querySelector('#colorPickerMenu[open]')

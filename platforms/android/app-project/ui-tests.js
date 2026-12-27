@@ -2881,6 +2881,184 @@ async function run() {
     }
   });
 
+  test('sharing a JMM branch resolves outside references and reopens the archive', async () => {
+    const preview = await browser.newPage({ viewport: { width: 960, height: 780 }, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      const sourceId = 'ccde6a10-2db2-4fd4-9324-083a46e6021c';
+      const pdf = Buffer.from('%PDF-1.4\n% Branch export fixture\n%%EOF');
+      const input = {
+        schemaVersion: 2, documentId: sourceId, name: 'Owning map',
+        nodes: [
+          { id: 8700, titleHtml: 'Owning root' },
+          { id: 8701, parentId: 8700, titleHtml: '<strong>Share branch</strong>',
+            bodyHtml: '<p>Read <a href="#node-8711" data-node-id="8711">source note</a> and [[omit|omitted note]].</p>' },
+          { id: 8702, parentId: 8701, titleHtml: 'PDF projection', shadowSourceId: 8710, bodyType: 'attachment',
+            bodyHtml: '<p>Source text</p>' },
+          { id: 8703, parentId: 8701, titleHtml: '=SUM($outside,2)', crossEdges: [{ to: 8702, appearance: { label: 'Internal edge' } }] },
+          { id: 8704, parentId: 8701, titleHtml: 'Omitted projection', shadowSourceId: 8712, bodyHtml: '<p>Outside content</p>' },
+          { id: 8710, parentId: 8700, titleHtml: 'Project PDF', bodyType: 'attachment',
+            attachment: { name: 'Project.pdf', mimeType: 'application/pdf', content: pdf.toString('base64') } },
+          { id: 8711, parentId: 8700, titleHtml: '42', name: 'outside', bodyHtml: '<p>Owning note content</p>' },
+          { id: 8712, parentId: 8700, titleHtml: 'Omit this content', name: 'omit', bodyHtml: '<p>Do not include me</p>' }
+        ]
+      };
+      const importFile = async (name, buffer) => {
+        const picker = preview.waitForEvent('filechooser');
+        await preview.locator('#tbBack').click();
+        await preview.getByRole('button', { name: 'Import JMM', exact: true }).click();
+        await (await picker).setFiles({ name, buffer, mimeType: 'application/vnd.mindmap.jmm' });
+        await preview.getByRole('dialog', { name: 'My maps' }).waitFor({ state: 'hidden' });
+      };
+      await importFile('Owning map.jmm', Buffer.from(JSON.stringify(input)));
+      await preview.evaluate(() => selectAndPan(nodes.find(node => node.id === 8701)));
+      await preview.waitForFunction(() => selected && !selected._justSelected);
+      await preview.locator('.node.selected > .titlebar > .dots').click();
+      await preview.getByRole('button', { name: 'Share', exact: true }).click();
+      await preview.getByRole('button', { name: 'JMM archive', exact: true }).click();
+      const dialog = preview.getByRole('dialog', { name: 'Export JMM archive' });
+      const save = dialog.getByRole('button', { name: 'Save JMM', exact: true });
+      assert.equal(await save.isDisabled(), true);
+      await dialog.getByLabel('Apply to all').selectOption('ignore');
+      assert.equal(await dialog.getByLabel('Omit this content', { exact: true }).inputValue(), 'ignore');
+      await dialog.getByLabel('Project PDF', { exact: true }).selectOption('copy');
+      await dialog.getByLabel('42', { exact: true }).selectOption('link');
+      const downloadEvent = preview.waitForEvent('download');
+      await save.click();
+      const download = await downloadEvent;
+      assert.equal(download.suggestedFilename(), 'Share branch.jmm');
+      const bytes = await readFile(await download.path());
+      const archive = await preview.evaluate(bytes => {
+        const files = fflate.unzipSync(Uint8Array.from(bytes));
+        const map = JSON.parse(fflate.strFromU8(files['map.json']));
+        const pdfAsset = Object.keys(map.assets).find(path => map.assets[path] === 'application/pdf');
+        return { map, pdf: [...files[pdfAsset]] };
+      }, [...bytes]);
+      assert.notEqual(archive.map.documentId, sourceId);
+      assert.deepEqual(archive.map.nodes.map(node => node.id), [8701, 8702, 8703, 8704, 8710]);
+      assert.equal(archive.map.nodes[0].parentId, null);
+      assert.equal(archive.map.nodes[1].shadowSourceId, 8710);
+      assert.equal(archive.map.nodes[2].crossEdges[0].appearance.label, 'Internal edge');
+      assert.equal(archive.map.nodes[3].shadowSourceId, undefined);
+      assert.equal(archive.map.nodes[3].externalReferences[0].documentId, undefined);
+      assert.doesNotMatch(archive.map.nodes[3].bodyHtml, /Outside content/);
+      assert.deepEqual(archive.pdf, [...pdf]);
+      assert.equal(await preview.evaluate(() => nodes.length), 8);
+
+      await importFile(download.suggestedFilename(), bytes);
+      assert.equal(await preview.evaluate(() => nodes[0].id), 8701);
+      assert.equal(await preview.evaluate(() => nodes.find(node => node.id === 8703)._formulaValue), '#REF!');
+      assert.deepEqual(await preview.evaluate(() => {
+        const shadow = nodes.find(node => node.id === 8702);
+        return [shadow._source.attachment.name, shadow._source.attachment.mimeType];
+      }), ['Project.pdf', 'application/pdf']);
+      await preview.evaluate(() => {
+        const root = nodes[0];
+        root.setRolled(false, { animate: false });
+        selectAndPan(root);
+      });
+      const link = preview.locator('a[data-jmm-document]').getByText('source note', { exact: true });
+      assert.equal(await preview.locator('a[data-jmm-document]').getAttribute('data-jmm-document'), sourceId);
+      await link.click();
+      await preview.waitForFunction(() => nodes[0].id === 8700 && selected?.id === 8711);
+      assert.equal(await preview.evaluate(() => nodes.find(node => node.id === 8710).attachment.name), 'Project.pdf');
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('copying a referenced JMM branch reviews its own outside references', async () => {
+    const preview = await browser.newPage({ viewport: { width: 850, height: 690 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Dependencies', nodes: [
+          { id: 8730, titleHtml: 'Root' },
+          { id: 8731, parentId: 8730, titleHtml: 'Export this', nodeLinkId: 8732 },
+          { id: 8732, parentId: 8730, titleHtml: 'First dependency' },
+          { id: 8733, parentId: 8732, titleHtml: 'Nested dependency', nodeLinkId: 8734 },
+          { id: 8734, parentId: 8730, titleHtml: 'Second dependency', nodeLinkId: 8732 }
+        ] });
+        MindMap.showJmmExport(nodes[1]);
+      });
+      const dialog = preview.getByRole('dialog', { name: 'Export JMM archive' });
+      const save = dialog.getByRole('button', { name: 'Save JMM', exact: true });
+      await dialog.getByLabel('First dependency', { exact: true }).selectOption('copy');
+      assert.equal(await save.isDisabled(), true);
+      await dialog.getByLabel('Second dependency', { exact: true }).waitFor();
+      await dialog.getByLabel('Apply to all').selectOption('copy');
+      const download = preview.waitForEvent('download');
+      await save.click();
+      const bytes = await readFile(await (await download).path());
+      const output = await preview.evaluate(bytes => {
+        const entries = fflate.unzipSync(Uint8Array.from(bytes));
+        return JSON.parse(fflate.strFromU8(entries['map.json'])).nodes;
+      }, [...bytes]);
+      assert.deepEqual(output.map(node => [node.id, node.parentId, node.nodeLinkId]), [
+        [8731, null, 8732], [8732, null, undefined], [8733, 8732, 8734], [8734, null, 8732]
+      ]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('the Android JMM export bridge stages the chosen branch and keeps full-map export available', async () => {
+    const preview = await browser.newPage({ viewport: { width: 393, height: 740 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.route(MAP_URL, async route => {
+        const response = await route.fetch();
+        const html = (await response.text())
+          .replace("location.protocol === 'file:' && location.pathname === ANDROID_ASSET", 'true')
+          .replace("location.href = share ? 'mindnote:share-jmm' : 'mindnote:save-jmm';", "window.jmmExportCommand = share ? 'share-jmm' : 'save-jmm';");
+        await route.fulfill({ response, body: html });
+      });
+      await preview.goto(MAP_URL);
+      const owningId = '26691764-b0d1-4369-96ee-d428d672aa90';
+      await preview.evaluate(id => {
+        loadJsonData({ schemaVersion: 2, documentId: id, name: 'Main map', nodes: [
+          { id: 8740, titleHtml: 'Root' },
+          { id: 8741, parentId: 8740, titleHtml: 'Nested share', inBody: true, isNestedMapRoot: true },
+          { id: 8742, parentId: 8741, titleHtml: 'Nested child', inBody: true },
+          { id: 8743, titleHtml: 'Floating root' }
+        ] });
+        MindMap.enableNativeMapLibrary(null, null, true, true);
+        MindMap.showJmmExport(nodes[1]);
+      }, owningId);
+      const dialog = preview.getByRole('dialog', { name: 'Export JMM archive' });
+      await dialog.getByRole('button', { name: 'Share JMM', exact: true }).tap();
+      const exported = await preview.evaluate(() => {
+        const payload = MindMap.prepareNativeSharedJmm();
+        const bytes = Uint8Array.from(atob(MindMap.readNativeExportChunk(0)), ch => ch.charCodeAt(0));
+        MindMap.clearNativeExport();
+        return { payload, map: JSON.parse(fflate.strFromU8(fflate.unzipSync(bytes)['map.json'])),
+          command: window.jmmExportCommand };
+      });
+      assert.equal(exported.command, 'share-jmm');
+      assert.equal(exported.payload.filename, 'Nested share.jmm');
+      assert.equal(exported.payload.mimeType, 'application/vnd.mindmap.jmm');
+      assert.notEqual(exported.map.documentId, owningId);
+      assert.deepEqual(exported.map.nodes.map(node => [node.id, node.parentId, node.inBody]), [
+        [8741, null, false], [8742, 8741, false]
+      ]);
+
+      await preview.evaluate(() => MindMap.showJmmExport(nodes[0]));
+      await dialog.getByRole('button', { name: 'Save JMM', exact: true }).tap();
+      const full = await preview.evaluate(() => {
+        const payload = MindMap.prepareNativeJmm();
+        const bytes = Uint8Array.from(atob(MindMap.readNativeExportChunk(0)), ch => ch.charCodeAt(0));
+        MindMap.clearNativeExport();
+        return { payload, map: JSON.parse(fflate.strFromU8(fflate.unzipSync(bytes)['map.json'])),
+          command: window.jmmExportCommand };
+      });
+      assert.equal(full.command, 'save-jmm');
+      assert.equal(full.payload.filename, 'Main map.jmm');
+      assert.equal(full.map.documentId, owningId);
+      assert.deepEqual(full.map.nodes.map(node => node.id), [8740, 8741, 8742, 8743]);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('JMM archive embeds image bytes and document attachments and reopens from the picker', async () => {
     const preview = await browser.newPage();
     preview.setDefaultTimeout(7000);
