@@ -47,3 +47,18 @@ Attachments use the existing JMM asset storage and Android document picker. The 
 - [x] Keep manual points relative to the endpoint nodes during reflow. Route automatic edges around unrelated nodes where possible, allowing crossings between edges.
 
 Edge labels and styles are map data. Manual control points are stored relative to the connection endpoints. Automatic routing looks for a path around nearby node frames when a direct route is blocked.
+
+## Annotation selection and shapes
+
+- [ ] Give rectangle and freehand annotation selection a shared choice between whole objects and the ink covered by the selection. Hit-test the visible ink, including stroke width and erased regions. The selectable set consists of annotations on the current editing surface.
+- [ ] A selected annotation shape supports moving, resizing, rotating, editing its style and shape parameters, and deleting it. Preserve the original geometry on cancel and make edits undoable.
+- [x] Use one Shapes button for drawing. The initial picker includes Rectangle, Circle, Ellipse, Triangle, Diamond, Line, and Arrow. Reversing the drawing drag updates the shape before release.
+- [ ] Extend the picker with trapezoids, hexagons, pies, stars, outlined and filled block arrows, speech bubbles, and speech clouds. Add user-drawn outlines with straight or spline segments and editable control points.
+- [ ] For text-bearing shapes, reuse the floating node and TipTap body. Use the shape outline as the node frame, with a text area sized to fit the interior. The resulting object follows the existing node placement, editing, and selection rules.
+
+## Formula-driven dimensions and 3D modeling
+
+- [ ] Support literal or formula-driven dimensions for objects. Reuse named fields and the formula evaluator. Recompute dimensions when a dependency changes, validate the result, and preserve the expression and the last valid size for recovery.
+- [ ] Add a Canvas workspace for editable 3D spheres, cones, cylinders, boxes, and pyramids. Give each object independent scale and rotation controls on X, Y, and Z. Store the geometry, dimensions, and operations with the JMM. Keep camera and viewport preferences in the client layout.
+- [ ] Sketch closed 2D profiles on a work plane or a planar face. Support additive extrusion, subtractive extrusion, and union, difference, and intersection of solids. Keep sketches and operation parameters available for editing and formula references.
+- [ ] Use STL for mesh exchange. Preserve editable primitives, formulas, transforms, sketches, and operations in the JMM alongside any imported mesh assets.

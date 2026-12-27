@@ -736,8 +736,9 @@ async function run() {
         openTiptapEditor(nodes[0], 'body');
       });
       await preview.locator('#editAnnotate').tap();
-      const arrow = preview.locator('#tbArrow');
-      await arrow.tap();
+      const shapes = preview.locator('#tbShapes');
+      await shapes.tap();
+      await preview.getByRole('group', { name: 'Drawing shapes' }).getByRole('button', { name: 'Arrow', exact: true }).tap();
       const settings = preview.getByRole('group', { name: 'Arrow settings' });
       const width = settings.getByRole('slider', { name: 'Thickness' });
       const opacity = settings.getByRole('slider', { name: 'Opacity' });
@@ -771,7 +772,7 @@ async function run() {
         assert.equal(await button.getAttribute('aria-pressed'), 'true');
         assert.notEqual(await snapshot(), before, `${groupName} updates the live preview`);
       }
-      await arrow.tap();
+      await shapes.tap();
       const bounds = await preview.locator('#inkOverlay').boundingBox();
       await preview.mouse.move(bounds.x + 25, bounds.y + 85);
       await preview.mouse.down();
@@ -1211,7 +1212,7 @@ async function run() {
     }
   });
 
-  test('toolbar rectangles, circles and diamonds follow the finger when the drawing drag reverses', async () => {
+  test('shapes picker tools follow the finger when the drawing drag reverses', async () => {
     const preview = await browser.newPage({ viewport: { width: 520, height: 780 }, isMobile: true, hasTouch: true });
     try {
       await preview.goto(MAP_URL);
@@ -1231,10 +1232,13 @@ async function run() {
         return { shape: stroke.shape, bounds: strokeBounds(stroke) };
       });
       const final = [];
-      for (const [button, shape, x, y] of [
-        ['#tbRect', 'rect', 105, 105], ['#tbCircle', 'circle', 230, 150], ['#tbDiamond', 'diamond', 135, 190]
+      const picker = preview.getByRole('group', { name: 'Drawing shapes' });
+      for (const [name, shape, x, y] of [
+        ['Rectangle', 'rect', 105, 105], ['Ellipse', 'circle', 230, 150], ['Diamond', 'diamond', 135, 190],
+        ['Triangle', 'triangle', 200, 110], ['Circle', 'circle', 150, 200]
       ]) {
-        await preview.locator(button).tap();
+        await preview.getByRole('button', { name: 'Shapes', exact: true }).tap();
+        await picker.getByRole('button', { name, exact: true }).tap();
         await send('touchStart', x, y);
         const { bounds: anchor } = await read();
         await send('touchMove', x + 90, y + 75);
@@ -1245,11 +1249,11 @@ async function run() {
         await send('touchMove', x + 30, y + 20);
         const smaller = await read();
         assert.ok(Math.abs(smaller.bounds.maxX - anchor.minX - 30) < 1, `${shape} should shrink as the horizontal drag reverses`);
-        assert.ok(Math.abs(smaller.bounds.maxY - anchor.minY - 20) < 1, `${shape} should shrink as the vertical drag reverses`);
+        assert.ok(Math.abs(smaller.bounds.maxY - anchor.minY - (name === 'Circle' ? 30 : 20)) < 1, `${shape} should shrink as the vertical drag reverses`);
         await send('touchMove', x - 35, y - 28);
         const flipped = await read();
         assert.ok(Math.abs(flipped.bounds.minX - anchor.minX + 35) < 1);
-        assert.ok(Math.abs(flipped.bounds.minY - anchor.minY + 28) < 1);
+        assert.ok(Math.abs(flipped.bounds.minY - anchor.minY + (name === 'Circle' ? 35 : 28)) < 1);
         assert.deepEqual([flipped.bounds.maxX, flipped.bounds.maxY], [anchor.minX, anchor.minY]);
         await send('touchEnd');
         assert.deepEqual(await read(), flipped);
