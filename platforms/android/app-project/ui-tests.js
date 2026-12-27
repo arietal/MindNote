@@ -3997,6 +3997,122 @@ async function run() {
     }
   });
 
+  test('PDF annotations follow the page and survive JMM export and reopening', async () => {
+    const preview = await browser.newPage({ viewport: { width: 820, height: 740 } });
+    preview.setDefaultTimeout(10000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const inkCommands = '0 0 0 rg 60 520 240 130 re f\n';
+      const pdfObjects = [
+        '<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R >>',
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] /Contents 5 0 R >>',
+        `<< /Length ${inkCommands.length} >>\nstream\n${inkCommands}endstream`
+      ];
+      let pdfText = '%PDF-1.4\n';
+      const offsets = ['0000000000 65535 f \n'];
+      pdfObjects.forEach((object, index) => {
+        offsets.push(String(pdfText.length).padStart(10, '0') + ' 00000 n \n');
+        pdfText += `${index + 1} 0 obj\n${object}\nendobj\n`;
+      });
+      const xref = pdfText.length;
+      pdfText += `xref\n0 ${offsets.length}\n${offsets.join('')}trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+      const pdf = Buffer.from(pdfText);
+      await preview.evaluate(content => {
+        loadJsonData({ schemaVersion: 2, name: 'PDF markup', nodes: [
+          { id: 2480, titleHtml: 'Root', branchLayout: 'list' },
+          { id: 2481, parentId: 2480, titleHtml: 'Original PDF', bodyType: 'attachment',
+            attachment: { name: 'Brief.pdf', mimeType: 'application/pdf', content } },
+          { id: 2482, parentId: 2480, titleHtml: 'PDF shadow', shadowSourceId: 2481,
+            bodyType: 'attachment', rolledUp: false, bodyW: 430, bodyH: 345 }
+        ] });
+        selectAndPan(nodes[2]);
+      }, pdf.toString('base64'));
+      await preview.getByRole('button', { name: 'View PDF', exact: true }).click();
+      const reader = preview.locator('.pdf-view');
+      const pageImage = number => reader.getByRole('img', { name: `Page ${number} of 2 in Brief.pdf` });
+      const pageInk = reader.locator('.pdf-page > svg.body-ink polyline');
+      await pageImage(1).waitFor();
+      const rendered = await pageImage(1).evaluate(canvas => {
+        const context = canvas.getContext('2d');
+        return [...context.getImageData(180, 320, 1, 1).data];
+      });
+      assert.deepEqual(rendered, [0, 0, 0, 255]);
+
+      const draw = async (x, y) => {
+        await reader.getByRole('button', { name: 'Annotate PDF', exact: true }).click();
+        const surface = reader.locator('#inkOverlay');
+        const box = await surface.boundingBox();
+        await preview.mouse.move(box.x + x, box.y + y);
+        await preview.mouse.down();
+        await preview.mouse.move(box.x + x + 55, box.y + y + 20, { steps: 5 });
+        await preview.mouse.up();
+      };
+      await draw(35, 32);
+      const recovery = await preview.evaluate(() => {
+        const size = MindMap.prepareNativeRecovery();
+        const bytes = new Uint8Array(size);
+        for (let cursor = 0; cursor < size; cursor += 256 * 1024) {
+          bytes.set(Uint8Array.from(atob(MindMap.readNativeRecoveryChunk(cursor)), char => char.charCodeAt(0)), cursor);
+        }
+        MindMap.finishNativeRecovery(true);
+        const map = JSON.parse(fflate.strFromU8(fflate.unzipSync(bytes)['map.json']));
+        return { ink: map.nodes.find(node => node.id === 2481).pdfInk, draft: map.recovery.draft };
+      });
+      assert.match(recovery.ink[1], /<polyline/);
+      assert.equal(recovery.draft, undefined);
+
+      await reader.getByRole('button', { name: 'Next PDF page' }).click();
+      await pageImage(2).waitFor();
+      assert.equal(await pageInk.count(), 0);
+      await draw(96, 39);
+      await reader.getByRole('button', { name: 'Done annotating', exact: true }).click();
+      const second = await pageInk.getAttribute('points');
+      await reader.getByRole('button', { name: 'Previous PDF page' }).click();
+      await pageImage(1).waitFor();
+      const first = await pageInk.getAttribute('points');
+      assert.notEqual(first, second);
+
+      await preview.getByRole('button', { name: 'Maximize', exact: true }).click();
+      await preview.locator('#maxOverlay .pdf-view').waitFor();
+      assert.equal(await pageInk.getAttribute('points'), first);
+      assert.equal(await pageInk.locator('..').getAttribute('viewBox'), '0 0 612 792');
+      await preview.locator('#tbBack').click();
+      await preview.waitForFunction(() => !editorMaximized);
+
+      const downloaded = preview.waitForEvent('download');
+      await preview.getByRole('button', { name: 'Export JMM', exact: true }).click();
+      const bytes = await readFile(await (await downloaded).path());
+      const archivePdf = await preview.evaluate(bytes => {
+        const archive = fflate.unzipSync(Uint8Array.from(bytes));
+        const map = JSON.parse(fflate.strFromU8(archive['map.json']));
+        const owner = map.nodes.find(node => node.id === 2481);
+        const shadow = map.nodes.find(node => node.id === 2482);
+        return { pdf: [...archive[owner.attachment.content]], ownerPages: Object.keys(owner.pdfInk), shadowInk: shadow.pdfInk };
+      }, [...bytes]);
+      assert.deepEqual(Buffer.from(archivePdf.pdf), pdf);
+      assert.deepEqual(archivePdf.ownerPages, ['1', '2']);
+      assert.equal(archivePdf.shadowInk, undefined);
+
+      const picker = preview.waitForEvent('filechooser');
+      await preview.locator('#tbBack').click();
+      await preview.getByRole('button', { name: 'Import JMM', exact: true }).click();
+      await (await picker).setFiles({ name: 'PDF markup.jmm', buffer: bytes, mimeType: 'application/vnd.mindmap.jmm' });
+      await preview.getByRole('dialog', { name: 'My maps' }).waitFor({ state: 'hidden' });
+      await preview.evaluate(() => MindMap.openPdfViewer(nodes.find(node => node.id === 2482)));
+      await pageImage(1).waitFor();
+      assert.equal(await pageInk.getAttribute('points'), first);
+      await reader.getByRole('button', { name: 'Next PDF page' }).click();
+      await pageImage(2).waitFor();
+      assert.equal(await pageInk.getAttribute('points'), second);
+      assert.equal(await pageInk.locator('..').getAttribute('viewBox'), '0 0 792 612');
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('annotated image node exports a composed PDF and keeps the original image intact', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 620 }, acceptDownloads: true });
     preview.setDefaultTimeout(8000);
