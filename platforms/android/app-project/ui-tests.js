@@ -1178,6 +1178,93 @@ async function run() {
     }
   });
 
+  test('successive map pinches keep the map point under the two fingers', async () => {
+    const preview = await browser.newPage({ viewport: { width: 393, height: 760 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Pinch test', nodes: [
+          { id: 4290, titleHtml: 'Root', x: 250, y: 250 },
+          { id: 4291, parentId: 4290, titleHtml: 'Far branch', x: 1300, y: 1300 }
+        ] });
+        restoreJmmViewport({ zoom: 1, originX: 0, originY: 0, centerX: 625, centerY: 570 });
+      });
+      const touch = await preview.context().newCDPSession(preview);
+      const send = (type, touchPoints) => touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+      const fingers = ([x, y], gap) => [{ x: x - gap, y, id: 0 }, { x: x + gap, y, id: 1 }];
+      const read = ([x, y]) => preview.evaluate(([x, y]) => {
+        const rect = content.getBoundingClientRect();
+        return { zoom: pinchScale, x: (x - rect.left) / pinchScale, y: (y - rect.top) / pinchScale };
+      }, [x, y]);
+      const gestures = [
+        { from: [205, 320], to: [205, 320], initialGap: 50, finalGap: 75, zoom: 1.5 },
+        { from: [142, 486], to: [142, 486], initialGap: 60, finalGap: 90, zoom: 2.25 },
+        { from: [239, 230], to: [203, 195], initialGap: 76, finalGap: 38, zoom: 1.125 }
+      ];
+      for (const { from, to, initialGap, finalGap, zoom } of gestures) {
+        const before = await read(from);
+        const start = fingers(from, initialGap);
+        await send('touchStart', [start[0]]);
+        await send('touchStart', start);
+        assert.deepEqual(await read(from), before);
+        await send('touchMove', fingers(to, finalGap));
+        await send('touchEnd', []);
+        const after = await read(to);
+        assert.equal(after.zoom, zoom);
+        assert.ok(Math.abs(after.x - before.x) * zoom <= 1 && Math.abs(after.y - before.y) * zoom <= 1,
+          `Pinching moved the map point from ${JSON.stringify(before)} to ${JSON.stringify(after)}`);
+      }
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Center map in the global popup centers visible nodes at the current zoom', async () => {
+    const preview = await browser.newPage({ viewport: { width: 393, height: 760 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Center map test', nodes: [
+          { id: 4292, titleHtml: 'Root', x: 200, y: 220 },
+          { id: 4293, parentId: 4292, titleHtml: 'Folded branch', x: 400, y: 430, folded: true },
+          { id: 4294, parentId: 4293, titleHtml: 'Hidden node', x: 2000, y: 1800 }
+        ] });
+      });
+      const touch = await preview.context().newCDPSession(preview);
+      const command = preview.getByRole('button', { name: 'Center map', exact: true });
+      const point = { x: 75, y: 120 };
+      for (const useTouch of [false, true]) {
+        const before = await preview.evaluate(() => {
+          restoreJmmViewport({ zoom: 1.4, originX: 400, originY: 350, centerX: 850, centerY: 800 });
+          return nodes.map(({ id, x, y, folded }) => ({ id, x, y, folded }));
+        });
+        if (useTouch) {
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+          await command.waitFor();
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          await command.tap();
+        } else {
+          await preview.mouse.click(point.x, point.y, { button: 'right' });
+          await command.click();
+        }
+        const { view, bounds, positions } = await preview.evaluate(() => ({
+          view: readJmmViewport(), bounds: nodeMapBounds(nodes.filter(n => n.el.isConnected)),
+          positions: nodes.map(({ id, x, y, folded }) => ({ id, x, y, folded }))
+        }));
+        assert.equal(view.zoom, 1.4);
+        assert.ok(bounds.maxX < 1000 && bounds.maxY < 1000);
+        assert.ok(Math.abs(view.centerX - (bounds.minX + bounds.maxX) / 2) * view.zoom <= 1);
+        assert.ok(Math.abs(view.centerY - (bounds.minY + bounds.maxY) / 2) * view.zoom <= 1);
+        assert.deepEqual(positions, before);
+        assert.equal(await command.count(), 0);
+      }
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('the minimap viewport follows wheel zoom, touch pinch and minimap drag', async () => {
     const preview = await browser.newPage({ viewport: { width: 720, height: 560 }, isMobile: true, hasTouch: true });
     try {
@@ -3336,6 +3423,7 @@ async function run() {
       await preview.evaluate(() => { select(nodes[0]); panToNodeInstant(nodes[0]); openTiptapEditor(nodes[0], 'body'); });
       const box = await preview.locator('.node.editing .body-content').boundingBox();
       await preview.mouse.click(box.x + 40, box.y + 110, { button: 'right' });
+      assert.equal(await menu.getByRole('button', { name: 'Center map', exact: true }).count(), 0);
       await menu.getByRole('button', { name: /Canvas/ }).click();
       assert.deepEqual(await preview.evaluate(() => [selected.bodyType, selected._inBody, selected.parent.id]), ['canvas', true, 7170]);
       await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + 145, y: box.y + 170 }] });

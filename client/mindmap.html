@@ -3620,7 +3620,7 @@ function addSiblingOfType(type, current = selected, attachment = null) {
   selectAndPan(target);
 }
 let typeMenu = null;
-function showTypeMenu(anchor, onPick, floating = false, editActions = []) {
+function showTypeMenu(anchor, onPick, floating = false, actions = []) {
   if (typeMenu) typeMenu.remove();
   typeMenu = document.createElement('div');
   typeMenu.className = 'type-menu action-menu';
@@ -3634,7 +3634,7 @@ function showTypeMenu(anchor, onPick, floating = false, editActions = []) {
     { t: 'image', label: 'Image', icon: MENU_ICONS.image },
     { t: 'attachment', label: floating ? 'Attachment' : anchor.id === 'btnAddSibling' ? 'Attachment sibling' : 'Attachment child', icon: MENU_ICONS.attachment }
   ] : [];
-  const items = [...editActions, ...nodeTypes];
+  const items = [...actions, ...nodeTypes];
   items.forEach(it => {
     const b = menuAction(it.label, it.icon);
     b.onpointerdown = (e) => { e.stopPropagation(); };
@@ -3815,19 +3815,20 @@ function showPressMenu(target) {
     Math.hypot(previous.point.x - point.x, previous.point.y - point.y) < 8) return;
   if (panStart) endPanMode();
   const anchor = { getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0) };
-  const editActions = [];
+  const actions = [];
+  if (spot && !spot.owner) actions.push({ label: 'Center map', icon: MENU_ICONS.centerMap, action: centerMap });
   if (editor) {
-    if (!range.collapsed) editActions.push(
+    if (!range.collapsed) actions.push(
       { label: 'Cut', icon: MENU_ICONS.cut, action: () => editor.runCommand('cut', null, range) },
       { label: 'Copy', icon: MENU_ICONS.copy, action: () => editor.runCommand('copy', null, range) });
-    editActions.push({ label: 'Paste', icon: MENU_ICONS.paste, action: () => pasteEditorText(editor, range) });
+    actions.push({ label: 'Paste', icon: MENU_ICONS.paste, action: () => pasteEditorText(editor, range) });
   }
   showTypeMenu(anchor, spot ? type => {
     if (type === 'attachment' || type === 'image') {
       MindMap.pickAttachment(spot.owner || spot.root, type === 'image' ? 'image/*' : '', { placement: 'floating', spot });
     }
     else createFloatingAt(spot, type);
-  } : null, true, editActions);
+  } : null, true, actions);
   typeMenu.pressTarget = target;
 }
 
@@ -3883,6 +3884,7 @@ const ICON = {
 const MENU_ICONS = {
   node: '<rect x="3" y="7" width="18" height="10" rx="5"/>',
   canvas: '<path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6M12 8v8m-4-4h8"/>',
+  centerMap: '<circle cx="12" cy="12" r="5"/><path d="M12 3v4m0 10v4M3 12h4m10 0h4"/>',
   document: '<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>',
   query: '<path d="M3 5h18l-7 8v5l-4 2v-7z"/>',
   floating: '<path d="m12 3 9 9-9 9-9-9z"/>',
@@ -5899,9 +5901,9 @@ function nodeMapBounds(mapNodes = nodes) {
   return { minX, minY, maxX, maxY };
 }
 window.zoomOffsetX = 0; window.zoomOffsetY = 0;
-function sizeContent({ preserveView = false, normalizeOrigin = true } = {}) {
+function sizeContent({ preserveView = false, normalizeOrigin = true, bounds } = {}) {
   if (editorMaximized) return;
-  const b = nodeMapBounds();
+  const b = bounds ?? nodeMapBounds();
   const vw = window.innerWidth, vh = window.innerHeight;
   const padX = Math.min(vw * 0.25, 200);
   const padY = Math.min(vh * 0.25, 200);
@@ -5982,7 +5984,7 @@ function readJmmViewport() {
     centerY: (viewport.top + canvas.clientHeight / 2 - map.top) / pinchScale
   };
 }
-function restoreJmmViewport(view) {
+function restoreJmmViewport(view, sizeOptions) {
   if (!view || ![view.zoom, view.originX, view.originY, view.centerX, view.centerY].every(Number.isFinite)
       || view.zoom < MIN_MAP_ZOOM || view.zoom > MAX_MAP_ZOOM) {
     centerOnRoot();
@@ -5991,7 +5993,7 @@ function restoreJmmViewport(view) {
   pinchScale = view.zoom;
   content.style.transformOrigin = `${view.originX}px ${view.originY}px`;
   content.style.transform = pinchScale === 1 ? '' : `scale(${pinchScale})`;
-  sizeContent();
+  sizeContent(sizeOptions);
   const viewport = canvas.getBoundingClientRect();
   const map = content.getBoundingClientRect();
   const x = canvas.scrollLeft + map.left + view.centerX * pinchScale - viewport.left - canvas.clientWidth / 2;
@@ -6004,6 +6006,16 @@ function restoreJmmViewport(view) {
   if (height > canvas.scrollHeight) spacer.style.height = height + 'px';
   scrollCanvasTo(x, y, { extendOrigin: true });
   if (minimapVisible) drawMinimap();
+}
+function centerMap() {
+  const view = readJmmViewport();
+  if (!view) return;
+  const bounds = nodeMapBounds(nodes.filter(n => n.el?.parentElement === content));
+  restoreJmmViewport({ ...view,
+    centerX: (bounds.minX + bounds.maxX) / 2,
+    centerY: (bounds.minY + bounds.maxY) / 2
+  }, { bounds });
+  queueJmmLayoutSave();
 }
 function layoutPreservingNode(n) {
   if (!n?.el?.isConnected || !nodes[0] || (editorMaximized && !n._inBody)) return;
@@ -6234,6 +6246,22 @@ function applyTransform() {}
 const MIN_MAP_ZOOM = 0.3;
 const MAX_MAP_ZOOM = 3;
 let pinchScale = 1;
+
+function mapPointAt(clientX, clientY) {
+  const map = content.getBoundingClientRect();
+  return { x: (clientX - map.left) / pinchScale, y: (clientY - map.top) / pinchScale };
+}
+
+function zoomMapAt(zoom, point, clientX, clientY, sizeOptions) {
+  const viewport = canvas.getBoundingClientRect();
+  restoreJmmViewport({
+    zoom, originX: point.x, originY: point.y,
+    centerX: point.x + (viewport.left + canvas.clientWidth / 2 - clientX) / zoom,
+    centerY: point.y + (viewport.top + canvas.clientHeight / 2 - clientY) / zoom
+  }, sizeOptions);
+  queueJmmLayoutSave();
+}
+
 canvas.addEventListener('wheel', (e) => {
   if (e.defaultPrevented || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)
       || e.ctrlKey || e.metaKey || e.shiftKey || isEditing()) return;
@@ -6249,17 +6277,17 @@ canvas.addEventListener('wheel', (e) => {
   const zoom = Math.max(MIN_MAP_ZOOM, Math.min(MAX_MAP_ZOOM, pinchScale * Math.exp(-e.deltaY * unit / 500)));
   if (zoom === pinchScale) return;
 
-  const viewport = canvas.getBoundingClientRect();
-  const map = content.getBoundingClientRect();
-  const originX = (e.clientX - map.left) / pinchScale;
-  const originY = (e.clientY - map.top) / pinchScale;
-  restoreJmmViewport({
-    zoom, originX, originY,
-    centerX: originX + (viewport.left + canvas.clientWidth / 2 - e.clientX) / zoom,
-    centerY: originY + (viewport.top + canvas.clientHeight / 2 - e.clientY) / zoom
-  });
-  queueJmmLayoutSave();
+  zoomMapAt(zoom, mapPointAt(e.clientX, e.clientY), e.clientX, e.clientY);
 }, { passive: false });
+
+function mapPinchPosition(touches) {
+  const [a, b] = touches;
+  return {
+    x: (a.clientX + b.clientX) / 2,
+    y: (a.clientY + b.clientY) / 2,
+    distance: dist(a, b)
+  };
+}
 
 document.addEventListener('touchstart', (e) => {
   if (e.target.closest('#minimap')) { e.preventDefault(); return; }
@@ -6269,21 +6297,19 @@ document.addEventListener('touchstart', (e) => {
     e.preventDefault();
     return;
   }
-  if (e.touches.length === 2) {
-    e.preventDefault();
-    pinchActive = true;
-    if (pinchCooldown) clearTimeout(pinchCooldown);
-    nodes.forEach(nd => nd.el.style.transition = 'none');
-    edgesSvg.style.transition = 'none';
-    const [a, b] = e.touches;
-    const midX = (a.clientX + b.clientX) / 2;
-    const midY = (a.clientY + b.clientY) / 2;
-    const contentRect = content.getBoundingClientRect();
-    const s = pinchScale || 1;
-    const contentX = (midX - contentRect.left) / s;
-    const contentY = (midY - contentRect.top) / s;
-    pinch = { d0: Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY), s0: pinchScale, midX, midY, contentX, contentY, startScrollX: canvas.scrollLeft, startScrollY: canvas.scrollTop };
-  }
+  if (e.touches.length !== 2 || pinch || editorMaximized || isEditing() || resizing || drag
+      || !Array.from(e.touches).every(touch => canvas.contains(touch.target))) return;
+  e.preventDefault();
+  endPanMode();
+  gesture = 'pinch';
+  const { x, y, distance } = mapPinchPosition(e.touches);
+  pinch = {
+    point: mapPointAt(x, y),
+    zoom: pinchScale,
+    distance: Math.max(1, distance),
+    touches: new Set(Array.from(e.touches, touch => touch.identifier)),
+    sizeOptions: { bounds: nodeMapBounds(), normalizeOrigin: false }
+  };
 }, { passive: false });
 document.addEventListener('touchmove', (e) => {
   if ((mode === 'annotate' || panStart) && e.touches.length < 2) {
@@ -6291,44 +6317,21 @@ document.addEventListener('touchmove', (e) => {
     return;
   }
   if (e.target.closest('#editBar')) return;
-  if (e.touches.length === 2 && pinch) {
-    e.preventDefault();
-    const [a, b] = e.touches;
-    const d = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
-    const newMidX = (a.clientX + b.clientX) / 2;
-    const newMidY = (a.clientY + b.clientY) / 2;
-    const rawScale = pinch.s0 * (d / Math.max(1, pinch.d0));
-    const newScale = Math.max(MIN_MAP_ZOOM, Math.min(MAX_MAP_ZOOM, rawScale));
-    const panDx = newMidX - pinch.midX;
-    const panDy = newMidY - pinch.midY;
-    if (newScale !== pinchScale) {
-      pinchScale = newScale;
-      content.style.transformOrigin = `${pinch.contentX}px ${pinch.contentY}px`;
-      content.style.transform = `scale(${pinchScale})`;
-      syncCanvasBackgroundPattern();
-      queueJmmLayoutSave();
-    }
-    // Only pan if not dragging a node
-    if (gesture !== 'nodeDrag' && !drag) {
-      canvas.scrollLeft = pinch.startScrollX - panDx;
-      canvas.scrollTop = pinch.startScrollY - panDy;
-    }
-    if (minimapVisible) drawMinimap();
-  }
+  if (!pinch || e.touches.length !== 2) return;
+  e.preventDefault();
+  const { x, y, distance } = mapPinchPosition(e.touches);
+  const zoom = Math.max(MIN_MAP_ZOOM, Math.min(MAX_MAP_ZOOM, pinch.zoom * distance / pinch.distance));
+  // Rebase the scroll offset together with the zoom origin so the same map point stays under the fingers.
+  zoomMapAt(zoom, pinch.point, x, y, pinch.sizeOptions);
 }, { passive: false });
-document.addEventListener('touchend', (e) => {
-  if (e.touches.length < 2) {
-    pinch = null;
-    pinchCooldown = setTimeout(() => {
-      pinchActive = false;
-      nodes.forEach(nd => nd.el.style.transition = '');
-    }, 300);
-  }
-});
-canvas.addEventListener('touchend', () => {
-  if (gesture === 'pinch') { gesture = 'idle'; pinch = null; }
-});
-canvas.addEventListener('touchcancel', () => { gesture = 'idle'; pinch = null; });
+
+function endMapPinch(e) {
+  if (!pinch || !Array.from(e.changedTouches).some(touch => pinch.touches.has(touch.identifier))) return;
+  pinch = null;
+  if (gesture === 'pinch') gesture = 'idle';
+}
+document.addEventListener('touchend', endMapPinch);
+document.addEventListener('touchcancel', endMapPinch);
 
 document.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#debug') || e.target.closest('#editBar') || e.target.closest('#fontDlg') || e.target.closest('#linkDlg') || e.target.closest('#minimap')) return;
@@ -6381,10 +6384,6 @@ document.addEventListener('pointermove', (e) => {
 
 document.addEventListener('pointerup', (e) => {
   ptrs.delete(e.pointerId);
-  if (ptrs.size < 2) {
-    pinch = null;
-    if (gesture === 'pinch') gesture = 'idle';
-  }
   if (panStart?.pointerId === e.pointerId) {
     if (gesture === 'idle' && Math.hypot(e.clientX - panStart.x, e.clientY - panStart.y) < panStart.threshold) {
       clearAllFocus();
@@ -6399,13 +6398,13 @@ document.addEventListener('pointerup', (e) => {
       window._marquee = null;
     }
     if (gesture === 'pan') endPanMode();
-    gesture = 'idle';
+    if (!pinch) gesture = 'idle';
   }
 }, true);
 document.addEventListener('pointercancel', (e) => {
   ptrs.delete(e.pointerId);
   if (panStart?.pointerId === e.pointerId) endPanMode();
-  if (ptrs.size < 2) { pinch = null; gesture = 'idle'; }
+  if (ptrs.size < 2 && !pinch) gesture = 'idle';
 }, true);
 
 let resizing = false;
@@ -6816,8 +6815,6 @@ function applyDepthColors() {
     n.el.style.setProperty('--node-depth-color', c);
   });
 }
-let pinchActive = false;
-let pinchCooldown = null;
 let layoutInProgress = false;
 // =============================================================================
 // Pure Layout (Stage 5)
@@ -7143,7 +7140,7 @@ function restoreMapGeometry(root, savedGeometry) {
 }
 
 function layoutHierarchical(root, { savedGeometry, reflow = true, anchor, relatedRoots = [], drawNestedEdges = false } = {}) {
-  if (!root || layoutInProgress || (!savedGeometry && (drag || pinchActive))) return;
+  if (!root || layoutInProgress || (!savedGeometry && (drag || pinch))) return;
   layoutInProgress = true;
   try {
     const isNestedLayout = !!(root._inBody || root.isNestedMapRoot);
