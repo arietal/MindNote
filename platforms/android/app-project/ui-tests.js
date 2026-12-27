@@ -540,7 +540,7 @@ async function run() {
     }
   });
 
-  test('highlighter and pen keep separate widths when switching ink tools', async () => {
+  test('highlighter previews its color, thickness and opacity and saves them with each stroke', async () => {
     const preview = await browser.newPage({ viewport: { width: 800, height: 620 }, hasTouch: true });
     try {
       await preview.goto(MAP_URL);
@@ -563,11 +563,34 @@ async function run() {
       };
       const hi = preview.locator('#tbHighlighter');
       const pen = preview.locator('#tbPen');
+      const settings = preview.getByRole('group', { name: 'Highlighter settings' });
+      const width = settings.getByRole('slider', { name: 'Thickness' });
+      const opacity = settings.getByRole('slider', { name: 'Opacity' });
+      const sample = settings.getByRole('img', { name: 'Highlighter stroke preview' }).locator('path').last();
+      const style = () => sample.evaluate(el => ['stroke-width', 'stroke-opacity', 'stroke'].map(key => el.getAttribute(key)));
       await hi.tap();
+      assert.equal(await settings.getByRole('button', { name: 'Highlighter color #ffeb3b' }).isVisible(), true);
+      assert.deepEqual(await style(), ['14', '0.2', '#ffeb3b']);
       await hi.tap();
       await draw(40);
       await hi.tap();
-      await preview.getByRole('button', { name: 'Highlighter width 24' }).tap();
+      const slider = await width.boundingBox();
+      const touch = await preview.context().newCDPSession(preview);
+      const thumb = { x: slider.x + slider.width * 0.28, y: slider.y + slider.height / 2 };
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [thumb] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...thumb, x: thumb.x + slider.width * 0.33 }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      assert.ok(Number(await width.inputValue()) > 14);
+      await width.fill('24');
+      await opacity.fill('42');
+      await settings.getByRole('button', { name: 'Highlighter color #ffeb3b' }).tap();
+      await preview.getByRole('dialog', { name: 'Choose color' }).getByRole('button', { name: '#e3f2fd', exact: true }).tap();
+      assert.deepEqual(await style(), ['24', '0.42', '#e3f2fd']);
+      const swatch = settings.getByRole('button', { name: '#43a047', exact: true });
+      await swatch.tap();
+      assert.equal(await swatch.getAttribute('aria-pressed'), 'true');
+      assert.equal(await opacity.getAttribute('aria-valuetext'), '42%');
+      assert.deepEqual(await style(), ['24', '0.42', '#43a047']);
       await hi.tap();
       await draw(85);
       await pen.tap();
@@ -575,15 +598,30 @@ async function run() {
       await pen.tap();
       await draw(115);
       await hi.tap();
+      assert.equal(await swatch.getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(await style(), ['24', '0.42', '#43a047']);
       await hi.tap();
       await draw(150);
-      assert.deepEqual(await preview.evaluate(() => inkOverlay.strokes.map(stroke => [stroke.tool, stroke.width])),
-        [['hi', 14], ['hi', 24], ['pen', 4], ['hi', 24]]);
+      await hi.tap();
+      await opacity.fill('0');
+      await hi.tap();
+      await draw(190);
+      const strokes = [['hi', 14, 0.2, '#ffeb3b'], ['hi', 24, 0.42, '#43a047'], ['pen', 4, 1, '#43a047'],
+        ['hi', 24, 0.42, '#43a047'], ['hi', 24, 0, '#43a047']];
+      const readStrokes = () => preview.evaluate(() => inkOverlay.strokes.map(stroke =>
+        [stroke.tool, stroke.width, stroke.alpha, stroke.color.toLowerCase()]));
+      assert.deepEqual(await readStrokes(), strokes);
       const thickness = await preview.evaluate(() => {
         const image = inkOverlay.hiCtx.getImageData(60, 65, 1, 40);
         return image.data.filter((value, index) => index % 4 === 3 && value > 0).length;
       });
       assert.ok(thickness >= 23 && thickness <= 25, 'Live thickness matches the selected highlighter width');
+      const savedStrokes = await preview.evaluate(() => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        return loadInk(nodes[0], nodes[0].bodyHtml).map(stroke =>
+          [stroke.tool, stroke.width, stroke.alpha, stroke.color.toLowerCase()]);
+      });
+      assert.deepEqual(savedStrokes, strokes);
     } finally {
       await preview.close();
     }
@@ -1027,8 +1065,17 @@ async function run() {
       }, { bytes: [...screenshot], x, y: frameY });
       assert.ok(colors[0][2] > colors[0][0], `Frame pixel ${colors[0]}`);
       assert.ok(colors[1][0] > 230 && colors[1][1] < 30, `Ink pixel ${colors[1]}`);
+      await preview.evaluate(() => MindMap.setTool('highlighter'));
+      await preview.mouse.move(x + 30, y + 30);
+      await preview.mouse.down();
+      await preview.mouse.move(x + 80, y + 30, { steps: 8 });
+      await preview.mouse.up();
+      assert.equal(await stroke.count(), 2);
+      const highlightOpacity = () => stroke.nth(1).evaluate(el => getComputedStyle(el).fillOpacity);
+      assert.equal(await highlightOpacity(), '0.2');
       await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
-      assert.equal(await stroke.count(), 1);
+      assert.equal(await stroke.count(), 2);
+      assert.equal(await highlightOpacity(), '0.2');
       assert.equal(await clip.getAttribute('width'), '281');
 
       await preview.evaluate(() => {

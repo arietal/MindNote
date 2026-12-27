@@ -1217,6 +1217,16 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .style-menu .color-row { display: flex; gap: 6px; justify-content: center; padding: 4px 0; }
   .style-menu .color-row div { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #ddd; cursor: pointer; }
   .style-menu .color-row div.active { border-color: #1e88e5; box-shadow: 0 0 0 2px #1e88e5; }
+  #hiContainer { box-sizing: border-box; width: min(280px, calc(100vw - 8px)); padding: 10px; gap: 10px; font-size: 13px; }
+  .highlighter-color { display: flex; align-items: center; gap: 8px; align-self: flex-start; min-height: 32px; border: 1px solid #b9c4ce; border-radius: 6px; padding: 0 8px; color: #1d3448; background: #fff; cursor: pointer; }
+  .highlighter-color-chip { width: 14px; height: 14px; border: 1px solid #9daebc; border-radius: 50%; }
+  .highlighter-palette { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 5px; justify-items: center; }
+  .highlighter-palette .palette-swatch { box-sizing: border-box; width: min(100%, 26px); height: auto; aspect-ratio: 1; border-radius: 50%; padding: 0; }
+  .highlighter-preview { display: block; border: 1px solid #dadfe5; border-radius: 6px; background: #fafbfc; }
+  .highlighter-slider { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 8px; }
+  .highlighter-slider label { grid-column: span 2; }
+  .highlighter-slider output { color: #4a5e71; font-variant-numeric: tabular-nums; }
+  .highlighter-slider input { box-sizing: border-box; width: 100%; min-height: 28px; margin: 0; accent-color: #1e6b9f; }
   .edit-bar button svg { stroke: #333 !important; }
   .edit-bar select, .edit-bar input[type=color] { height: 28px; background: #fff; color: #333; border: 1px solid #ccc; border-radius: 4px; }
   .node.editing[data-field="title"] .title > *:not(.ProseMirror):not(.title-ink),
@@ -10355,11 +10365,16 @@ function redrawInk() {
 let stylusActive = false;
 let endOverlayInput = null;
 let annotationTouch = null;
-const HIGHLIGHTER_WIDTHS = [8, 14, 24];
 function annotationWidth(tool) {
-  if (tool === 'highlighter') return window._highlighterWidth ?? HIGHLIGHTER_WIDTHS[1];
+  if (tool === 'highlighter') return window._highlighterWidth ?? 14;
   if (tool === 'arrow') return window._arrowWidth || 2;
   return window._width || (tool === 'eraser' ? 16 : 3);
+}
+function annotationOpacity(tool) {
+  return tool === 'highlighter' ? window._highlighterOpacity ?? 0.2 : 1;
+}
+function annotationColor() {
+  return window._color || '#FFEB3B';
 }
 function isPalm(e) { return stylusActive && e.pointerType === 'touch'; }
 function trackOverlayPointer(start, move, finish) {
@@ -10560,7 +10575,7 @@ function onOverlayDown(e) {
   if (tool === 'fill') {
     const fillStroke = {
       tool: 'fill',
-      color: window._color || '#FFEB3B',
+      color: annotationColor(),
       pts: [point(e)],
       alpha: 0.5
     };
@@ -10575,10 +10590,10 @@ function onOverlayDown(e) {
   const stroke = {
     tool: tool === 'highlighter' ? 'hi' : tool === 'eraser' ? 'eraser' : tool === 'fill' ? 'fill' : 'pen',
     shape: isShape ? tool : null,
-    color: window._color || '#FFEB3B',
+    color: annotationColor(),
     // The view transform scales the width along with the stroke's points.
     width: annotationWidth(tool),
-    alpha: tool === 'highlighter' ? 0.35 : 1,
+    alpha: annotationOpacity(tool),
     dash: tool === 'arrow' ? (window._arrowDash || '') : (tool === 'highlighter' ? '' : window._dash || ''),
     penStyle: window._penStyle || 'ballpoint',
     arrowHead: window._arrowHead || 'triangle',
@@ -10860,7 +10875,7 @@ function inkToSvg(strokes, w, h, cls) {
   if (!strokes.length) return '';
   cls = cls || 'body-ink';
   const elements = strokes.map(s => {
-    const op = s.tool === 'hi' ? (s.alpha || 0.4) : (s.alpha != null ? s.alpha : 1);
+    const op = s.alpha ?? (s.tool === 'hi' ? 0.4 : 1);
     const bounds = s.bounds || (s.pts.length ? strokeBounds(s) : null);
     if (s.shape && bounds) {
       const x = bounds.minX, y = bounds.minY;
@@ -13121,12 +13136,13 @@ canvas.addEventListener('pointerdown', (e) => {
   currentStroke.setAttribute('fill', 'none');
   const tool = window._tool || 'pen';
   const w = annotationWidth(tool);
-  currentStroke.setAttribute('stroke', window._color || '#FFEB3B');
-  currentStroke.dataset.color = window._color || '#FFEB3B';
+  const color = annotationColor();
+  currentStroke.setAttribute('stroke', color);
+  currentStroke.dataset.color = color;
   currentStroke.setAttribute('stroke-width', w);
   currentStroke.dataset.baseWidth = w;
-  currentStroke.setAttribute('stroke-opacity', tool === 'highlighter' ? '0.4' : '1');
-  if (window._dash) currentStroke.setAttribute('stroke-dasharray', window._dash);
+  currentStroke.setAttribute('stroke-opacity', annotationOpacity(tool));
+  if (tool !== 'highlighter' && window._dash) currentStroke.setAttribute('stroke-dasharray', window._dash);
   currentStroke.setAttribute('stroke-linecap', 'round');
   currentStroke.setAttribute('stroke-linejoin', 'round');
   currentStroke.dataset.anchor = selected.id;
@@ -13221,6 +13237,7 @@ function updateStroke(s) {
   const outline = left.concat(right.reverse());
   s.setAttribute('points', outline.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' '));
   s.setAttribute('fill', s.dataset.color || '#FFEB3B');
+  s.setAttribute('fill-opacity', s.getAttribute('stroke-opacity') ?? 1);
   s.setAttribute('stroke', 'none');
 }
 function smoothPoints(pts) {
@@ -17465,15 +17482,74 @@ function guardedObserver(name, callback, maxCalls = 50) {
     { colors: loadPalette().slice(0, 9), palette: true, onPick: (c) => { window._color = c; if (window.MindMap) MindMap.setColor(c); } },
   ]});
   const penContainer = penTB.el;
-  const hiTB = createToolbar({ id: 'hiContainer', rows: [
-    { exclusive: true, buttons: HIGHLIGHTER_WIDTHS.map((width, index) => ({
-      icon: svg(`<line x1="3" y1="12" x2="21" y2="12" stroke-width="${width / 3}"/>`),
-      title: `Highlighter width ${width}`, active: index === 1, data: { width },
-      onClick: () => { window._highlighterWidth = width; }
-    })) },
-    { colors: loadPalette().slice(0, 9), palette: true, onPick: (c) => { window._color = c; if (window.MindMap) MindMap.setColor(c); } },
-  ]});
+  const hiTB = createToolbar({ id: 'hiContainer' });
   const hiContainer = hiTB.el;
+  hiContainer.setAttribute('role', 'group');
+  hiContainer.setAttribute('aria-label', 'Highlighter settings');
+  hiContainer.innerHTML = `
+    <button type="button" class="highlighter-color" title="Choose highlighter color">
+      <span class="highlighter-color-chip" aria-hidden="true"></span><span>Color</span><span class="highlighter-color-value"></span>
+    </button>
+    <div class="highlighter-palette" role="group" aria-label="Preset colors"></div>
+    <svg class="highlighter-preview" width="100%" height="56" viewBox="0 0 250 56" role="img" aria-label="Highlighter stroke preview">
+      <path d="M28 21H222 M28 35H222" fill="none" stroke="#c5cdd6"/>
+      <path d="M35 30Q80 23 125 28T215 26" fill="none" stroke-linecap="round"/>
+    </svg>
+    <div class="highlighter-slider">
+      <label for="highlighterThickness">Thickness</label><output for="highlighterThickness"></output>
+      <span aria-hidden="true">−</span><input id="highlighterThickness" type="range" min="2" max="48" step="1">
+      <span aria-hidden="true">+</span>
+    </div>
+    <div class="highlighter-slider">
+      <label for="highlighterOpacity">Opacity</label><output for="highlighterOpacity"></output>
+      <span aria-hidden="true">−</span><input id="highlighterOpacity" type="range" min="0" max="100" step="1">
+      <span aria-hidden="true">+</span>
+    </div>`;
+  const hiColorButton = hiContainer.querySelector('.highlighter-color');
+  const hiColorChip = hiContainer.querySelector('.highlighter-color-chip');
+  const hiColorValue = hiContainer.querySelector('.highlighter-color-value');
+  const hiPalette = hiContainer.querySelector('.highlighter-palette');
+  const hiPreview = hiContainer.querySelector('.highlighter-preview path:last-child');
+  const hiThickness = hiContainer.querySelector('#highlighterThickness');
+  const hiOpacity = hiContainer.querySelector('#highlighterOpacity');
+  const hiThicknessReadout = hiContainer.querySelector('output[for="highlighterThickness"]');
+  const hiOpacityReadout = hiContainer.querySelector('output[for="highlighterOpacity"]');
+  function updateHighlighterControls() {
+    const color = toHex(annotationColor()).toLowerCase();
+    const width = annotationWidth('highlighter');
+    const opacity = annotationOpacity('highlighter');
+    hiColorChip.style.backgroundColor = color;
+    hiColorValue.textContent = color;
+    hiColorButton.setAttribute('aria-label', 'Highlighter color ' + color);
+    for (const swatch of hiPalette.children) {
+      swatch.title = swatch.dataset.color;
+      swatch.setAttribute('aria-label', swatch.dataset.color);
+      swatch.setAttribute('aria-pressed', String(swatch.dataset.color === color));
+    }
+    hiThickness.value = width;
+    hiOpacity.value = Math.round(opacity * 100);
+    hiThicknessReadout.value = hiThickness.value + ' px';
+    hiOpacityReadout.value = hiOpacity.value + '%';
+    hiThickness.setAttribute('aria-valuetext', hiThicknessReadout.value);
+    hiOpacity.setAttribute('aria-valuetext', hiOpacityReadout.value);
+    hiPreview.setAttribute('stroke', color);
+    hiPreview.setAttribute('stroke-width', width);
+    hiPreview.setAttribute('stroke-opacity', opacity);
+  }
+  function pickHighlighterColor(color) {
+    MindMap.setColor(color);
+    updateHighlighterControls();
+  }
+  loadPalette().slice(0, 9).forEach((color, index) => {
+    const swatch = paletteButton(color);
+    swatch.dataset.paletteIndex = index;
+    customizePaletteSwatch(swatch, index, updateHighlighterControls);
+    wireToolbarButton(swatch, () => pickHighlighterColor(swatch.dataset.color), () => !swatch._paletteHold);
+    hiPalette.appendChild(swatch);
+  });
+  wireToolbarButton(hiColorButton, () => showColorPicker(hiColorButton, annotationColor(), pickHighlighterColor));
+  hiThickness.oninput = () => { window._highlighterWidth = hiThickness.valueAsNumber; updateHighlighterControls(); };
+  hiOpacity.oninput = () => { window._highlighterOpacity = hiOpacity.valueAsNumber / 100; updateHighlighterControls(); };
   if (penContainer) {
     const colorSeg = penContainer.querySelector('.color-row');
     penContainer.querySelectorAll('[data-style]').forEach(btn => wireToolbarButton(btn, () => {
@@ -17537,7 +17613,13 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
   wireToolbarButton(document.getElementById('tbArrow'), (e) => { setTool('arrow'); penTB.close(); hiTB.close(); arrowTB.toggle(e.currentTarget); });
   wireToolbarButton(document.getElementById('tbPen'), (e) => { setTool('pen'); hiTB.close(); arrowTB.close(); penTB.toggle(e.currentTarget); });
-  wireToolbarButton(document.getElementById('tbHighlighter'), (e) => { setTool('highlighter'); penTB.close(); arrowTB.close(); hiTB.toggle(e.currentTarget); });
+  wireToolbarButton(document.getElementById('tbHighlighter'), event => {
+    setTool('highlighter');
+    penTB.close();
+    arrowTB.close();
+    updateHighlighterControls();
+    hiTB.toggle(event.currentTarget);
+  });
   wireToolbarButton(document.getElementById('editText'), () => {
     if (window.setEditorAnnotate) setEditorAnnotate(false);
     setModeBtn('select');
