@@ -1858,16 +1858,7 @@ function syncMulti() {
   nodes.forEach(nd => nd.el.classList.toggle('selected', multi.has(nd)));
   selected = multi.size ? [...multi][multi.size - 1] : null;
   applyDepthColors();
-  const plus = document.getElementById('btnAddChild');
-  const star = document.getElementById('btnAddSibling');
-  if (selected && multi.size === 1) {
-    plus.style.display = 'block';
-    star.style.display = 'block';
-    updateNodeButtons();
-  } else {
-    plus.style.display = 'none';
-    star.style.display = 'none';
-  }
+  updateNodeButtons();
   updateRollButtons();
 }
 let nextId = 1;
@@ -2317,7 +2308,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     hideSubtree(n, n.folded);
     if (n.layer) n.layer.style.display = n.folded ? 'none' : '';
     updateFoldBtn();
-    if (n.folded && selected && isDescendant(n, selected)) select(n);
+    if (n.folded) refreshNodeSelection(n);
     layoutPreservingNode(n);
   };
   n.updateFoldBtn = updateFoldBtn;
@@ -2537,71 +2528,74 @@ function setNodePos(n, gpu = useGPU()) {
     style.transition = transition;
   }
 }
+function hasNodeBox(node) {
+  return node?.el?.isConnected && node.el.getClientRects().length > 0;
+}
+
+function refreshNodeSelection(fallback) {
+  let changed = false;
+  for (const node of multi) {
+    if (hasNodeBox(node)) continue;
+    multi.delete(node);
+    node.el?.classList.remove('selected');
+    changed = true;
+  }
+  if (selected && !hasNodeBox(selected)) {
+    while (fallback && !hasNodeBox(fallback)) fallback = fallback.parent;
+    select(fallback || null);
+  } else if (changed) syncMulti();
+  else updateNodeButtons();
+}
+
+const NODE_POSITION_TRANSITIONS = ['transform', 'left', 'top', 'width'];
+let nodeButtonsFrame = null;
 function updateNodeButtons() {
-  if (!selected) return;
   const plus = document.getElementById('btnAddChild');
   const star = document.getElementById('btnAddSibling');
   const n = selected;
-  const w = parseInt(n.el.style.width) || n.el.offsetWidth;
-  // Calculate visible bottom: titlebar when rolled, titlebar+body-overlap when unrolled
-  const titlebar = n.el.querySelector('.titlebar');
-  const body = n.el.querySelector('.body');
-  const titleH = titlebar ? titlebar.offsetHeight : 36;
-  const bodyOpen = body && body.classList.contains('open');
-  // Body has margin-top: -3px, so it overlaps titlebar by 3px
-  const bodyH = bodyOpen ? Math.max(0, body.offsetHeight - 3) : 0;
-  const visibleH = titleH + bodyH;
-  const leftSide = n.side === 'left';
-  // Position buttons from the node's screen rect.
-  // Use the maximize overlay as reference when the node lives there; otherwise the main content.
-  let bx = n.x, by = n.y;
-  if (n.el) {
-    const inMax = editorMaximized && n.el.closest && n.el.closest('#maxOverlay');
-    const ref = inMax ? document.getElementById('maxOverlay') : document.getElementById('content');
-    if (ref) {
-      const refRect = ref.getBoundingClientRect();
-      const nodeRect = n.el.getBoundingClientRect();
-      const s = inMax ? 1 : (pinchScale || 1);
-      bx = (nodeRect.left - refRect.left) / s;
-      by = (nodeRect.top - refRect.top) / s;
-    }
+  if (multi.size !== 1 || !hasNodeBox(n)) {
+    plus.style.display = 'none';
+    star.style.display = 'none';
+    return;
   }
-  // Absolute against #content for normal and nested nodes.
-  // In maximize, move buttons to body so fixed is truly viewport-fixed
-  // (content has a transform, which breaks fixed on its children).
-  const inMax = editorMaximized && n.el && n.el.closest && n.el.closest('#maxOverlay');
+
+  const inMax = editorMaximized && n.el.closest('#maxOverlay');
+  const host = inMax ? document.body : content;
+  const origin = inMax ? { left: 0, top: 0 } : content.getBoundingClientRect();
+  const scale = inMax ? 1 : (pinchScale || 1);
   const nodeRect = n.el.getBoundingClientRect();
-  if (inMax) {
-    if (plus.parentNode !== document.body) document.body.appendChild(plus);
-    if (star.parentNode !== document.body) document.body.appendChild(star);
-    plus.style.position = 'fixed';
-    star.style.position = 'fixed';
-    plus.style.zIndex = '300';
-    star.style.zIndex = '300';
-    plus.style.left = (leftSide ? nodeRect.left - 28 : nodeRect.right + 8) + 'px';
-    plus.style.top = (nodeRect.top + titleH / 2 - 11) + 'px';
-    if (n.parent) {
-      star.style.left = (nodeRect.left + nodeRect.width / 2 - 11) + 'px';
-      star.style.top = (nodeRect.bottom + 6) + 'px';
-    }
-  } else {
-    const content = document.getElementById('content');
-    if (plus.parentNode !== content) content.appendChild(plus);
-    if (star.parentNode !== content) content.appendChild(star);
-    plus.style.position = 'absolute';
-    star.style.position = 'absolute';
-    plus.style.zIndex = '20';
-    star.style.zIndex = '20';
-    plus.style.left = (leftSide ? bx - 28 : bx + w + 10) + 'px';
-    plus.style.top = (by + titleH / 2 - 11) + 'px';
-    if (n.parent) {
-      star.style.left = (bx + w / 2 - 11) + 'px';
-      star.style.top = (by + visibleH + 6) + 'px';
-    }
+  const titlebar = n.el.querySelector(':scope > .titlebar');
+  const body = n.el.querySelector(':scope > .body.open');
+  const x = (nodeRect.left - origin.left) / scale;
+  const y = (nodeRect.top - origin.top) / scale;
+  const width = nodeRect.width / scale;
+  const titleHeight = titlebar.getBoundingClientRect().height / scale;
+  const bottom = inMax ? nodeRect.bottom : (body || titlebar).getBoundingClientRect().bottom;
+  // Fixed controls in full-screen must stay outside the transformed map content.
+  for (const button of [plus, star]) {
+    if (button.parentNode !== host) host.appendChild(button);
+    button.style.position = inMax ? 'fixed' : 'absolute';
+    button.style.zIndex = inMax ? '300' : '20';
   }
+  plus.style.left = (n.side === 'left' ? x - 28 : x + width + (inMax ? 8 : 10)) + 'px';
+  plus.style.top = (y + titleHeight / 2 - 11) + 'px';
+  star.style.left = (x + width / 2 - 11) + 'px';
+  star.style.top = ((bottom - origin.top) / scale + 6) + 'px';
   plus.style.display = 'block';
   star.style.display = n.parent && !n.isNestedMapRoot && !(n._isShadow && !n.parent._isShadow) ? 'block' : 'none';
   n.updateFoldBtn?.();
+
+  if (nodeButtonsFrame !== null) return;
+  // A reflow can move the selected node or the body containing it.
+  for (let el = n.el; el; el = el.parentElement?.closest('.node')) {
+    const moving = el.getAnimations?.().some(animation => NODE_POSITION_TRANSITIONS.includes(animation.transitionProperty));
+    if (!moving) continue;
+    nodeButtonsFrame = requestAnimationFrame(() => {
+      nodeButtonsFrame = null;
+      updateNodeButtons();
+    });
+    break;
+  }
 }
 
 function setFocus(n, focus) {
@@ -2649,14 +2643,10 @@ function select(n) {
   if (n && prev !== n) { n._justSelected = true; setTimeout(() => { n._justSelected = false; }, 300); }
   // Settle to final widths so layout uses them, then let CSS animate shrink and reflow together
   changed.forEach(el => { if (el) void el.offsetWidth; });
-  const plus = document.getElementById('btnAddChild');
-  const star = document.getElementById('btnAddSibling');
-  plus.style.display = n ? 'block' : 'none';
-  star.style.display = (n && n.parent && !n.isNestedMapRoot && !(n._isShadow && !n.parent._isShadow)) ? 'block' : 'none';
   window.MindMap?.markRecoveryChanged?.();
   // Don't layout on select - it causes slide animation
   setTimeout(() => drawEdges(), 300);
-  if (n) updateNodeButtons();
+  updateNodeButtons();
   if (prev && prev.updateFoldBtn) prev.updateFoldBtn();
   if (n && n.updateFoldBtn) n.updateFoldBtn();
   updateRollButtons();
@@ -2671,7 +2661,7 @@ function selectAndPan(n) {
   select(n);
   requestAnimationFrame(async () => {
     if (selected !== n || !n.el?.isConnected) return;
-    await waitForTransitions(n.el, ['transform', 'left', 'top', 'width']);
+    await waitForTransitions(n.el, NODE_POSITION_TRANSITIONS);
     if (selected !== n) return;
     if (n._inBody) revealBodyNode(n);
     else if (!editorMaximized) panToFit(n, { pillOnly: true, margin: 0 });
@@ -11580,7 +11570,7 @@ function removeNode(n, { refreshQueries = true } = {}) {
   // Remove elements and from nodes array
   subtree.forEach(x => { if (x.el) x.el.remove(); });
   nodes = nodes.filter(x => !ids.has(x.id));
-  if (selected && ids.has(selected.id)) select(parent || nodes[0] || null);
+  refreshNodeSelection(parent || nodes[0]);
   if (refreshQueries) {
     nodes.forEach(q => { if (q.query) q._lastMatchIds = null; });
     if (typeof updateQueryNodes === 'function') updateQueryNodes();
@@ -12358,15 +12348,15 @@ function syncShadowNodes(queryNode, matches) {
   const existing = (queryNode.children || []).filter(c => c._isShadow);
   const existingIds = new Set(existing.map(c => c._sourceId));
   const matchIds = new Set(matches.map(m => m.id));
-  existing.forEach(sh => {
-    if (!matchIds.has(sh._sourceId)) {
-      const idx = queryNode.children.indexOf(sh);
-      if (idx >= 0) queryNode.children.splice(idx, 1);
-      const ni = nodes.indexOf(sh);
-      if (ni >= 0) nodes.splice(ni, 1);
-      if (sh.el) sh.el.remove();
-    }
+  const removed = existing.filter(sh => !matchIds.has(sh._sourceId));
+  removed.forEach(sh => {
+    const idx = queryNode.children.indexOf(sh);
+    if (idx >= 0) queryNode.children.splice(idx, 1);
+    const ni = nodes.indexOf(sh);
+    if (ni >= 0) nodes.splice(ni, 1);
+    if (sh.el) sh.el.remove();
   });
+  if (removed.length) refreshNodeSelection(queryNode);
   matches.forEach(src => {
     if (!existingIds.has(src.id)) {
       createShadowNode(src, queryNode);
@@ -12384,6 +12374,7 @@ function clearShadowNodes(queryNode) {
   }
   const shadows = (queryNode.children || []).filter(c => c._isShadow);
   shadows.forEach(removeShadowTree);
+  if (shadows.length) refreshNodeSelection(queryNode);
 }
 function createShadowNode(source, parent) {
   if (source._isShadow || source === parent) return null;

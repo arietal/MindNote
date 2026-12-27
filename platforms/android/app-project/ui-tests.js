@@ -1463,6 +1463,91 @@ async function run() {
     const d = await page.$eval('#btnAddChild', el => el.style.display);
     if (d !== 'none') throw new Error('button still visible');
   });
+  test('the add buttons follow the selection when a branch folds', async () => {
+    for (const touch of [false, true]) {
+      const preview = await browser.newPage({
+        viewport: { width: 900, height: 740 }, isMobile: touch, hasTouch: touch
+      });
+      try {
+        await preview.goto(MAP_URL);
+        await preview.evaluate(() => {
+          loadJsonData({ schemaVersion: 2, nodes: [
+            { id: 8600, titleHtml: 'List', branchLayout: 'list', x: 240, y: 220 },
+            { id: 8601, parentId: 8600, titleHtml: 'Fold this branch' },
+            { id: 8602, parentId: 8601, titleHtml: 'First child' },
+            { id: 8603, parentId: 8601, titleHtml: 'Second child' },
+            { id: 8604, parentId: 8600, titleHtml: 'Neighbor' }
+          ] });
+        });
+        const press = locator => locator[touch ? 'tap' : 'click']();
+        const pill = label => preview.locator('.title').getByText(label, { exact: true });
+        const fold = preview.locator('.node').filter({ has: pill('Fold this branch') }).locator('.fold');
+        await press(pill('Neighbor'));
+        const before = await preview.evaluate(() => selected.el.getBoundingClientRect().top);
+        await press(fold);
+        await preview.waitForFunction(top => {
+          const pill = selected.el.querySelector('.titlebar').getBoundingClientRect();
+          const child = document.getElementById('btnAddChild').getBoundingClientRect();
+          const sibling = document.getElementById('btnAddSibling').getBoundingClientRect();
+          const moving = selected.el.getAnimations().some(animation => animation.transitionProperty === 'transform');
+          return selected.id === 8604 && !moving && pill.top < top - 60
+            && child.width > 0 && sibling.width > 0
+            && Math.abs(child.top + child.height / 2 - (pill.top + pill.height / 2)) <= 1
+            && Math.abs(sibling.top - pill.bottom - 6) <= 1;
+        }, before, { timeout: 4000 });
+
+        await press(fold);
+        await press(pill('First child'));
+        await press(fold);
+        const selection = await preview.evaluate(() => ({
+          id: selected.id, visible: selected.el.isConnected,
+          childMounted: nodes.find(node => node.id === 8602).el.isConnected
+        }));
+        assert.deepEqual(selection, { id: 8601, visible: true, childMounted: false });
+        await preview.locator('#btnAddChild').waitFor();
+        await preview.locator('#btnAddSibling').waitFor();
+      } finally {
+        await preview.close();
+      }
+    }
+  });
+
+  test('deleting a query source moves the add buttons off its removed shadow', async () => {
+    const preview = await browser.newPage({ viewport: { width: 950, height: 740 } });
+    try {
+      await preview.goto(MAP_URL);
+      const shadowId = await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 8610, titleHtml: 'Root', x: 240, y: 260 },
+          { id: 8611, parentId: 8610, titleHtml: 'Query', query: 'context:test', shadowView: true },
+          { id: 8612, parentId: 8610, titleHtml: 'Source', context: 'test' }
+        ] });
+        const shadow = nodes.find(node => node._isShadow);
+        select(shadow);
+        return shadow.id;
+      });
+      const selectionId = () => preview.evaluate(() => selected?.id ?? null);
+      assert.equal(await selectionId(), shadowId);
+      await preview.locator('#btnAddChild').waitFor();
+      await preview.evaluate(() => deleteNodeWithUndo(nodes.find(node => node.id === 8612)));
+      assert.equal(await selectionId(), 8611);
+      assert.equal(await preview.evaluate(id => nodes.some(node => node.id === id), shadowId), false);
+      await preview.waitForFunction(() => {
+        const pill = selected.el.querySelector('.titlebar').getBoundingClientRect();
+        const child = document.getElementById('btnAddChild').getBoundingClientRect();
+        const sibling = document.getElementById('btnAddSibling').getBoundingClientRect();
+        return child.width > 0 && sibling.width > 0
+          && Math.abs(child.top + child.height / 2 - (pill.top + pill.height / 2)) <= 1
+          && Math.abs(sibling.top - pill.bottom - 6) <= 1;
+      });
+      await preview.evaluate(() => deleteNodeWithUndo(nodes[0]));
+      assert.equal(await selectionId(), null);
+      assert.equal(await preview.locator('#btnAddChild').isHidden(), true);
+      assert.equal(await preview.locator('#btnAddSibling').isHidden(), true);
+    } finally {
+      await preview.close();
+    }
+  });
   test('selected node has white border', async () => {
     await page.click('.node');
     const border = await page.$eval('.node.selected', el => getComputedStyle(el).borderColor);
