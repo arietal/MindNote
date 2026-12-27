@@ -10898,7 +10898,6 @@ function onOverlayDown(e) {
     ...(tool === 'arrow' ? arrowInkStyle() : {}),
     pts: [],
     pressures: [],
-    startPt: null,
     layer: window._layer || 0
   };
   inkOverlay.strokes.push(stroke);
@@ -10914,9 +10913,15 @@ function onOverlayDown(e) {
   };
   const add = (ev) => {
     if (isPalm(ev)) return;
-    stroke.pts.push(point(ev));
-    const pr = (ev.pointerType === 'pen' && ev.pressure > 0) ? ev.pressure : 0.5;
-    stroke.pressures.push(pr);
+    const next = point(ev);
+    if (isShape && stroke.pts.length) {
+      // A toolbar shape spans from the original press to the current pointer.
+      stroke.pts[1] = next;
+    } else {
+      stroke.pts.push(next);
+      const pressure = (ev.pointerType === 'pen' && ev.pressure > 0) ? ev.pressure : 0.5;
+      stroke.pressures.push(pressure);
+    }
     redrawInk();
   };
   add(e);

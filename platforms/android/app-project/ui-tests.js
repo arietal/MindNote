@@ -1211,6 +1211,65 @@ async function run() {
     }
   });
 
+  test('toolbar rectangles and circles follow the finger when the drawing drag reverses', async () => {
+    const preview = await browser.newPage({ viewport: { width: 520, height: 780 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7764, titleHtml: 'Draw shapes', bodyType: 'canvas', rolledUp: false, bodyW: 350, bodyH: 290 }
+        ] });
+        select(nodes[0]); panToNodeInstant(nodes[0]); startCanvasAnnotation(nodes[0]);
+      });
+      const view = await preview.locator('#inkOverlay').boundingBox();
+      const touch = await preview.context().newCDPSession(preview);
+      const send = (type, x, y) => touch.send('Input.dispatchTouchEvent', { type,
+        touchPoints: type === 'touchEnd' ? [] : [{ x: view.x + x, y: view.y + y }] });
+      const read = () => preview.evaluate(() => {
+        const stroke = inkOverlay.strokes.at(-1);
+        return { shape: stroke.shape, bounds: strokeBounds(stroke) };
+      });
+      const final = [];
+      for (const [button, shape, x, y] of [['#tbRect', 'rect', 105, 105], ['#tbCircle', 'circle', 230, 150]]) {
+        await preview.locator(button).tap();
+        await send('touchStart', x, y);
+        const { bounds: anchor } = await read();
+        await send('touchMove', x + 90, y + 75);
+        const expanded = await read();
+        assert.equal(expanded.shape, shape);
+        assert.ok(expanded.bounds.maxX - anchor.minX > 88);
+        assert.ok(expanded.bounds.maxY - anchor.minY > 73);
+        await send('touchMove', x + 30, y + 20);
+        const smaller = await read();
+        assert.ok(Math.abs(smaller.bounds.maxX - anchor.minX - 30) < 1, `${shape} should shrink as the horizontal drag reverses`);
+        assert.ok(Math.abs(smaller.bounds.maxY - anchor.minY - 20) < 1, `${shape} should shrink as the vertical drag reverses`);
+        await send('touchMove', x - 35, y - 28);
+        const flipped = await read();
+        assert.ok(Math.abs(flipped.bounds.minX - anchor.minX + 35) < 1);
+        assert.ok(Math.abs(flipped.bounds.minY - anchor.minY + 28) < 1);
+        assert.deepEqual([flipped.bounds.maxX, flipped.bounds.maxY], [anchor.minX, anchor.minY]);
+        await send('touchEnd');
+        assert.deepEqual(await read(), flipped);
+        final.push(flipped);
+      }
+      const reopened = await preview.evaluate(() => {
+        setEditorAnnotate(false);
+        MindMap.prepareNativeJmm();
+        const archive = MindMap.readNativeExportChunk(0);
+        MindMap.clearNativeExport();
+        MindMap.beginNativeJmm();
+        MindMap.appendNativeJmmChunk(archive);
+        MindMap.stageNativeJmm('Draw shapes.jmm');
+        if (!MindMap.openNativeJmm(null).opened) throw new Error('JMM did not reopen');
+        return loadInk(nodes[0], nodes[0].bodyHtml).map(({ shape, bounds }) => ({ shape, bounds }));
+      });
+      assert.deepEqual(reopened, final);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('a left-side body resizes from its bottom-left corner and keeps its right edge', async () => {
     const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     try {
