@@ -132,6 +132,8 @@ SOFTWARE.
   }
   .title p { margin: 0; display: block; }
   .title { white-space: normal; word-wrap: break-word; overflow-wrap: break-word; }
+  .title.auto-title-font { font-family: var(--title-font-family); font-size: var(--title-font-size); }
+  .auto-title-font :not(.task-badge) { font-family: inherit !important; font-size: inherit !important; }
   .rollup {
     position: absolute;
     right: 4px;
@@ -189,6 +191,7 @@ SOFTWARE.
   #nodeSettings input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: #1c65a1; }
   #nodeSettings fieldset { padding: 8px 10px 0; margin: 10px 0 0; border: 1px solid #d6dee6; border-radius: 6px; }
   #nodeSettings legend { padding: 0 4px; font-size: 14px; }
+  #nodeSettings .property-font-sizes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
   #nodeSettings .property-colors { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
   #nodeSettings .property-preview { height: 32px; margin-bottom: 10px; border: 1px solid #d6dee6; border-radius: 4px; }
   #nodeSettings footer { display: flex; justify-content: end; gap: 8px; padding: 10px 16px; border-top: 1px solid #d6dee6; }
@@ -1880,6 +1883,16 @@ let mode = 'select';
 const PILL_PAD = 14, PILL_BTN = 36, PILL_GAP = 8, CHK_W = 32, DOTS_W = 26, MIN_PILL = 100;
 const BRANCH_LAYOUTS = new Set(['horizontal', 'absolute', 'vertical', 'list', 'top-down']);
 const BRANCH_EDGE_STYLES = new Set(['plain', 'auto-tapered']);
+const TITLE_FONT_SIZE = 15;
+const MAX_TITLE_FONT_SIZE = 96;
+const TITLE_FONT_FAMILIES = [
+  { label: 'Sans', value: 'sans-serif' },
+  { label: 'Serif', value: 'serif' },
+  { label: 'Mono', value: 'monospace' },
+  { label: 'Georgia', value: 'Georgia, serif' },
+  { label: 'Courier', value: "'Courier New', monospace" }
+];
+const DEFAULT_AUTO_FONT = { mode: 'auto', startSize: 32, step: 4, family: 'sans-serif' };
 
 function inheritedBranchSetting(node, key, fallback) {
   for (let current = node; current; current = current.parent) {
@@ -1892,10 +1905,52 @@ function branchLayoutFor(node) {
   return inheritedBranchSetting(node, 'branchLayout', 'horizontal');
 }
 
-function measureTitleWidth(titleEl) {
-  const probe = document.createElement('span');
-  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font-size:15px;font-family:sans-serif;';
-  probe.innerHTML = titleEl.innerHTML || titleEl.textContent || '';
+function sanitizeBranchFont(font) {
+  if (font?.mode === 'plain') return { mode: 'plain' };
+  if (font?.mode !== 'auto') return undefined;
+  const size = Number.isFinite(font.startSize) ? Math.round(font.startSize) : DEFAULT_AUTO_FONT.startSize;
+  const step = Number.isFinite(font.step) ? Math.round(font.step) : DEFAULT_AUTO_FONT.step;
+  return {
+    mode: 'auto',
+    startSize: Math.max(TITLE_FONT_SIZE, Math.min(MAX_TITLE_FONT_SIZE, size)),
+    step: Math.max(1, Math.min(MAX_TITLE_FONT_SIZE - TITLE_FONT_SIZE, step)),
+    family: TITLE_FONT_FAMILIES.some(({ value }) => value === font.family) ? font.family : DEFAULT_AUTO_FONT.family
+  };
+}
+
+function autoTitleFontFor(node) {
+  let depth = 0;
+  for (let current = node; current; current = current.parent, depth++) {
+    const font = current.branchFont;
+    if (font?.mode === 'plain') return null;
+    if (font?.mode === 'auto') {
+      return { size: Math.max(TITLE_FONT_SIZE, font.startSize - depth * font.step), family: font.family };
+    }
+  }
+  return null;
+}
+
+function updateTitleFont(node, title) {
+  const font = autoTitleFontFor(node);
+  const size = font ? `${font.size}px` : '';
+  const family = font?.family || '';
+  const changed = title.style.getPropertyValue('--title-font-size') !== size ||
+    title.style.getPropertyValue('--title-font-family') !== family;
+  if (changed) {
+    title.classList.toggle('auto-title-font', !!font);
+    title.style.setProperty('--title-font-size', size);
+    title.style.setProperty('--title-font-family', family);
+  }
+  return changed;
+}
+
+function measureTitleWidth(titleEl, text) {
+  const probe = titleEl.cloneNode(false);
+  probe.style.position = 'absolute';
+  probe.style.visibility = 'hidden';
+  probe.style.whiteSpace = 'nowrap';
+  if (text != null) probe.textContent = text;
+  else probe.innerHTML = titleEl.innerHTML;
   document.body.appendChild(probe);
   // Keep fractional pixels so the pill rounds up after adding its borders and padding.
   const w = probe.getBoundingClientRect().width;
@@ -1909,9 +1964,9 @@ function calcPillWidth(n, titleEl) {
   const showFormula = isFormula && n.el.classList.contains('editing');
   let text;
   if (showFormula) {
-    text = measureTextWidth(n.titleHtml || n.text || '');
+    text = measureTitleWidth(titleEl, n.titleHtml || n.text || '');
   } else if (isFormula && n._formulaValue) {
-    text = measureTextWidth(n._formulaValue);
+    text = measureTitleWidth(titleEl, n._formulaValue);
   } else {
     text = measureTitleWidth(titleEl);
   }
@@ -1921,15 +1976,6 @@ function calcPillWidth(n, titleEl) {
   const extras = progressW + checkW;
   const MAX_PILL = 240;
   return Math.min(MAX_PILL, Math.max(MIN_PILL, Math.ceil(text) + PILL_PAD + PILL_BTN + PILL_GAP + extras));
-}
-function measureTextWidth(text) {
-  const probe = document.createElement('span');
-  probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font-size:15px;font-family:sans-serif;';
-  probe.textContent = text;
-  document.body.appendChild(probe);
-  const w = probe.getBoundingClientRect().width;
-  probe.remove();
-  return w;
 }
 
 function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
@@ -1981,11 +2027,14 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     el.style.width = w + 'px';
   }
   n.updatePillWidth = (animate = true) => {
+    if (updateTitleFont(n, title)) animate = false;
     if (!n.rolledUp) return;
     if (!animate) el.style.transition = 'none';
     applyWidth(calcPillWidth(n, title), animate);
   };
-  function setRolled(up, { animate = true } = {}) {
+  let rollRevision = 0;
+  function setRolled(up, { animate = true, panOnUnroll = false } = {}) {
+    const revision = ++rollRevision;
     if (up && bodyAnnotationNode === n && n.bodyType === 'canvas') setEditorAnnotate(false);
     n.rolledUp = up;
     updateRollButtons([n]);
@@ -1995,15 +2044,15 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       if (el.style.width) n.bodyW = parseInt(el.style.width) || n.bodyW;
       // Animate height down first
       const currentH = body.offsetHeight;
-      body.style.transition = 'height 0.3s ease, max-height 0.3s ease, opacity 0.2s ease';
+      body.style.transition = animate ? 'height 0.3s ease, max-height 0.3s ease, opacity 0.2s ease' : 'none';
       body.style.height = currentH + 'px';
       body.offsetHeight; // force reflow
       body.style.height = '0px';
       body.style.maxHeight = '0px';
       body.style.opacity = '0';
-      const onBodyEnd = (e) => {
-        if (e.propertyName !== 'height' && e.propertyName !== 'max-height') return;
-        body.removeEventListener('transitionend', onBodyEnd);
+      const finishCollapse = async () => {
+        if (animate) await waitForTransitions(body, ['height', 'max-height']);
+        if (revision !== rollRevision) return;
         body.classList.remove('open');
         el.classList.add('rolled');
         body.style.transition = '';
@@ -2011,20 +2060,17 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
         body.style.maxHeight = '';
         body.style.opacity = '';
         // Animate pill shrink, then layout preserving node position
-        el.style.transition = 'width 0.3s ease, transform 0.25s ease';
-        applyWidth(calcPillWidth(n, title), true);
-        const onPillEnd = (e) => {
-          if (e.propertyName !== 'width' && e.propertyName !== 'transform') return;
-          el.removeEventListener('transitionend', onPillEnd);
-          el.style.transition = '';
-          updateNodeButtons();
-          layoutPreservingNode(n);
-        };
-        el.addEventListener('transitionend', onPillEnd);
+        applyWidth(calcPillWidth(n, title), animate);
+        if (animate) await waitForTransitions(el, ['width']);
+        if (revision !== rollRevision) return;
+        el.style.transition = '';
+        updateNodeButtons();
+        layoutPreservingNode(n);
       };
-      body.addEventListener('transitionend', onBodyEnd);
+      finishCollapse();
     } else {
-      if (!animate) body.style.transition = 'none';
+      body.style.transition = animate ? '' : 'none';
+      body.style.opacity = '';
       if (n.bodyHtml) bodyContent.innerHTML = n.bodyHtml;
       el.classList.remove('rolled');
       // Use the same table presentation before and after the unroll reflow.
@@ -2057,7 +2103,11 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
         void body.offsetHeight;
         body.style.transition = '';
       }
-      // The roll button handles layout after the unroll animation.
+      if (panOnUnroll) {
+        waitForTransitions(body, ['height', 'max-height']).then(() => {
+          if (revision === rollRevision) panThenLayout(n);
+        });
+      }
       setTimeout(() => updateNodeButtons(), 50);
     }
     queueJmmLayoutSave();
@@ -2066,23 +2116,8 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   el.classList.add('rolled');
   rollup.onclick = (e) => {
     e.stopPropagation();
-    const wasRolled = n.rolledUp;
     select(n);
-    setRolled(!n.rolledUp);
-    // After unroll, wait for transition to complete then pan+layout
-    if (wasRolled) {
-      const body = n.el.querySelector('.body');
-      if (body) {
-        const onEnd = (e) => {
-          if (e.propertyName !== 'max-height') return;
-          body.removeEventListener('transitionend', onEnd);
-          panThenLayout(n);
-        };
-        body.addEventListener('transitionend', onEnd);
-      } else {
-        panThenLayout(n);
-      }
-    }
+    setRolled(!n.rolledUp, { panOnUnroll: true });
   };
   dots.onclick = (e) => {
     e.stopPropagation();
@@ -2374,7 +2409,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   };
   n.el = el;
   content.appendChild(el);
-  applyWidth(calcPillWidth(n, title), false);
+  n.updatePillWidth(false);
   nodes.push(n);
   if (parent) {
     parent.children.push(n);
@@ -2627,14 +2662,16 @@ function select(n) {
   updateRollButtons();
   if (typeof redrawAnnotations === 'function') redrawAnnotations();
 }
+function waitForTransitions(element, properties) {
+  const transitions = (element.getAnimations?.() || []).filter(animation => properties.includes(animation.transitionProperty));
+  return Promise.allSettled(transitions.map(animation => animation.finished));
+}
+
 function selectAndPan(n) {
   select(n);
   requestAnimationFrame(async () => {
     if (selected !== n || !n.el?.isConnected) return;
-    const transitions = (n.el.getAnimations?.() || []).filter(animation =>
-      ['transform', 'left', 'top', 'width'].includes(animation.transitionProperty)
-    );
-    await Promise.allSettled(transitions.map(animation => animation.finished));
+    await waitForTransitions(n.el, ['transform', 'left', 'top', 'width']);
     if (selected !== n) return;
     if (n._inBody) revealBodyNode(n);
     else if (!editorMaximized) panToFit(n, { pillOnly: true, margin: 0 });
@@ -3476,6 +3513,28 @@ function showNodeSettings(n) {
               <option value="auto-tapered">Auto-tapered</option>
             </select>
           </label>
+          <label>Font sizing
+            <select name="fontSizing">
+              <option value="">Match parent’s sizing</option>
+              <option value="plain">Plain</option>
+              <option value="auto">Auto</option>
+            </select>
+          </label>
+          <fieldset name="autoFont">
+            <legend>Auto title font</legend>
+            <div class="property-font-sizes">
+              <label>Starting size (px)
+                <input name="fontStart" type="number" required min="${TITLE_FONT_SIZE}" max="${MAX_TITLE_FONT_SIZE}">
+              </label>
+              <label>Decrease per level (px)
+                <input name="fontStep" type="number" required min="1" max="${MAX_TITLE_FONT_SIZE - TITLE_FONT_SIZE}">
+              </label>
+            </div>
+            <label>Font face
+              <select name="fontFace">${TITLE_FONT_FAMILIES.map(({ label, value }) =>
+                `<option value="${value}">${label}</option>`).join('')}</select>
+            </label>
+          </fieldset>
           <label>Content block layout <select name="layout"><option value="flow">Flow</option><option value="absolute">Absolute</option></select></label>
           <button class="property-button" type="button" data-property-action="reflow">Apply and reflow</button>
         </section>
@@ -3545,7 +3604,18 @@ function showNodeSettings(n) {
   if (!n.parent) {
     fields.branchLayout.options[0].text = 'Default (horizontal flow)';
     fields.branchEdgeStyle.options[0].text = 'Default (plain)';
+    fields.fontSizing.remove(0);
   }
+  fields.fontSizing.value = n.branchFont?.mode ?? (n.parent ? '' : 'plain');
+  const font = inheritedBranchSetting(n, 'branchFont', DEFAULT_AUTO_FONT);
+  fields.fontStart.value = font.startSize ?? DEFAULT_AUTO_FONT.startSize;
+  fields.fontStep.value = font.step ?? DEFAULT_AUTO_FONT.step;
+  fields.fontFace.value = font.family ?? DEFAULT_AUTO_FONT.family;
+  const showAutoFont = () => {
+    fields.autoFont.hidden = fields.autoFont.disabled = fields.fontSizing.value !== 'auto';
+  };
+  fields.fontSizing.onchange = showAutoFont;
+  showAutoFont();
   fields.layout.value = n.layoutMode || 'flow';
   fields.variable.value = n.name || '';
   fields.query.value = n.query || '';
@@ -3586,12 +3656,19 @@ function showNodeSettings(n) {
   dlg.onclose = () => dlg.remove();
   fields.cancel.onclick = () => dlg.close();
   const applyProperties = action => {
+    if (!form.reportValidity()) return;
     const branchLayout = fields.branchLayout.value || undefined;
     const branchLayoutChanged = n.branchLayout !== branchLayout;
     const edgeStyle = fields.branchEdgeStyle.value || undefined;
     const edgeStyleChanged = n.branchEdgeStyle !== edgeStyle;
+    const fontMode = fields.fontSizing.value;
+    const branchFont = fontMode === 'plain' && !n.parent ? undefined : sanitizeBranchFont({
+      mode: fontMode, startSize: fields.fontStart.valueAsNumber, step: fields.fontStep.valueAsNumber, family: fields.fontFace.value
+    });
+    const fontChanged = JSON.stringify(n.branchFont) !== JSON.stringify(branchFont);
     n.branchLayout = branchLayout;
     n.branchEdgeStyle = edgeStyle;
+    n.branchFont = branchFont;
     const oldShape = n.pillShape || 'rectangle';
     n.pillShape = fields.shape.value;
     n.el.classList.replace('shape-' + oldShape, 'shape-' + n.pillShape);
@@ -3621,7 +3698,7 @@ function showNodeSettings(n) {
     n.updatePillWidth(false);
     n.updateFoldBtn();
     n.el.style.transition = transition;
-    const reflowBranches = branchLayoutChanged || action === 'reflow';
+    const reflowBranches = branchLayoutChanged || fontChanged || action === 'reflow';
     const nested = reflowBranches ? nodes.filter(node =>
       node._inBody && node.isNestedMapRoot && node.el.isConnected && isDescendantOf(node, n)) : [];
     layoutAffectedBranches([n, ...nested], reflowBranches || edgeStyleChanged);
@@ -6055,7 +6132,7 @@ function layoutBranchModes(root, isNestedLayout, savedGeometry) {
       case 'list':
         stack(children, 'y', vGap);
         for (const child of children) {
-          child.x = 22;
+          child.x = 22 - child.bounds.minX;
           child.y += height + vGap;
         }
         break;
@@ -6927,7 +7004,7 @@ function openTiptapEditor(n, field, draft = null) {
   const tbDone = document.getElementById('tbDone');
   updateMaximizeButton();
   if (tbDone) tbDone.style.display = 'inline-flex';
-  if (field === 'body') setTimeout(fitEditingNode, 300);
+  setTimeout(fitEditingNode, 300);
   const host = field === 'body' ? n.el.querySelector('.body-content') : n.el.querySelector('.title');
   if (!host) return;
   if (field === 'title') {
@@ -7021,7 +7098,7 @@ function openTiptapEditor(n, field, draft = null) {
             const checkW = (editingNode.checkEnabled && !editingNode.checkProgress) ? CHK_W : 0;
             const extras = progressW + checkW;
             const MAX_PILL = 240;
-            const measured = measureTextWidth(host?.textContent || ' ');
+            const measured = measureTitleWidth(host);
             const newW = Math.min(MAX_PILL, Math.max(MIN_PILL, Math.ceil(measured) + PILL_PAD + PILL_BTN + PILL_GAP + extras));
             editingNode.el.style.transition = 'none';
             editingNode.el.style.width = newW + 'px';
@@ -7709,6 +7786,7 @@ function layoutEditedTitle(node) {
   layoutAffectedBranches([node, ...projections]);
 }
 function closeTiptapEditor({ reflow = true } = {}) {
+  document.getElementById('scrollSpacer').style.minHeight = '';
   if (bodyAnnotationNode) {
     const annotationNode = bodyAnnotationNode;
     setEditorAnnotate(false);
@@ -8137,25 +8215,33 @@ document.addEventListener('touchstart', () => { window._touchCount = (window._to
 document.addEventListener('touchend', () => { window._touchCount = Math.max(0, (window._touchCount || 1) - 1); }, { capture: true, passive: true });
 document.addEventListener('touchcancel', () => { window._touchCount = Math.max(0, (window._touchCount || 1) - 1); }, { capture: true, passive: true });
 function fitEditingNode() {
-  if (!editingNode || editingField !== 'body' || editorMaximized) return;
+  if (!editingNode?.el.isConnected || editorMaximized) return;
   const vv = window.visualViewport;
   if (!vv) return;
-  const canvas = document.getElementById('canvas');
-  const nodeRect = editingNode.el.getBoundingClientRect();
+  const edited = editingField === 'title' ? editingNode.el.querySelector(':scope > .titlebar') : editingNode.el;
+  const nodeRect = edited.getBoundingClientRect();
   const bar = document.getElementById('editBar');
-  const barH = bar && bar.offsetHeight ? bar.offsetHeight : 40;
-  const visibleTop = vv.offsetTop + barH + 8;
-  const visibleBottom = vv.offsetTop + vv.height - 8;
+  const canvasRect = canvas.getBoundingClientRect();
+  const visibleTop = Math.max(vv.offsetTop, canvasRect.top, bar.getBoundingClientRect().bottom) + 8;
+  const visibleBottom = Math.min(canvasRect.bottom, vv.offsetTop + vv.height) - 8;
   // Only scroll if the node is actually outside the visible area
   if (nodeRect.top >= visibleTop && nodeRect.bottom <= visibleBottom) return;
   const visibleH = visibleBottom - visibleTop;
+  if (visibleH <= 0) return;
   const nodeH = nodeRect.height;
   const targetTop = nodeH <= visibleH ? visibleTop + (visibleH - nodeH) / 2 : visibleTop;
-  canvas.scrollTop += nodeRect.top - targetTop;
+  const targetScroll = Math.ceil(canvas.scrollTop + nodeRect.top - targetTop);
+  // The keyboard can shrink only the visual viewport, leaving the canvas at its old height.
+  const neededHeight = targetScroll + canvas.clientHeight;
+  if (neededHeight > canvas.scrollHeight) {
+    document.getElementById('scrollSpacer').style.minHeight = neededHeight + 'px';
+  }
+  canvas.scrollTop = targetScroll;
+  if (minimapVisible) drawMinimap();
 }
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', () => {
-    if (editingNode && editingField === 'body') setTimeout(fitEditingNode, 60);
+    if (editingNode) setTimeout(fitEditingNode, 60);
   });
 }
 document.querySelectorAll('#editBar button[data-cmd]').forEach(btn => {
@@ -8170,13 +8256,9 @@ const styleTB = createToolbar({ id: 'styleMenu', rows: [
     { label: 'Body', active: true, data: { style: 'p' }, onClick: () => applyStyle('p') },
     { label: 'Mono', data: { style: 'pre' }, onClick: () => applyStyle('pre') },
   ]},
-  { exclusive: true, buttons: [
-    { label: 'Sans', active: true, data: { font: 'sans-serif' }, onClick: () => applyFont('sans-serif') },
-    { label: 'Serif', data: { font: 'serif' }, onClick: () => applyFont('serif') },
-    { label: 'Mono', data: { font: 'monospace' }, onClick: () => applyFont('monospace') },
-    { label: 'Georgia', data: { font: 'Georgia, serif' }, onClick: () => applyFont('Georgia, serif') },
-    { label: 'Courier', data: { font: "'Courier New', monospace" }, onClick: () => applyFont("'Courier New', monospace") },
-  ]},
+  { exclusive: true, buttons: TITLE_FONT_FAMILIES.map(({ label, value }) => ({
+    label, data: { font: value }, onClick: () => applyFont(value)
+  })) },
   { id: 'styleFontSize', label: 'Font size', exclusive: true, buttons: [10, 12, 14, 16, 18, 24, 32, 48].map(size => ({
     label: String(size),
     title: `${size} px`,
@@ -8199,6 +8281,10 @@ const styleTB = createToolbar({ id: 'styleMenu', rows: [
 const fontSizeRow = document.getElementById('styleFontSize');
 const currentFontSize = document.createElement('strong');
 fontSizeRow.querySelector('.seg-label').appendChild(currentFontSize);
+const fontLayoutHelp = document.createElement('small');
+fontLayoutHelp.textContent = 'Set the title font in Layout.';
+fontLayoutHelp.hidden = true;
+fontSizeRow.after(fontLayoutHelp);
 wireToolbarButton(document.getElementById('styleBtn'), (e) => {
   if (!styleTB.el.classList.contains('open')) updateToolbarState(tiptapEditor);
   styleTB.toggle(e.currentTarget);
@@ -8240,11 +8326,14 @@ function applyVAlign(v) {
 
 function updateToolbarState(editor) {
   const range = editor?.selectionRange();
+  const autoTitle = editor?.view.dom.parentElement?.classList.contains('auto-title-font') ?? false;
+  fontLayoutHelp.hidden = !autoTitle;
   const fontSize = range ? editor.pendingFontSizeAt(range) ?? editor.selectionFontSize(range) : null;
   const sizeText = Number.isFinite(fontSize) ? `${Math.round(fontSize * 100) / 100} px` : range?.toString() ? 'Mixed' : '';
   if (currentFontSize.textContent !== sizeText) currentFontSize.textContent = sizeText;
   fontSizeRow.querySelectorAll('[data-font-size]').forEach(button => {
     const active = Number(button.dataset.fontSize) === fontSize;
+    button.disabled = autoTitle;
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
   });
@@ -8260,12 +8349,15 @@ function updateToolbarState(editor) {
   const color = document.queryCommandValue('foreColor');
   const selectedColor = color ? toHex(color) : '#000000';
   const fontName = value => value.toLowerCase().replace(/["']/g, '').replace(/\s*,\s*/g, ',');
-  const font = fontName(document.queryCommandValue('fontName') || 'sans-serif');
+  const font = fontName(autoTitle ? getComputedStyle(editor.view.dom).fontFamily : document.queryCommandValue('fontName') || 'sans-serif');
   const cell = editorTableCell(editor);
   const vertical = cell?.style.verticalAlign || 'middle';
   document.getElementById('styleCellVAlign').style.display = cell ? '' : 'none';
   styleTB.el.querySelectorAll('[data-style]').forEach(button => button.classList.toggle('active', button.dataset.style === block));
-  styleTB.el.querySelectorAll('[data-font]').forEach(button => button.classList.toggle('active', fontName(button.dataset.font) === font));
+  styleTB.el.querySelectorAll('[data-font]').forEach(button => {
+    button.disabled = autoTitle;
+    button.classList.toggle('active', fontName(button.dataset.font) === font);
+  });
   styleTB.el.querySelectorAll('[data-align]').forEach(button => button.classList.toggle('active', commandState(textAlignCommands[button.dataset.align])));
   styleTB.el.querySelectorAll('[data-valign]').forEach(button => button.classList.toggle('active', button.dataset.valign === vertical));
   styleTB.el.querySelectorAll('[data-color]').forEach(swatch => swatch.classList.toggle('active', toHex(swatch.dataset.color) === selectedColor));
@@ -14013,6 +14105,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (raw.titlePlaceholder === true) node.titlePlaceholder = true;
     if (BRANCH_LAYOUTS.has(raw.branchLayout)) node.branchLayout = raw.branchLayout;
     if (BRANCH_EDGE_STYLES.has(raw.branchEdgeStyle)) node.branchEdgeStyle = raw.branchEdgeStyle;
+    const branchFont = sanitizeBranchFont(raw.branchFont);
+    if (branchFont) node.branchFont = branchFont;
     for (const key of ['name', 'dueDate', 'context', 'query', 'gtdView', 'queryText']) {
       if (typeof raw[key] === 'string') node[key] = raw[key];
     }

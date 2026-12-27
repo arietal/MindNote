@@ -202,6 +202,41 @@ async function run() {
     }
   });
 
+  test('editing a title pans the canvas to keep the pill above the keyboard', async () => {
+    const preview = await browser.newPage({ viewport: { width: 393, height: 740 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 8515, titleHtml: 'Root', x: 200, y: 100 },
+          { id: 8516, parentId: 8515, titleHtml: 'Bottom title', x: 220, y: 810 }
+        ] });
+        const pill = nodes[1].el.getBoundingClientRect();
+        canvas.scrollTop += pill.top - 650;
+      });
+      const title = preview.locator('.title').getByText('Bottom title', { exact: true });
+      await title.dblclick();
+      const editor = preview.locator('.title .ProseMirror[contenteditable="true"]');
+      await editor.waitFor();
+      const bottomBefore = await editor.evaluate(el => el.closest('.titlebar').getBoundingClientRect().bottom);
+      assert.ok(bottomBefore > 550);
+      await preview.evaluate(() => {
+        Object.defineProperty(visualViewport, 'height', { configurable: true, value: 380 });
+        visualViewport.dispatchEvent(new Event('resize'));
+      });
+      await preview.waitForFunction(() =>
+        editingNode.el.querySelector('.titlebar').getBoundingClientRect().bottom <= visualViewport.height - 8);
+      assert.equal(await editor.evaluate(el => el === document.activeElement), true);
+      await preview.keyboard.press('End');
+      await preview.keyboard.insertText(' edited');
+      await preview.getByRole('button', { name: 'Done', exact: true }).tap();
+      assert.equal(await preview.locator('.title').getByText('Bottom title edited', { exact: true }).count(), 1);
+      assert.equal(await preview.locator('#scrollSpacer').evaluate(el => el.style.minHeight), '');
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('keyboard navigation and node creation pan clipped selections into view', async () => {
     const mapPage = await browser.newPage({ viewport: { width: 360, height: 320 } });
     mapPage.setDefaultTimeout(5000);
@@ -1597,6 +1632,147 @@ async function run() {
     }
   });
 
+  test('rolling a list node reflows the next node even when the pill width stays the same', async () => {
+    const preview = await browser.newPage({ viewport: { width: 820, height: 680 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 8550, titleHtml: 'List', branchLayout: 'list' },
+          { id: 8551, parentId: 8550, titleHtml: 'A', bodyHtml: '<p>Note</p>', rolledUp: false, bodyW: 100, bodyH: 180 },
+          { id: 8552, parentId: 8550, titleHtml: 'B' }
+        ] });
+        selectAndPan(nodes[1]);
+      });
+      const geometry = () => preview.evaluate(() => {
+        const [first, next] = nodes[0].children;
+        return { width: first.el.offsetWidth, height: first.el.offsetHeight, spacing: next.y - first.y };
+      });
+      const open = await geometry();
+      assert.equal(open.spacing, open.height + 24);
+      await preview.locator('.node.selected > .titlebar > .rollup').click();
+      await preview.waitForFunction(() => {
+        const [first, next] = nodes[0].children;
+        return first.el.classList.contains('rolled') && next.y - first.y === first.el.offsetHeight + 24;
+      });
+      const rolled = await geometry();
+      assert.equal(rolled.width, open.width);
+      assert.ok(rolled.spacing < open.spacing);
+      await preview.locator('.node.selected > .titlebar > .rollup').click();
+      await preview.waitForFunction(spacing => nodes[2].y - nodes[1].y === spacing, open.spacing);
+      assert.deepEqual(await geometry(), open);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('list layout aligns mixed branches by their leftmost edge', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1000, height: 720 } });
+    try {
+      await preview.goto(MAP_URL);
+      const positions = await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 8570, titleHtml: 'List', branchLayout: 'list', x: 300, y: 200 },
+          { id: 8571, parentId: 8570, titleHtml: 'First item' },
+          { id: 8572, parentId: 8570, titleHtml: 'Vertical branch', branchLayout: 'vertical' },
+          { id: 8573, parentId: 8572, titleHtml: 'Left column' },
+          { id: 8574, parentId: 8572, titleHtml: 'Right column' },
+          { id: 8575, parentId: 8570, titleHtml: 'Horizontal branch', branchLayout: 'horizontal' },
+          { id: 8576, parentId: 8575, titleHtml: 'Left child', side: 'left' },
+          { id: 8577, parentId: 8570, titleHtml: 'Last item' }
+        ] });
+        return nodes.map(node => ({ x: node.x, y: node.y, bottom: node.y + node.el.offsetHeight }));
+      });
+      const [list, first, vertical, leftColumn, rightColumn, horizontal, leftChild, last] = positions;
+      assert.equal(first.x, list.x + 22);
+      assert.equal(Math.min(vertical.x, leftColumn.x, rightColumn.x), first.x);
+      assert.equal(Math.min(horizontal.x, leftChild.x), first.x);
+      assert.equal(last.x, first.x);
+      assert.ok(vertical.x > first.x && horizontal.x > first.x);
+      assert.ok(vertical.y > first.bottom && horizontal.y > Math.max(leftColumn.bottom, rightColumn.bottom));
+      assert.ok(last.y > Math.max(horizontal.bottom, leftChild.bottom));
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('automatic title fonts follow depth, allow branch overrides and survive JMM import', async () => {
+    const preview = await browser.newPage({ viewport: { width: 393, height: 740 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 8560, titleHtml: '<strong><span style="font-size: 22px;">Test title</span></strong>', x: 200, y: 300 },
+          ...Array.from({ length: 6 }, (_, i) => ({ id: 8561 + i, parentId: 8560 + i, titleHtml: 'Level ' + (i + 1) }))
+        ] });
+      });
+      const properties = preview.getByRole('dialog', { name: 'Node properties' });
+      const layout = async id => {
+        await preview.evaluate(id => showNodeSettings(nodes.find(node => node.id === id)), id);
+        await properties.getByRole('tab', { name: 'Layout' }).tap();
+      };
+      const mode = properties.getByRole('combobox', { name: 'Font sizing' });
+      const apply = () => properties.getByRole('button', { name: 'Apply', exact: true }).tap();
+      const styles = () => preview.evaluate(() => nodes.map(node => {
+        const title = node.el.querySelector('.title');
+        const style = getComputedStyle(title.querySelector('span') || title);
+        return [parseFloat(style.fontSize), style.fontFamily];
+      }));
+      const rootWidth = () => preview.evaluate(() => layoutNodeWidth(nodes[0]));
+      const plain = await styles();
+      const plainWidth = await rootWidth();
+      assert.equal(plain[0][0], 22);
+      await layout(8560);
+      assert.equal(await mode.inputValue(), 'plain');
+      await mode.selectOption('auto');
+      const start = properties.getByLabel('Starting size (px)');
+      const step = properties.getByLabel('Decrease per level (px)');
+      assert.equal(await start.inputValue(), '32');
+      assert.equal(await step.inputValue(), '4');
+      await start.fill('34');
+      await step.fill('5');
+      await properties.getByLabel('Font face').selectOption('Georgia, serif');
+      await apply();
+      const expected = [34, 29, 24, 19, 15, 15, 15].map(size => [size, 'Georgia, serif']);
+      assert.deepEqual(await styles(), expected);
+      assert.ok(await rootWidth() > plainWidth);
+
+      await layout(8562);
+      assert.equal(await mode.inputValue(), '');
+      await mode.selectOption('plain');
+      await apply();
+      assert.deepEqual(await styles(), [...expected.slice(0, 2), ...plain.slice(2)]);
+      await layout(8562);
+      await mode.selectOption('');
+      await apply();
+      assert.deepEqual(await styles(), expected);
+
+      await preview.evaluate(() => {
+        MindMap.prepareNativeJmm();
+        const archive = MindMap.readNativeExportChunk(0);
+        MindMap.clearNativeExport();
+        MindMap.beginNativeJmm();
+        MindMap.appendNativeJmmChunk(archive);
+        MindMap.stageNativeJmm('Automatic title fonts.jmm');
+        if (!MindMap.openNativeJmm(null).opened) throw new Error('JMM did not reopen');
+        selectAndPan(nodes[0]);
+      });
+      assert.deepEqual(await styles(), expected);
+      await preview.locator('.title').getByText('Test title', { exact: true }).dblclick();
+      await preview.locator('#styleBtn').tap();
+      const fontRow = preview.getByRole('group', { name: 'Font size', exact: true });
+      assert.match(await fontRow.locator('.seg-label').innerText(), /34 px/);
+      assert.equal(await fontRow.getByRole('button', { name: '18 px' }).isDisabled(), true);
+      await preview.getByRole('button', { name: 'Done', exact: true }).tap();
+      await layout(8560);
+      await mode.selectOption('plain');
+      await apply();
+      assert.deepEqual(await styles(), plain);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('new maps have a prominent root and edge taper follows the depth of each branch', async () => {
     const preview = await browser.newPage({ viewport: { width: 1200, height: 860 } });
     try {
@@ -1766,9 +1942,7 @@ async function run() {
     const roll = await page.$('.node .rollup');
     if (!roll) return;
     await roll.click();
-    await page.waitForTimeout(200);
-    const open = await page.$('.node .body.open');
-    if (open) throw new Error('body still open');
+    await page.locator('.node .body.open').waitFor({ state: 'detached' });
   });
   test('roll button visible on selected', async () => {
     await page.click('.node');
@@ -4611,6 +4785,7 @@ async function run() {
 
         await editor.press('Home');
         await editor.press('Shift+End');
+        await sizeRow.getByText('Mixed', { exact: true }).waitFor();
         assert.match(await shownSize(), /Mixed/);
         assert.equal(await sizeRow.locator('[aria-pressed="true"]').count(), 0);
         await press('#styleMenu [data-font-size="14"]');
