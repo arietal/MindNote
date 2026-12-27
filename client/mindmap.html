@@ -1050,10 +1050,21 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node.title-hidden.shape-sharp > .body.open { border-radius: 4px; }
   .node.title-hidden.shape-ellipse > .body.open { border-radius: 16px; }
   .node.title-hidden.shape-unframed > .body.open { border-color: transparent !important; background-color: transparent; }
-  .node.text-label:not(.editing, .maximized, [data-annotating]) > .body.open { cursor: grab; }
+  .node.text-label:not(.editing, .maximized, [data-annotating]) > .body.open { --label-frame-grip: 8px; cursor: grab; }
   .node.text-label:not(.editing, .maximized, [data-annotating]) > .body.open::before {
     content: ''; position: absolute; inset: 0; z-index: 3; touch-action: none;
-    clip-path: polygon(0 0, 100% 0, 100% 8px, 8px 8px, 8px 100%, 0 100%);
+    --inner-end: calc(100% - var(--label-frame-grip));
+    clip-path: polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0,
+      var(--label-frame-grip) var(--label-frame-grip), var(--inner-end) var(--label-frame-grip),
+      var(--inner-end) var(--inner-end), var(--label-frame-grip) var(--inner-end),
+      var(--label-frame-grip) var(--label-frame-grip));
+  }
+  .node.text-label:not(.editing, .maximized, [data-annotating]) > .body.open > .body-content {
+    /* Reserve the grip along the scrollbar edges without shrinking the text area. */
+    border-right: var(--label-frame-grip) solid transparent;
+    border-bottom: var(--label-frame-grip) solid transparent;
+    padding-right: calc(10px - var(--label-frame-grip));
+    padding-bottom: calc(8px - var(--label-frame-grip));
   }
   .node.text-label > .body > .body-content { cursor: auto; }
   .node.frame-shadow:not(.maximized) { filter: drop-shadow(0 4px 4px rgba(25, 31, 40, .23)); }
@@ -6195,12 +6206,13 @@ function restoreJmmViewport(view, sizeOptions) {
   if (minimapVisible) drawMinimap();
 }
 function centerMap() {
-  const view = readJmmViewport();
-  if (!view) return;
+  const root = nodes[0];
+  if (root?.el?.parentElement !== content || !canvas.clientWidth || !canvas.clientHeight) return;
   const bounds = nodeMapBounds(nodes.filter(n => n.el?.parentElement === content));
-  restoreJmmViewport({ ...view,
-    centerX: (bounds.minX + bounds.maxX) / 2,
-    centerY: (bounds.minY + bounds.maxY) / 2
+  restoreJmmViewport({
+    zoom: 1, originX: 0, originY: 0,
+    centerX: root.x + root.el.offsetWidth / 2,
+    centerY: root.y + root.el.offsetHeight / 2
   }, { bounds });
   queueJmmLayoutSave();
 }

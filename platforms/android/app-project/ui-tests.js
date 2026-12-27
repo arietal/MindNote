@@ -1469,7 +1469,7 @@ async function run() {
     }
   });
 
-  test('Center map in the global popup centers visible nodes at the current zoom', async () => {
+  test('Center map in the global popup centers the root at 100% zoom', async () => {
     const preview = await browser.newPage({ viewport: { width: 393, height: 760 }, isMobile: true, hasTouch: true });
     try {
       await preview.goto(MAP_URL);
@@ -1485,10 +1485,10 @@ async function run() {
       const command = preview.getByRole('button', { name: 'Center map', exact: true });
       const point = { x: 75, y: 120 };
       for (const useTouch of [false, true]) {
-        const before = await preview.evaluate(() => {
-          restoreJmmViewport({ zoom: 1.4, originX: 400, originY: 350, centerX: 850, centerY: 800 });
+        const before = await preview.evaluate(zoom => {
+          restoreJmmViewport({ zoom, originX: 400, originY: 350, centerX: 850, centerY: 800 });
           return nodes.map(({ id, x, y, folded }) => ({ id, x, y, folded }));
-        });
+        }, useTouch ? 0.6 : 1.4);
         if (useTouch) {
           await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
           await command.waitFor();
@@ -1498,14 +1498,18 @@ async function run() {
           await preview.mouse.click(point.x, point.y, { button: 'right' });
           await command.click();
         }
-        const { view, bounds, positions } = await preview.evaluate(() => ({
-          view: readJmmViewport(), bounds: nodeMapBounds(nodes.filter(n => n.el.isConnected)),
-          positions: nodes.map(({ id, x, y, folded }) => ({ id, x, y, folded }))
-        }));
-        assert.equal(view.zoom, 1.4);
-        assert.ok(bounds.maxX < 1000 && bounds.maxY < 1000);
-        assert.ok(Math.abs(view.centerX - (bounds.minX + bounds.maxX) / 2) * view.zoom <= 1);
-        assert.ok(Math.abs(view.centerY - (bounds.minY + bounds.maxY) / 2) * view.zoom <= 1);
+        const { zoom, deltaX, deltaY, positions } = await preview.evaluate(() => {
+          const root = nodes[0].el.getBoundingClientRect();
+          const viewport = canvas.getBoundingClientRect();
+          return {
+            zoom: pinchScale,
+            deltaX: root.left + root.width / 2 - viewport.left - canvas.clientWidth / 2,
+            deltaY: root.top + root.height / 2 - viewport.top - canvas.clientHeight / 2,
+            positions: nodes.map(({ id, x, y, folded }) => ({ id, x, y, folded }))
+          };
+        });
+        assert.equal(zoom, 1);
+        assert.ok(Math.abs(deltaX) <= 1 && Math.abs(deltaY) <= 1, JSON.stringify({ deltaX, deltaY }));
         assert.deepEqual(positions, before);
         assert.equal(await command.count(), 0);
       }
@@ -5662,7 +5666,7 @@ async function run() {
     }
   });
 
-  test('text label frames drag on the map and over an attached image', async () => {
+  test('all four text label frame edges drag on the map and over an attached image', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 740 }, hasTouch: true });
     preview.setDefaultTimeout(10000);
     try {
@@ -5684,36 +5688,62 @@ async function run() {
         restoreJmmViewport({ zoom: 1, originX: 0, originY: 0, centerX: 492, centerY: 390 });
       });
       await preview.waitForFunction(() => MindMap.imageAnnotationSurface(nodes.find(n => n.id === 7921)));
-      const frame = async id => preview.evaluate(id => {
+      const frame = (id, side) => preview.evaluate(({ id, side }) => {
         const box = nodes.find(n => n.id === id).el.querySelector(':scope > .body.open').getBoundingClientRect();
-        return { x: box.left + 5, y: box.top + 5 };
-      }, id);
+        const positions = {
+          top: { x: box.left + box.width / 2, y: box.top + 5 },
+          right: { x: box.right - 5, y: box.top + box.height / 2 },
+          bottom: { x: box.left + box.width / 2, y: box.bottom - 5 },
+          left: { x: box.left + 5, y: box.top + box.height / 2 }
+        };
+        return positions[side];
+      }, { id, side });
       const position = id => preview.evaluate(id => {
         const node = nodes.find(n => n.id === id);
         return { x: node.x, y: node.y, anchor: node.attachmentAnchor };
       }, id);
-      const mapStart = await frame(7922);
-      const before = await position(7922);
-      await preview.mouse.move(mapStart.x, mapStart.y);
-      await preview.mouse.down();
-      await preview.mouse.move(mapStart.x + 40, mapStart.y + 26, { steps: 5 });
-      await preview.mouse.up();
-      assert.deepEqual(await position(7922), { x: before.x + 40, y: before.y + 26, anchor: undefined });
+      const edges = [['top', 36, 20], ['right', -24, -18], ['bottom', 24, 18], ['left', -29, -15]];
+      for (const [side, dx, dy] of edges) {
+        const start = await frame(7922, side);
+        const before = await position(7922);
+        await preview.mouse.move(start.x, start.y);
+        await preview.mouse.down();
+        await preview.mouse.move(start.x + dx, start.y + dy, { steps: 5 });
+        await preview.mouse.up();
+        assert.deepEqual(await position(7922), { x: before.x + dx, y: before.y + dy, anchor: undefined }, side);
+      }
       await preview.locator('.text-label > .body.open > .body-content').getByText('Map label', { exact: true }).dblclick();
       await preview.locator('.node.editing .ProseMirror').waitFor();
       await preview.getByRole('button', { name: 'Done', exact: true }).tap();
 
-      const imageStart = await frame(7923);
-      const saved = await position(7923);
+      const label = preview.locator('.text-label > .body.open').filter({ hasText: 'Map label' });
+      const grip = await label.locator(':scope > .resize').boundingBox();
+      const body = await label.boundingBox();
+      const beforeResize = await position(7922);
+      await preview.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+      await preview.mouse.down();
+      await preview.mouse.move(grip.x + grip.width / 2 + 20, grip.y + grip.height / 2 + 18, { steps: 5 });
+      await preview.mouse.up();
+      const resized = await label.boundingBox();
+      assert.ok(resized.width >= body.width + 18 && resized.height >= body.height + 16);
+      assert.deepEqual(await position(7922), beforeResize);
+
+      const originalAnchor = (await position(7923)).anchor;
       const touch = await preview.context().newCDPSession(preview);
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [imageStart] });
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove',
-        touchPoints: [{ x: imageStart.x + 34, y: imageStart.y + 26 }] });
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      for (const [side, dx, dy] of edges) {
+        const start = await frame(7923, side);
+        const before = await position(7923);
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove',
+          touchPoints: [{ x: start.x + dx, y: start.y + dy }] });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        const moved = await position(7923);
+        assert.ok(Math.abs(moved.x - before.x - dx) < 2 && Math.abs(moved.y - before.y - dy) < 2, side);
+        assert.equal(Math.sign(moved.anchor.x - before.anchor.x), Math.sign(dx), side);
+        assert.equal(Math.sign(moved.anchor.y - before.anchor.y), Math.sign(dy), side);
+      }
       const moved = await position(7923);
-      assert.ok(Math.abs(moved.x - saved.x - 34) < 2);
-      assert.ok(Math.abs(moved.y - saved.y - 26) < 2);
-      assert.ok(moved.anchor.x > saved.anchor.x && moved.anchor.y > saved.anchor.y);
+      assert.notDeepEqual(moved.anchor, originalAnchor);
       await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
       assert.deepEqual((await position(7923)).anchor, moved.anchor);
     } finally {
