@@ -3632,6 +3632,60 @@ async function run() {
     }
   });
 
+  test('long-press Copy and Cut use the selected editor text and Paste restores it', async () => {
+    const preview = await browser.newPage({
+      viewport: { width: 720, height: 760 }, isMobile: true, hasTouch: true,
+      permissions: ['clipboard-read', 'clipboard-write']
+    });
+    preview.setDefaultTimeout(8000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 8530, titleHtml: 'Clipboard', bodyHtml: '<p>Before <strong>selected words</strong> after</p>',
+            bodyW: 340, bodyH: 200, rolledUp: false }
+        ] });
+        selectAndPan(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      const editor = preview.locator('.ProseMirror[contenteditable="true"]');
+      const menu = preview.locator('.type-menu');
+      const touch = await preview.context().newCDPSession(preview);
+      const hold = async (point, action) => {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+        const item = menu.getByRole('button', { name: action, exact: true });
+        await item.waitFor();
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await item.tap();
+      };
+      const firstWord = await editor.locator('strong').evaluate(element => {
+        const range = document.createRange();
+        range.setStart(element.firstChild, 0);
+        range.setEnd(element.firstChild, 8);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      });
+      await hold(firstWord, 'Copy');
+      assert.equal(await preview.evaluate(() => navigator.clipboard.readText()), 'selected');
+      assert.equal(await editor.locator('strong').textContent(), 'selected words');
+      const selection = await editor.locator('strong').evaluate(element => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        tiptapEditor.focusSelection(range);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      });
+      await hold(selection, 'Cut');
+      assert.equal(await preview.evaluate(() => navigator.clipboard.readText()), 'selected words');
+      assert.equal(await editor.locator('p').first().textContent(), 'Before  after');
+      const body = await editor.boundingBox();
+      await hold({ x: body.x + 35, y: body.y + 65 }, 'Paste');
+      await editor.getByText('selected words', { exact: true }).waitFor();
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('map and body creation menus offer floating node types on right-click and long press', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 620 }, isMobile: true, hasTouch: true });
     preview.setDefaultTimeout(8000);
@@ -4483,6 +4537,96 @@ async function run() {
       await preview.locator('#attachmentMenu').getByRole('button', { name: 'Close PDF view' }).waitFor();
     } finally {
       await preview.close();
+    }
+  });
+
+  test('image and PDF preview menus insert text labels anchored to the attachment', async () => {
+    for (const pdf of [false, true]) {
+      const preview = await browser.newPage({ viewport: { width: 393, height: 760 }, isMobile: true, hasTouch: true });
+      preview.setDefaultTimeout(10000);
+      try {
+        await preview.goto(MAP_URL);
+        await preview.waitForFunction(() => initComplete);
+        await preview.evaluate(pdfBytes => {
+          const image = document.createElement('canvas');
+          image.width = 320;
+          image.height = 1100;
+          image.getContext('2d').fillRect(0, 0, 320, 1100);
+          const attachment = pdfBytes ? { name: 'Plan.pdf', mimeType: 'application/pdf', content: pdfBytes }
+            : { name: 'Plan.png', mimeType: 'image/png', content: image.toDataURL().split(',')[1] };
+          loadJsonData({ schemaVersion: 2, name: 'Media labels', nodes: [
+            { id: 2540, titleHtml: 'Plan', attachment, bodyW: 340, bodyH: 272, rolledUp: false }
+          ] });
+          selectAndPan(nodes[0]);
+        }, pdf ? pdfFixture([[612, 792], [612, 792]]).toString('base64') : null);
+        if (pdf) {
+          await preview.getByRole('button', { name: 'View PDF', exact: true }).tap();
+          await preview.getByRole('img', { name: 'Page 1 of 2 in Plan.pdf' }).waitFor();
+          await preview.getByRole('button', { name: 'Next PDF page' }).tap();
+          await preview.getByRole('img', { name: 'Page 2 of 2 in Plan.pdf' }).waitFor();
+          await preview.locator('#tbMax').tap();
+          await preview.waitForFunction(() => editorMaximized && !document.querySelector('.full-screen-motion'));
+        } else {
+          await preview.waitForFunction(() => MindMap.imageAnnotationSurface(nodes[0]));
+        }
+        const stage = preview.locator(pdf ? '.pdf-page[data-pdf-page="2"]' : '.image-page');
+        const scroller = preview.locator(pdf ? '.pdf-scroll' : '.image-scroll');
+        const press = await stage.evaluate(stage => {
+          const view = stage.closest('.body-content');
+          view.scrollTop += stage.getBoundingClientRect().top - view.getBoundingClientRect().top + 12;
+          const stageRect = stage.getBoundingClientRect();
+          const tools = view.querySelector('.pdf-view-tools')?.getBoundingClientRect();
+          return { x: stageRect.left + 50, y: Math.max(stageRect.top, tools?.bottom ?? view.getBoundingClientRect().top) + 84 };
+        });
+        const touch = await preview.context().newCDPSession(preview);
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [press] });
+        const menu = preview.locator('.type-menu');
+        const label = menu.getByRole('button', { name: 'Text label', exact: true });
+        await label.waitFor();
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await label.tap();
+        await preview.locator('.ProseMirror[contenteditable="true"]').fill('Review this area');
+        await preview.getByRole('button', { name: 'Done', exact: true }).tap();
+
+        const node = preview.locator('.body-canvas > .node.title-hidden');
+        const read = () => node.evaluate(el => {
+          const note = nodes.find(item => item.el === el);
+          const { x, y } = el.getBoundingClientRect();
+          return { x, y, anchor: note.attachmentAnchor, parent: note.parent.id, hidden: el.hasAttribute('data-outside-attachment') };
+        });
+        const placed = await read();
+        assert.equal(placed.parent, 2540);
+        assert.equal(placed.anchor.page, pdf ? 2 : 0);
+        assert.ok(Math.abs(placed.x - press.x) < 3 && Math.abs(placed.y - press.y) < 3, JSON.stringify({ press, placed }));
+        const scrolled = await scroller.evaluate((el, pdf) => {
+          const before = el.scrollTop;
+          el.scrollTop += pdf ? -35 : 35;
+          return el.scrollTop - before;
+        }, pdf);
+        assert.ok(Math.abs(scrolled) >= 30);
+        await preview.waitForFunction(y => Math.abs(document.querySelector('.body-canvas > .node').getBoundingClientRect().top - y) < 3, placed.y - scrolled);
+
+        await preview.evaluate(() => {
+          const size = MindMap.prepareNativeJmm();
+          const bytes = new Uint8Array(size);
+          for (let offset = 0; offset < size; offset += 256 * 1024) {
+            bytes.set(fflate.strToU8(atob(MindMap.readNativeExportChunk(offset)), true), offset);
+          }
+          MindMap.beginNativeJmm();
+          for (let offset = 0; offset < size; offset += 256 * 1024) {
+            MindMap.appendNativeJmmChunk(btoa(fflate.strFromU8(bytes.subarray(offset, offset + 256 * 1024), true)));
+          }
+          MindMap.stageNativeJmm('Media labels.jmm');
+          MindMap.openNativeJmm(null);
+          selectAndPan(nodes[0]);
+          if (nodes[0].rolledUp) nodes[0].setRolled(false, { animate: false });
+        });
+        await node.getByText('Review this area', { exact: true }).waitFor({ state: 'attached' });
+        await preview.waitForFunction(() => !document.querySelector('.body-canvas > .node')?.hasAttribute('data-outside-attachment'));
+        assert.deepEqual((await read()).anchor, placed.anchor);
+      } finally {
+        await preview.close();
+      }
     }
   });
 
