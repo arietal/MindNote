@@ -614,6 +614,54 @@ async function run() {
     }
   });
 
+  test('cloud controls appear for branch selections and bare cloud taps', async () => {
+    const preview = await browser.newPage({ viewport: { width: 960, height: 700 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Cloud selection', nodes: [
+          { id: 7761, titleHtml: 'Root', x: 300, y: 300 },
+          { id: 7762, parentId: 7761, titleHtml: 'Cloud branch', x: 480, y: 300, cloud: { shape: 'rect' } },
+          { id: 7763, parentId: 7762, titleHtml: 'Inside cloud', x: 650, y: 300 },
+          { id: 7764, titleHtml: 'Distant note', x: 1700, y: 300 }
+        ] });
+        restoreJmmViewport({ zoom: 1, originX: 0, originY: 0, centerX: 520, centerY: 360 });
+      });
+      const dots = preview.getByRole('button', { name: 'Cloud options' });
+      const inside = preview.locator('.title').getByText('Inside cloud', { exact: true });
+      const root = preview.locator('.title').getByText('Root', { exact: true });
+      const outline = preview.locator('#clouds > path');
+      assert.equal(await dots.isVisible(), false);
+      await inside.tap();
+      assert.equal(await dots.isVisible(), true);
+      assert.equal(await preview.locator('.cloud-selected').count(), 0);
+      await root.tap();
+      assert.equal(await dots.isVisible(), false);
+
+      const box = await outline.boundingBox();
+      await preview.touchscreen.tap(box.x + box.width / 2, box.y + 10);
+      assert.equal(await dots.isVisible(), true);
+      assert.equal(await preview.locator('.node.selected').count(), 0);
+      assert.equal(await outline.evaluate(path => getComputedStyle(path).strokeWidth), '4px');
+      await dots.tap();
+      assert.equal(await preview.locator('#menu').getByRole('button', { name: 'Border color' }).isVisible(), true);
+      await preview.touchscreen.tap(60, 620);
+      assert.equal(await dots.isVisible(), false);
+      assert.equal(await preview.locator('.cloud-selected').count(), 0);
+
+      const before = await preview.evaluate(() => canvas.scrollLeft);
+      await preview.mouse.move(box.x + box.width / 2, box.y + 10);
+      await preview.mouse.down();
+      await preview.mouse.move(box.x + box.width / 2 - 45, box.y + 10, { steps: 4 });
+      await preview.mouse.up();
+      assert.ok(await preview.evaluate(() => canvas.scrollLeft) > before);
+      assert.equal(await dots.isVisible(), false);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('shape recognition accepts rough outlines and leaves open or tangled strokes freehand', async () => {
     const actual = await page.evaluate(() => {
       const trace = vertices => vertices.slice(1).flatMap(([x, y], i) => {
@@ -690,6 +738,72 @@ async function run() {
 
       await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
       assert.deepEqual(await geometry(), [rightEdge, 100, height + 25]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('resizing a rolled pill preserves its own width separately from the note body', async () => {
+    const preview = await browser.newPage({ viewport: { width: 960, height: 700 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => loadJsonData({ schemaVersion: 2, name: 'Pill width', nodes: [
+        { id: 4143, titleHtml: 'Root', x: 680, y: 420 },
+        { id: 4144, parentId: 4143, side: 'left', titleHtml: 'Left note', x: 420, y: 420,
+          bodyHtml: '<p>Note body</p>', bodyW: 210, bodyH: 132 }
+      ] }));
+      const selectNote = () => preview.evaluate(() => {
+        const note = nodes[1];
+        select(note);
+        restoreJmmViewport({ zoom: 1, originX: 0, originY: 0, centerX: note.x + 60, centerY: note.y + 60 });
+      });
+      const grip = preview.getByRole('button', { name: 'Resize pill width' });
+      const rollup = preview.locator('.node.selected > .titlebar > .rollup');
+      const read = () => preview.evaluate(() => {
+        const node = nodes[1];
+        return { width: node.el.offsetWidth, right: node.x + node.el.offsetWidth,
+          pill: node.pillW ?? null, body: node.bodyW, height: node.bodyH };
+      });
+      const waitWidth = width => preview.waitForFunction(expected => nodes[1].el.offsetWidth === expected, width);
+
+      assert.equal(await grip.isVisible(), false);
+      await selectNote();
+      const initial = await read();
+      const box = await grip.boundingBox();
+      const noteBox = await preview.locator('.node.selected').boundingBox();
+      assert.equal(box.x, noteBox.x);
+      const touch = await preview.context().newCDPSession(preview);
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: point.x - (320 - initial.width), y: point.y + 18 }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await waitWidth(320);
+      assert.deepEqual(await read(), { ...initial, width: 320, pill: 320 });
+
+      await rollup.tap();
+      await preview.locator('.node.selected > .body.open').waitFor();
+      assert.equal(await grip.isVisible(), false);
+      assert.equal((await read()).width, 320);
+      await rollup.tap();
+      await grip.waitFor();
+      const saved = await preview.evaluate(() => MindMap.prepareJmmSave().content);
+      assert.equal(Object.hasOwn(JSON.parse(saved).nodes[1], 'pillW'), false);
+      await preview.reload();
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(data => loadJsonData(JSON.parse(data)), saved);
+      await selectNote();
+      assert.deepEqual(await read(), { ...initial, width: 320, pill: 320 });
+
+      await grip.press('Home');
+      await waitWidth(initial.width);
+      assert.deepEqual(await read(), initial);
+      await rollup.tap();
+      await waitWidth(210);
+      await rollup.tap();
+      await grip.waitFor();
+      await waitWidth(initial.width);
+      assert.equal((await read()).pill, null);
     } finally {
       await preview.close();
     }
@@ -975,7 +1089,7 @@ async function run() {
         const title = task.el.querySelector('.title');
         const range = document.createRange();
         range.selectNodeContents(title.querySelector('p') || title);
-        const lines = [...range.getClientRects()].map(rect => rect.width);
+        const lines = [...range.getClientRects()].map(rect => Math.round(rect.width * 64) / 64);
         return {
           width: task.el.offsetWidth, height: task.el.offsetHeight, lines,
           spareWidth: title.offsetWidth - Math.max(...lines),

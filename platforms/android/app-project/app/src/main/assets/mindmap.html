@@ -804,6 +804,11 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .drop-highlight { outline: 3px solid #e1a923; outline-offset: 2px; }
   .node .resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: se-resize; touch-action: none; background: linear-gradient(135deg, transparent 50%, #aaa 50%); border-radius: 0 0 14px 0; z-index: 4; }
   .node.side-left > .body > .resize { left: 0; right: auto; cursor: sw-resize; background: linear-gradient(225deg, transparent 50%, #aaa 50%); border-radius: 0 0 0 14px; }
+  .node > .pill-resize { display: none; position: absolute; right: 0; bottom: 0; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; cursor: ew-resize; touch-action: none; z-index: 5; }
+  .node.selected.rolled:not(.editing, .maximized) > .pill-resize { display: block; }
+  .pill-resize::after { content: ''; position: absolute; right: 5px; bottom: 5px; width: 8px; height: 8px; border: solid #64748b; border-width: 0 2px 2px 0; }
+  .node.side-left > .pill-resize { left: 0; right: auto; }
+  .node.side-left > .pill-resize::after { left: 5px; right: auto; border-width: 0 0 2px 2px; }
   .node .fold { position: absolute; left: -22px; top: 9px; width: 18px; height: 18px; background: #888; border-radius: 50%; text-align: center; line-height: 18px; font-size: 11px; color: #fff; z-index: 3; }
   .node-btn { position: absolute; width: 22px; height: 22px; border-radius: 50%; background: #fff; color: #333; border: 1px solid #ccc; font-size: 14px; z-index: 20; display: none; line-height: 20px; text-align: center; padding: 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   .edit-bar { position: fixed; top: 40px; left: 0; right: 0; display: none; gap: 2px; z-index: 1000; background: #fff; padding: 4px 6px; flex-wrap: nowrap; overflow-x: scroll; overflow-y: hidden; border-bottom: 1px solid #ddd; touch-action: pan-x; -webkit-overflow-scrolling: touch; }
@@ -981,9 +986,12 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .progress-popup input[type=number] { width: 50px; padding: 4px; border: 1px solid #ccc; border-radius: 4px; }
   .cloud-dots {
     position: absolute; width: 22px; height: 22px; background: #3a3a3a; border: 1px solid #777;
-    border-radius: 4px; cursor: pointer; z-index: 6;
+    border-radius: 4px; padding: 0; cursor: pointer; z-index: 6;
     display: flex; align-items: center; justify-content: center; gap: 3px;
   }
+  .cloud-dots[hidden] { display: none; }
+  #clouds > .cloud-selected { stroke-width: 4; }
+  #canvas.panning #clouds > path { cursor: grabbing; }
   .rollup::before { content: ''; display: block; }
   /* Unroll: unfilled square, thicker top edge */
   .rollup.icon-unroll::before {
@@ -2605,16 +2613,19 @@ const edgesSvg = document.getElementById('edges');
 const annLayer = document.getElementById('annLayer');
 let nodes = [];
 let selected = null;
+let selectedCloud = null;
 let activeJmmId = null;
 let jmmLayoutTimer = null;
 const JMM_LAYOUT_PREFIX = 'mindnote-layout-v1:';
 const jmmLayoutCache = new Map();
 const JMM_LAYOUT_KEYS = ['x', 'y', 'side', 'folded', 'rolledUp', 'boardW', 'boardH', 'bodyW',
-  'bodyH', 'layoutMode', 'currentPage', '_manualSize', 'innerPanX', 'innerPanY', 'innerZoom'];
+  'bodyH', 'pillW', 'layoutMode', 'currentPage', '_manualSize', 'innerPanX', 'innerPanY', 'innerZoom'];
 let multi = new Set();
 function syncMulti() {
+  selectedCloud = null;
   nodes.forEach(nd => nd.el.classList.toggle('selected', multi.has(nd)));
   selected = multi.size ? [...multi][multi.size - 1] : null;
+  updateCloudSelection();
   applyDepthColors();
   updateNodeButtons();
   updateRollButtons();
@@ -2742,6 +2753,7 @@ function measureTitleWidth(titleEl, text, maxWidth, fitWrapped) {
 }
 
 function calcPillWidth(n, titleEl, { draft = false } = {}) {
+  if (n.pillW != null) return n.pillW;
   const editing = n.el.classList.contains('editing');
   if (n.titleHidden && !editing) return Math.min(MAX_PILL, Math.max(160, n.bodyW || 180));
   const isFormula = (n.titleHtml || n.text || '').startsWith('=');
@@ -2795,6 +2807,12 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   const dots = el.querySelector('.dots');
   const chk = el.querySelector('.chk');
   const resizeHandle = el.querySelector('.resize');
+  const pillResize = document.createElement('button');
+  pillResize.type = 'button';
+  pillResize.className = 'pill-resize';
+  pillResize.title = 'Drag to set pill width. Double-click to auto-size.';
+  pillResize.setAttribute('aria-label', 'Resize pill width');
+  el.appendChild(pillResize);
   const compactNote = el.querySelector('.compact-note');
 
   function applyWidth(w, animate) {
@@ -2819,7 +2837,6 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     rollup.classList.toggle('icon-unroll', up);
     rollup.classList.toggle('icon-roll', !up);
     if (up) {
-      if (el.style.width) n.bodyW = parseInt(el.style.width) || n.bodyW;
       // Animate height down first
       const currentH = body.offsetHeight;
       body.style.transition = animate ? 'height 0.3s ease, max-height 0.3s ease, opacity 0.2s ease' : 'none';
@@ -2860,12 +2877,17 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
         renderCanvasInk(n);
       }
       if (n.attachment || n._source?.attachment) MindMap.renderAttachment(n, bodyContent);
+      const openWidth = Math.max(n.bodyW || 160, calcPillWidth(n, title));
       // Use saved manual height if set, otherwise measure content
       body.style.maxHeight = 'none';
       body.style.height = 'auto';
       body.style.position = 'absolute';
       body.style.visibility = 'hidden';
+      body.style.boxSizing = 'border-box';
+      body.style.width = openWidth + 'px';
       const measured = Math.min(400, Math.max(80, bodyContent.scrollHeight || 120));
+      body.style.width = '';
+      body.style.boxSizing = '';
       body.style.position = '';
       body.style.visibility = '';
       body.style.height = '0px';
@@ -2876,7 +2898,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       body.classList.add('open');
       body.style.height = contentH + 'px';
       body.style.maxHeight = contentH + 'px';
-      applyWidth(n.bodyW || Math.max(calcPillWidth(n, title), 160), animate);
+      applyWidth(openWidth, animate);
       if (!animate) {
         void body.offsetHeight;
         body.style.transition = '';
@@ -2954,14 +2976,17 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     // Double-click only enters edit mode or edits an existing nested node.
     // Adding a nested map is done from the edit toolbar plus menu.
   }, true);
-  resizeHandle.onpointerdown = (e) => {
-    if (e.button !== 0 || resizing || el.classList.contains('maximized')) return;
+  function startResize(e) {
+    if (e.button !== 0 || resizing || pinch || ptrs.size > 1 || el.classList.contains('maximized')) return;
+    const handle = e.currentTarget;
+    const pillOnly = handle === pillResize;
     e.stopPropagation();
     e.preventDefault();
-    resizeHandle.setPointerCapture(e.pointerId);
+    handle.setPointerCapture(e.pointerId);
     resizing = true;
     const startX = e.clientX, startY = e.clientY;
     const startW = el.offsetWidth, startH = parseFloat(getComputedStyle(body).height);
+    const startPillWidth = n.pillW;
     const fromLeft = n.side === 'left';
     const directionX = fromLeft ? -1 : 1;
     const startNodeRight = n.x + startW;
@@ -2977,7 +3002,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     };
     const startScroll = scrollPosition();
     nodes.forEach(nd => nd.el.style.transition = 'none');
-    body.style.transition = 'none';
+    if (!pillOnly) body.style.transition = 'none';
     let raf = 0;
     let pointer = e;
     const resize = (autoPan = true) => {
@@ -2989,14 +3014,19 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       const scroll = scrollPosition();
       const dx = x - startX + scroll.x - startScroll.x;
       const dy = y - startY + scroll.y - startScroll.y;
-      const w = Math.max(100, startW + directionX * dx / scale);
-      const h = Math.max(40, startH + dy / scale);
+      const width = Math.max(MIN_PILL, startW + directionX * dx / scale);
+      const w = pillOnly ? Math.round(width) : width;
       el.style.width = w + 'px';
-      n.bodyW = w;
-      body.style.width = '';
-      body.style.maxHeight = h + 'px';
-      body.style.height = h + 'px';
-      n.bodyH = h;
+      if (pillOnly) {
+        n.pillW = w === startW ? startPillWidth : w;
+      } else {
+        const h = Math.max(40, startH + dy / scale);
+        n.bodyW = w;
+        body.style.width = '';
+        body.style.maxHeight = h + 'px';
+        body.style.height = h + 'px';
+        n.bodyH = h;
+      }
       if (fromLeft) {
         n.x = startNodeRight - w;
         setNodePos(n);
@@ -3006,7 +3036,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
         const edgeSpeed = (value, start, edge) => value > start ? Math.max(0, Math.min(14, (value - edge + 32) / 2)) : 0;
         const edgeX = fromLeft ? left : right;
         const panX = directionX * edgeSpeed(directionX * pointer.clientX, directionX * startX, directionX * edgeX);
-        const panY = edgeSpeed(pointer.clientY, startY, bottom);
+        const panY = pillOnly ? 0 : edgeSpeed(pointer.clientY, startY, bottom);
         if (panX || panY) {
           if (canvasOwner) {
             canvasOwner.innerPanX = (canvasOwner.innerPanX ?? 0) - panX / scaleX;
@@ -3047,18 +3077,47 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       }
       resizing = false;
       nodes.forEach(nd => nd.el.style.transition = '');
-      body.style.transition = '';
-      resizeHandle.removeEventListener('pointermove', onMove);
-      resizeHandle.removeEventListener('pointerup', onUp);
-      resizeHandle.removeEventListener('pointercancel', onUp);
+      if (!pillOnly) body.style.transition = '';
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+      handle.removeEventListener('lostpointercapture', onUp);
       if (fromLeft && n.isFloatingRoot && !n.parent && nodes[0]) n._rootDx = n.x - nodes[0].x;
       layoutPreservingNode(n);
       if (editorAnnotating) syncInkOverlay();
       queueJmmLayoutSave();
     };
-    resizeHandle.addEventListener('pointermove', onMove);
-    resizeHandle.addEventListener('pointerup', onUp);
-    resizeHandle.addEventListener('pointercancel', onUp);
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+    handle.addEventListener('lostpointercapture', onUp);
+  }
+  resizeHandle.onpointerdown = pillResize.onpointerdown = startResize;
+  function setPillWidth(width) {
+    if (n.pillW === width || resizing) return;
+    const oldWidth = el.offsetWidth;
+    const transition = el.style.transition;
+    n.pillW = width;
+    n.updatePillWidth(false);
+    if (n.side === 'left') {
+      n.x += oldWidth - el.offsetWidth;
+      if (n.isFloatingRoot && !n.parent && nodes[0]) n._rootDx = n.x - nodes[0].x;
+      setNodePos(n);
+    }
+    el.style.transition = transition;
+    layoutPreservingNode(n);
+    queueJmmLayoutSave();
+  }
+  pillResize.ondblclick = event => {
+    event.stopPropagation();
+    setPillWidth(undefined);
+  };
+  pillResize.onkeydown = event => {
+    const step = event.key === 'ArrowLeft' ? -10 : event.key === 'ArrowRight' ? 10 : 0;
+    if (!step && event.key !== 'Home') return;
+    event.preventDefault();
+    event.stopPropagation();
+    setPillWidth(step ? Math.max(MIN_PILL, el.offsetWidth + step * (n.side === 'left' ? -1 : 1)) : undefined);
   };
   const foldBtn = el.querySelector('.fold');
   function updateFoldBtn() {
@@ -3417,13 +3476,15 @@ function handleBoardDblClick(n, e) {
   select(n);
   if (typeof openTiptapEditor === 'function') openTiptapEditor(n, 'body');
 }
-function select(n) {
+function select(n, { cloud = null } = {}) {
   const prev = selected;
   multi.clear();
   if (n) multi.add(n);
   if (selected && selected.el) selected.el.classList.remove('selected');
   selected = n;
+  selectedCloud = cloud;
   nodes.forEach(nd => { if (nd.el) nd.el.classList.toggle('selected', multi.has(nd)); });
+  updateCloudSelection();
   const changed = [];
   if (prev && prev !== n && prev.updatePillWidth) { prev.updatePillWidth(); changed.push(prev.el); }
   if (n && n.updatePillWidth) { n.updatePillWidth(); changed.push(n.el); }
@@ -3723,10 +3784,13 @@ function showTypeMenu(anchor, onPick, floating = false, actions = []) {
   });
 });
 
+function isMapSurface(target) {
+  return target === canvas || target === content || target === edgesSvg || target.matches('#clouds > path[data-cloud-node]');
+}
 function floatingCreationTarget(event) {
   if (mode !== 'select' || editorAnnotating || resizing || linkPick || crossEdgeSource) return null;
   const point = { x: event.clientX, y: event.clientY };
-  if ([canvas, content, edgesSvg].includes(event.target)) {
+  if (isMapSurface(event.target)) {
     if (editorMaximized || !nodes[0]) return null;
     const rect = content.getBoundingClientRect();
     return { point, root: nodes[0], owner: null, x: (point.x - rect.left) / pinchScale, y: (point.y - rect.top) / pinchScale };
@@ -4766,8 +4830,24 @@ function boardFrameRect(node) {
   const x = node._frameX ?? (node.side === 'left' ? node.x + nodeW(node) - width : node.x);
   return { x, y: node.y - BOARD_FRAME_TOP, width, height };
 }
+const cloudControls = new Map();
+function updateCloudSelection() {
+  if (selectedCloud && !cloudControls.has(selectedCloud)) selectedCloud = null;
+  const selection = [...multi];
+  for (const [node, { path, button }] of cloudControls) {
+    const cloudSelected = node === selectedCloud;
+    button.hidden = !cloudSelected && !selection.some(n => n === node || isDescendantOf(n, node));
+    path.classList.toggle('cloud-selected', cloudSelected);
+    if (node.cloud?.board || node.type === 'board') {
+      const boardSelected = cloudSelected || multi.has(node);
+      path.setAttribute('stroke-dasharray', boardSelected ? 'none' : (node._isShadow ? '8 2 2 2' : '8 4'));
+      path.setAttribute('stroke-width', boardSelected ? '3' : '2');
+    }
+  }
+}
 function drawClouds() {
   if (editorMaximized) return;
+  cloudControls.clear();
   const host = document.getElementById('cloudDotsHost');
   if (host) host.innerHTML = '';
   let svg = document.getElementById('clouds');
@@ -4818,38 +4898,14 @@ function drawClouds() {
       topX = x - 11; topY = y - 26;
     }
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.dataset.cloudNode = n.id;
     path.setAttribute('d', pathD);
     const fill = n.cloud.fill || DEFAULT_CLOUD_STYLE.fill;
     path.setAttribute('fill', fill);
     path.setAttribute('stroke', n.cloud.border || DEFAULT_CLOUD_STYLE.border);
     path.setAttribute('stroke-width', '2');
-    // Enable pointer events only when annotating
     path.style.cursor = 'pointer';
-    path.style.pointerEvents = mode === 'annotate' ? 'all' : 'none';
-    path.onpointerdown = (e) => {
-      if (mode === 'annotate') return;
-      // Temporarily hide path to check what's underneath
-      path.style.pointerEvents = 'none';
-      const under = document.elementFromPoint(e.clientX, e.clientY);
-      path.style.pointerEvents = 'all';
-      const nodeEl = under && under.closest('.node');
-      if (nodeEl) return;
-      e.stopPropagation();
-    };
-    path.onclick = (e) => {
-      if (mode === 'annotate') return;
-      // Temporarily hide path to check what's underneath
-      path.style.pointerEvents = 'none';
-      const under = document.elementFromPoint(e.clientX, e.clientY);
-      path.style.pointerEvents = 'all';
-      const nodeEl = under && under.closest('.node');
-      if (nodeEl) {
-        const clickedNode = nodes.find(nd => nd.el === nodeEl);
-        if (clickedNode) { select(clickedNode); return; }
-      }
-      e.stopPropagation();
-      select(n);
-    };
+    path.style.pointerEvents = mode === 'annotate' ? 'all' : 'fill';
     path.ondblclick = (e) => {
       e.stopPropagation();
       select(n);
@@ -4860,12 +4916,6 @@ function drawClouds() {
       const annBar = document.getElementById('annBar');
       if (annBar) { annBar.style.display = 'flex'; annBar.classList.add('open'); }
     };
-    if (n.cloud.board || n.type === 'board') {
-      const isSelected = n === selected;
-      const isShadow = n._isShadow;
-      path.setAttribute('stroke-dasharray', isSelected ? 'none' : (isShadow ? '8 2 2 2' : '8 4'));
-      path.setAttribute('stroke-width', isSelected ? '3' : '2');
-    }
     if (n.type === 'board' && n.cloud.paper && n.cloud.paper !== 'plain') {
       const pat = document.createElementNS('http://www.w3.org/2000/svg', 'pattern');
       const pid = 'paper' + n.id;
@@ -4901,13 +4951,17 @@ function drawClouds() {
       path.setAttribute('fill', 'url(#' + pid + ')');
     }
     svg.appendChild(path);
-    const btn = document.createElement('div');
+    const btn = document.createElement('button');
+    btn.type = 'button';
     btn.className = 'cloud-dots';
+    btn.setAttribute('aria-label', 'Cloud options');
     btn.innerHTML = '<i></i><i></i><i></i>';
     btn.style.left = topX + 'px'; btn.style.top = topY + 'px';
     btn.onclick = (e) => { e.stopPropagation(); showCloudMenu(n, btn); };
     host.appendChild(btn);
+    cloudControls.set(n, { path, button: btn });
   });
+  updateCloudSelection();
 }
 
 // =============================================================================
@@ -5012,8 +5066,8 @@ function updateAdaptiveToolbar() {
 }
 // Hook into selection changes
 const origSelect = select;
-select = function(n) {
-  origSelect(n);
+select = function(n, options) {
+  origSelect(n, options);
   updateAdaptiveToolbar();
 };
 
@@ -6397,12 +6451,13 @@ document.addEventListener('pointerdown', (e) => {
   if (editingNode || editorAnnotating) return;
   ptrs.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
   if (panStart && ptrs.size > 1) endPanMode();
-  const blank = e.target === canvas || e.target === content || e.target === edgesSvg;
+  const blank = isMapSurface(e.target);
   if (!blank || e.button !== 0 || ptrs.size !== 1 || gesture !== 'idle' || mode !== 'select'
       || editorMaximized || isEditing() || linkPick || crossEdgeSource) return;
   panStart = {
     pointerId: e.pointerId, pointerType: e.pointerType, threshold: canvasDragThreshold(e),
-    x: e.clientX, y: e.clientY, left: canvas.scrollLeft, top: canvas.scrollTop
+    x: e.clientX, y: e.clientY, left: canvas.scrollLeft, top: canvas.scrollTop,
+    cloudId: Number(e.target.dataset.cloudNode)
   };
 }, true);
 
@@ -6446,7 +6501,7 @@ document.addEventListener('pointerup', (e) => {
   if (panStart?.pointerId === e.pointerId) {
     if (gesture === 'idle' && Math.hypot(e.clientX - panStart.x, e.clientY - panStart.y) < panStart.threshold) {
       clearAllFocus();
-      select(null);
+      select(null, { cloud: nodes.find(node => node.id === panStart.cloudId && node.cloud) || null });
     }
     endPanMode();
   }
@@ -9007,7 +9062,7 @@ document.addEventListener('pointerdown', (e) => {
   if (e.target.closest('.node.editing')) return;
   if (e.target.closest('#noteImageControls')) return;
   if (e.target.closest('.pdf-view') && MindMap.isPdfNode(bodyAnnotationNode)) return;
-  if (e.target.closest('.resize')) return;
+  if (e.target.closest('.resize, .pill-resize')) return;
   if (e.target.closest('#editBar')) return;
   if (e.target.closest('#styleMenu')) return;
   if (e.target.closest('#fontDlg') || e.target.closest('#linkDlg') || e.target.closest('#alignMenu') || e.target.closest('#valignMenu')) return;
@@ -12526,7 +12581,7 @@ window.MindMap = {
     canvas.style.touchAction = (m === 'annotate') ? 'none' : 'auto';
     // Update board path pointer events
     document.querySelectorAll('#clouds path').forEach(p => {
-      p.style.pointerEvents = m === 'annotate' ? 'all' : 'none';
+      p.style.pointerEvents = m === 'annotate' ? 'all' : 'fill';
     });
     if (editorAnnotating) setEditorAnnotate(false);
   },
@@ -13256,6 +13311,7 @@ function createShadowNode(source, parent) {
   sh.titleHidden = source.titleHidden;
   sh.bodyW = source.bodyW;
   sh.bodyH = source.bodyH;
+  sh.pillW = source.pillW;
   sh.isNestedMapRoot = !!(source._inBody && source.isNestedMapRoot && source.parent === parent._source);
   sh._inBody = !!parent._inBody || sh.isNestedMapRoot;
   mountBranchNode(sh);
@@ -13686,6 +13742,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     Object.assign(copy, fields);
     copy.bodyW = source.bodyW;
     copy.bodyH = source.bodyH;
+    copy.pillW = source.pillW;
     copy.boardW = source.boardW;
     copy.boardH = source.boardH;
     copy.el.classList.replace('shape-rectangle', 'shape-' + copy.pillShape);
@@ -14074,6 +14131,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
       const size = mapNumber(raw[key]);
       if (size > 0) layout[key] = size;
     }
+    const pillW = mapNumber(raw.pillW);
+    if (pillW > 0) layout.pillW = Math.max(MIN_PILL, Math.round(pillW));
     for (const key of ['folded', 'rolledUp', '_manualSize']) {
       if (typeof raw[key] === 'boolean') layout[key] = raw[key];
     }
