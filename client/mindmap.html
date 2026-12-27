@@ -10214,9 +10214,11 @@ function tryTransformInkSelection(event, point) {
   const local = rotateInkPoint(start, center, -angle);
   const screenOffset = point({ clientX: event.clientX + (event.pointerType === 'touch' ? 12 : 8), clientY: event.clientY });
   const hitRadius = Math.max(6, Math.hypot(screenOffset[0] - start[0], screenOffset[1] - start[1]));
-  const hits = p => Math.hypot(local[0] - p[0], local[1] - p[1]) <= hitRadius;
-  const rotating = hits(rotateHandle);
-  const corner = rotating ? -1 : corners.findIndex(hits);
+  const distances = [...corners, rotateHandle].map(([x, y]) => Math.hypot(local[0] - x, local[1] - y));
+  const nearest = Math.min(...distances);
+  const grip = nearest <= hitRadius ? distances.indexOf(nearest) : -1;
+  const rotating = grip === corners.length;
+  const corner = rotating ? -1 : grip;
   const inside = local[0] >= box.minX - 4 && local[0] <= box.maxX + 4 && local[1] >= box.minY - 4 && local[1] <= box.maxY + 4;
   if (!rotating && corner < 0 && !inside) { selectedStrokes = []; redrawInk(); return false; }
   const originals = selectedStrokes.map(stroke => ({ stroke, before: inkGeometry(stroke), bounds: stroke.bounds || strokeBounds(stroke) }));

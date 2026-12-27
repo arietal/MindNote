@@ -1075,10 +1075,21 @@ async function run() {
         await preview.mouse.move(bounds.x + toX, bounds.y + toY, { steps: 6 });
         await preview.mouse.up();
       };
+      const length = ({ points: [start, end] }) => Math.hypot(end[0] - start[0], end[1] - start[1]);
+      // On a thin line the upper and lower grips share part of their touch targets.
+      const lowerRight = await handle(3);
+      await send('touchStart', ...lowerRight);
+      await send('touchMove', lowerRight[0], lowerRight[1] - 38);
+      await send('touchEnd');
+      const shrunk = await read();
+      assert.ok(length(shrunk) < length(moved) - 1, 'Dragging the lower corner inward should shrink the line');
       const corner = await handle(3);
       await handleDrag(corner, [corner[0] + 35, corner[1]]);
       const resized = await read();
-      assert.ok(resized.points[1][0] - resized.points[0][0] > moved.points[1][0] - moved.points[0][0] + 25);
+      assert.ok(length(resized) > length(shrunk) + 25);
+      const right = await handle(3);
+      await handleDrag(right, [right[0] - 28, right[1]]);
+      assert.ok(length(await read()) < length(resized) - 20);
       const rotate = await handle(null);
       const center = await preview.evaluate(() => inkSelectionFrame().center);
       await handleDrag(rotate, [center[0] + 20, center[1]]);
