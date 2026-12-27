@@ -1465,12 +1465,12 @@ async function run() {
           { id: 8545, parentId: 8543, titleHtml: 'Leaf' }
         ] });
       });
-      const setLayout = async (id, value) => {
+      const setLayout = async (id, value, action = 'Apply') => {
         await preview.evaluate(id => showNodeSettings(nodes.find(node => node.id === id)), id);
         const properties = preview.getByRole('dialog', { name: 'Node properties' });
         await properties.getByRole('tab', { name: 'Layout' }).click();
         await properties.getByRole('combobox', { name: 'Branch layout' }).selectOption(value);
-        await properties.getByRole('button', { name: 'Apply', exact: true }).click();
+        await properties.getByRole('button', { name: action, exact: true }).click();
       };
       const boxes = () => preview.evaluate(() => nodes.map(node => ({
         id: node.id, x: node.x, y: node.y, mode: branchLayoutFor(node)
@@ -1481,11 +1481,21 @@ async function run() {
       };
       const [root, right, left] = await boxes();
       assert.ok(left.x < root.x && right.x > root.x);
-      await setLayout(8540, 'top-down');
+      await setLayout(8540, 'top-down', 'Apply and reflow');
       const hierarchy = await boxes();
       assert.ok(hierarchy.slice(1).every(node => node.y > hierarchy[0].y && node.mode === 'top-down'));
       assert.equal(hierarchy[1].y, hierarchy[2].y);
       assert.notEqual(hierarchy[1].x, hierarchy[2].x);
+
+      await preview.evaluate(() => selectAndPan(nodes.find(node => node.id === 8541)));
+      const bar = preview.locator('.node.selected > .titlebar');
+      await preview.waitForFunction(() => !selected.el.getAnimations().some(animation => animation.playState === 'running'));
+      const start = await bar.boundingBox();
+      await preview.mouse.move(start.x + 25, start.y + 16);
+      await preview.mouse.down();
+      await preview.mouse.move(start.x + 55, start.y + 30, { steps: 5 });
+      await preview.mouse.up();
+      assert.deepEqual(await boxes(), hierarchy);
 
       await setLayout(8543, 'list');
       await setLayout(8540, 'vertical');
@@ -1499,7 +1509,6 @@ async function run() {
       assert.deepEqual(await offsets(), expectedOffsets);
       assert.equal((await boxes())[3].mode, 'list');
       await preview.evaluate(() => selectAndPan(nodes.find(node => node.id === 8541)));
-      const bar = preview.locator('.node.selected > .titlebar');
       await preview.waitForFunction(() => !selected.el.getAnimations().some(animation => animation.playState === 'running'));
       const drag = await bar.boundingBox();
       await preview.mouse.move(drag.x + 25, drag.y + 16);

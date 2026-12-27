@@ -3476,7 +3476,7 @@ function showNodeSettings(n) {
             </select>
           </label>
           <label>Content block layout <select name="layout"><option value="flow">Flow</option><option value="absolute">Absolute</option></select></label>
-          <button class="property-button" type="button" data-property-action="force">Apply and run force layout</button>
+          <button class="property-button" type="button" data-property-action="reflow">Apply and reflow</button>
         </section>
         <section role="tabpanel" id="nsData" hidden>
           <label>Variable name <input name="variable" type="text" placeholder="$name"></label>
@@ -3620,11 +3620,11 @@ function showNodeSettings(n) {
     n.updatePillWidth(false);
     n.updateFoldBtn();
     n.el.style.transition = transition;
-    const nested = branchLayoutChanged ? nodes.filter(node =>
+    const reflowBranches = branchLayoutChanged || action === 'reflow';
+    const nested = reflowBranches ? nodes.filter(node =>
       node._inBody && node.isNestedMapRoot && node.el.isConnected && isDescendantOf(node, n)) : [];
-    layoutAffectedBranches([n, ...nested], branchLayoutChanged || edgeStyleChanged);
+    layoutAffectedBranches([n, ...nested], reflowBranches || edgeStyleChanged);
     dlg.close();
-    if (action === 'force') layoutForce(nodes[0]);
     if (action === 'table') showTableSchemaDialog(n);
   };
   for (const button of dlg.querySelectorAll('[data-property-action]')) {
@@ -5970,47 +5970,6 @@ function applyDepthColors() {
     n.depthColor = c;
     n.el.style.setProperty('--node-depth-color', c);
   });
-}
-function layoutForce(root, iterations = 100) {
-  const repulsion = 800;
-  const attraction = 0.05;
-  const damping = 0.8;
-  const hGap = 60;
-  const vGap = 40;
-  nodes.forEach(n => { n.vx = 0; n.vy = 0; });
-  for (let iter = 0; iter < iterations; iter++) {
-    nodes.forEach(a => {
-      nodes.forEach(b => {
-        if (a === b) return;
-        const dx = b.x - a.x, dy = b.y - a.y;
-        const dist = Math.max(1, Math.hypot(dx, dy));
-        const force = repulsion / (dist * dist);
-        a.vx -= (dx / dist) * force;
-        a.vy -= (dy / dist) * force;
-      });
-    });
-    nodes.forEach(n => {
-      if (!n.parent) return;
-      const p = n.parent;
-      const goLeft = n.side === 'left';
-      const targetX = goLeft ? p.x - nodeW(n) - hGap : p.x + nodeW(p) + hGap;
-      const sibs = p.children.filter(c => c.side === n.side);
-      const idx = sibs.indexOf(n);
-      const targetY = p.y + (idx - (sibs.length - 1) / 2) * (nodeH(n) + vGap);
-      n.vx += (targetX - n.x) * attraction;
-      n.vy += (targetY - n.y) * attraction;
-    });
-    nodes.forEach(n => {
-      if (n === root) return;
-      n.vx *= damping;
-      n.vy *= damping;
-      n.x += n.vx;
-      n.y += n.vy;
-      setNodePos(n);
-    });
-  }
-  drawEdges();
-  drawClouds();
 }
 let pinchActive = false;
 let pinchCooldown = null;
