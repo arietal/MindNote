@@ -2914,11 +2914,10 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   }
   n.setRolled = setRolled;
   el.classList.add('rolled');
-  rollup.onclick = (e) => {
-    e.stopPropagation();
+  wireToolbarButton(rollup, () => {
     select(n);
     setRolled(!n.rolledUp, { panOnUnroll: true });
-  };
+  }, event => !pinch && !resizing && !event.touches?.length);
   dots.onclick = (e) => {
     e.stopPropagation();
     if (selected !== n || n._justSelected) { select(n); return; }
@@ -7809,7 +7808,7 @@ function createToolbar(opts) {
     close() { menu.classList.remove('open'); menu.style.display = ''; }
   };
 }
-function wireToolbarButton(btn, action) {
+function wireToolbarButton(btn, action, canActivate) {
   if (!btn || typeof action !== 'function') return;
   btn.onmousedown = (e) => e.preventDefault();
   // Touch: mousedown preventDefault can swallow the click on mobile.
@@ -7822,7 +7821,7 @@ function wireToolbarButton(btn, action) {
     const t = e.changedTouches[0];
     const moved = Math.abs(t.clientX - btn._ts.x) > 8 || Math.abs(t.clientY - btn._ts.y) > 8;
     btn._ts = null;
-    if (moved) return;
+    if (moved || canActivate?.(e) === false) return;
     e.preventDefault();
     e.stopPropagation();
     btn._touchHandled = true;
@@ -7833,6 +7832,7 @@ function wireToolbarButton(btn, action) {
       btn._touchHandled = false;
       if (e.pointerType === 'touch' || e.sourceCapabilities?.firesTouchEvents) return;
     }
+    if (canActivate?.(e) === false) return;
     e.preventDefault();
     e.stopPropagation();
     action(e);
