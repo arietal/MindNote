@@ -10765,7 +10765,12 @@ function paintFreehandStroke(ctx, s) {
 }
 let stylusActive = false;
 let endOverlayInput = null;
+let overlayInputPointerType = null;
 let annotationTouch = null;
+const heldAnnotationTouches = new Set();
+const rejectedAnnotationTouches = new Set();
+const STYLUS_PAUSE_MS = 450;
+let stylusPauseUntil = 0;
 let highlighterColor;
 function annotationWidth(tool) {
   if (tool === 'highlighter') return window._highlighterWidth ?? 14;
@@ -10781,7 +10786,23 @@ function annotationOpacity(tool) {
 function annotationColor(tool) {
   return tool === 'highlighter' ? highlighterColor || '#fdd835' : window._color || '#FFEB3B';
 }
-function isPalm(e) { return stylusActive && e.pointerType === 'touch'; }
+function isPalm(event) {
+  return event.pointerType === 'touch' && (stylusActive || rejectedAnnotationTouches.has(event.pointerId)
+    || (rejectedAnnotationTouches.size > 0 && performance.now() < stylusPauseUntil));
+}
+document.addEventListener('pointerdown', event => {
+  if (!editorAnnotating || event.pointerType !== 'touch') return;
+  heldAnnotationTouches.add(event.pointerId);
+  if (isPalm(event)) rejectedAnnotationTouches.add(event.pointerId);
+}, true);
+function releaseAnnotationTouch(event) {
+  if (event.pointerType !== 'touch') return;
+  heldAnnotationTouches.delete(event.pointerId);
+  rejectedAnnotationTouches.delete(event.pointerId);
+  if (!rejectedAnnotationTouches.size) stylusPauseUntil = 0;
+}
+document.addEventListener('pointerup', releaseAnnotationTouch, true);
+document.addEventListener('pointercancel', releaseAnnotationTouch, true);
 function trackOverlayPointer(start, move, finish) {
   const { wrap } = inkOverlay;
   const matches = event => event.pointerId === start.pointerId;
@@ -10790,12 +10811,17 @@ function trackOverlayPointer(start, move, finish) {
   const endEvents = ['pointerup', 'pointercancel', 'lostpointercapture'];
   const stop = commit => {
     endOverlayInput = null;
-    if (start.pointerType === 'pen') stylusActive = false;
+    overlayInputPointerType = null;
+    if (start.pointerType === 'pen') {
+      stylusActive = false;
+      stylusPauseUntil = rejectedAnnotationTouches.size ? performance.now() + STYLUS_PAUSE_MS : 0;
+    }
     wrap.removeEventListener('pointermove', update);
     for (const type of endEvents) wrap.removeEventListener(type, end);
     finish(commit);
   };
   endOverlayInput = stop;
+  overlayInputPointerType = start.pointerType;
   if (start.pointerType === 'pen') stylusActive = true;
   wrap.addEventListener('pointermove', update);
   for (const type of endEvents) wrap.addEventListener(type, end);
@@ -10853,7 +10879,7 @@ function annotationNavigation({ x, y, distance }) {
 }
 
 document.addEventListener('touchstart', event => {
-  if (!editorAnnotating || stylusActive || resizing) return;
+  if (!editorAnnotating || stylusActive || rejectedAnnotationTouches.size || resizing) return;
   const touches = Array.from(event.touches);
   if (touches.length === 1) {
     const [touch] = touches;
@@ -10892,7 +10918,13 @@ document.addEventListener('touchcancel', endAnnotationTouch, true);
 function onOverlayDown(e) {
   if (!editorAnnotating || e.button !== 0) return;
   e.preventDefault(); e.stopPropagation();
-  if (!e.isPrimary || endOverlayInput || isPalm(e) || (e.pointerType === 'touch' && annotationTouch?.pinch)) return;
+  if (!e.isPrimary || isPalm(e) || (e.pointerType === 'touch' && annotationTouch?.pinch)) return;
+  if (e.pointerType === 'pen' && (!endOverlayInput || overlayInputPointerType === 'touch')) {
+    for (const id of heldAnnotationTouches) rejectedAnnotationTouches.add(id);
+    endOverlayInput?.(false);
+    annotationTouch = null;
+  }
+  if (endOverlayInput) return;
   const canvasLayer = canvasInkLayer(bodyAnnotationNode);
   const page = MindMap.pdfAnnotationSurface(bodyAnnotationNode);
   const image = MindMap.imageAnnotationSurface(bodyAnnotationNode);

@@ -1349,6 +1349,49 @@ async function run() {
     }
   });
 
+  test('a stylus cancels palm ink and can write again while the palm stays down', async () => {
+    const preview = await browser.newPage({ viewport: { width: 520, height: 780 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7766, titleHtml: 'Pen and palm', bodyType: 'canvas', rolledUp: false, bodyW: 350, bodyH: 300 }
+        ] });
+        select(nodes[0]); panToNodeInstant(nodes[0]); startCanvasAnnotation(nodes[0]);
+      });
+      const overlay = await preview.locator('#inkOverlay').boundingBox();
+      const input = await preview.context().newCDPSession(preview);
+      const touch = (type, x, y) => input.send('Input.dispatchTouchEvent', { type,
+        touchPoints: type === 'touchEnd' ? [] : [{ x: overlay.x + x, y: overlay.y + y, id: 1 }] });
+      const pen = (type, x, y) => input.send('Input.dispatchMouseEvent', { type, pointerType: 'pen',
+        x: overlay.x + x, y: overlay.y + y, button: type === 'mouseMoved' ? 'none' : 'left',
+        buttons: type === 'mouseReleased' ? 0 : 1, force: type === 'mouseReleased' ? 0 : 0.6 });
+      const read = () => preview.evaluate(() => inkOverlay.strokes.map(stroke => stroke.pts.map(point => point.map(Math.round))));
+
+      await touch('touchStart', 55, 180);
+      await touch('touchMove', 74, 189);
+      await preview.waitForFunction(() => inkOverlay.strokes[0]?.pts.length > 1);
+      await pen('mousePressed', 140, 75);
+      await pen('mouseMoved', 192, 89);
+      await pen('mouseReleased', 192, 89);
+      assert.deepEqual(await read(), [[[140, 75], [192, 89]]]);
+      await touch('touchMove', 95, 202);
+      await pen('mousePressed', 140, 112);
+      await pen('mouseMoved', 185, 126);
+      await pen('mouseReleased', 185, 126);
+      const written = [[[140, 75], [192, 89]], [[140, 112], [185, 126]]];
+      assert.deepEqual(await read(), written);
+      await touch('touchEnd');
+      await touch('touchStart', 70, 222);
+      await touch('touchMove', 111, 234);
+      await touch('touchEnd');
+      assert.deepEqual(await read(), [...written, [[70, 222], [111, 234]]]);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('a left-side body resizes from its bottom-left corner and keeps its right edge', async () => {
     const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     try {
