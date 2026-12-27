@@ -615,7 +615,7 @@ async function run() {
       await hi.tap();
       await draw(85);
       await pen.tap();
-      await preview.locator('#penContainer [data-width="4"]').tap();
+      await preview.getByRole('group', { name: 'Pen settings' }).getByRole('button', { name: '4 px', exact: true }).tap();
       await pen.tap();
       await draw(115);
       await hi.tap();
@@ -643,6 +643,80 @@ async function run() {
           [stroke.tool, stroke.width, stroke.alpha, stroke.color.toLowerCase()]);
       });
       assert.deepEqual(savedStrokes, strokes);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('pen sliders and presets preview the selected style and apply to saved ink', async () => {
+    const preview = await browser.newPage({ viewport: { width: 800, height: 660 }, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7758, titleHtml: 'Pen settings', bodyHtml: '<p>Note</p>', rolledUp: false, bodyW: 350, bodyH: 230 }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      await preview.locator('#editAnnotate').tap();
+      const pen = preview.locator('#tbPen');
+      await pen.tap();
+      const settings = preview.getByRole('group', { name: 'Pen settings' });
+      const width = settings.getByRole('slider', { name: 'Thickness' });
+      const opacity = settings.getByRole('slider', { name: 'Opacity' });
+      const sample = settings.getByRole('img', { name: 'Pen stroke preview' });
+      const snapshot = () => sample.evaluate(canvas => canvas.toDataURL());
+      assert.equal(await width.inputValue(), '3');
+      assert.equal(await opacity.inputValue(), '100');
+      assert.ok(await settings.getByRole('button', { name: 'Pen color #ffeb3b' }).isVisible());
+      const initial = await snapshot();
+      for (const [label, slider, presets] of [
+        ['Thickness', width, [['1 px', '1'], ['2 px', '2'], ['4 px', '4']]],
+        ['Opacity', opacity, [['100%', '100'], ['25%', '25'], ['50%', '50']]]
+      ]) {
+        const group = settings.getByRole('group', { name: label + ' presets' });
+        for (const [name, value] of presets) {
+          await group.getByRole('button', { name, exact: true }).tap();
+          assert.equal(await slider.inputValue(), value);
+          assert.equal(await group.getByRole('button', { pressed: true }).textContent(), name);
+        }
+      }
+      assert.notEqual(await snapshot(), initial);
+      await width.fill('7');
+      await opacity.fill('58');
+      assert.equal(await settings.getByRole('group', { name: 'Thickness presets' }).getByRole('button', { pressed: true }).count(), 0);
+      assert.equal(await opacity.getAttribute('aria-valuetext'), '58%');
+      const swatch = settings.getByRole('button', { name: '#1e88e5', exact: true });
+      await swatch.tap();
+      assert.equal(await swatch.getAttribute('aria-pressed'), 'true');
+      const ballpoint = await snapshot();
+      await settings.getByRole('button', { name: 'Marker', exact: true }).tap();
+      assert.notEqual(await snapshot(), ballpoint);
+      const solid = await snapshot();
+      await settings.getByRole('button', { name: 'Dashed', exact: true }).tap();
+      assert.notEqual(await snapshot(), solid);
+      await pen.tap();
+      const bounds = await preview.locator('#inkOverlay').boundingBox();
+      await preview.mouse.move(bounds.x + 25, bounds.y + 40);
+      await preview.mouse.down();
+      await preview.mouse.move(bounds.x + 109, bounds.y + 40, { steps: 8 });
+      await preview.mouse.up();
+      assert.deepEqual(await preview.evaluate(() => {
+        const { color, width, alpha, dash, penStyle } = inkOverlay.strokes[0];
+        return [color, width, alpha, dash, penStyle];
+      }), ['#1e88e5', 7, 0.58, '4', 'marker']);
+      await pen.tap();
+      assert.equal(await opacity.inputValue(), '58');
+      assert.equal(await settings.getByRole('button', { name: 'Marker', exact: true }).getAttribute('aria-pressed'), 'true');
+      const saved = await preview.evaluate(() => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        const [stroke] = loadInk(nodes[0], nodes[0].bodyHtml);
+        return [stroke.color, stroke.width, stroke.alpha, stroke.dash];
+      });
+      assert.deepEqual(saved, ['#1e88e5', 7, 0.58, '4']);
     } finally {
       await preview.close();
     }

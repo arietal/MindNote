@@ -957,7 +957,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .jmm-reference-stub { color: #56667b; text-decoration: underline dotted; }
   .palette-grid { display: grid; grid-template-columns: repeat(6, 32px); gap: 6px; padding: 4px; }
   .palette-swatch { width: 32px; height: 32px; border: 1px solid #8999a9; border-radius: 50%; cursor: pointer; }
-  .palette-swatch[aria-pressed="true"], .highlighter-color-chip.active { outline: 2px solid #1976d2; outline-offset: 1px; }
+  .palette-swatch[aria-pressed="true"], .ink-settings-color-chip.active { outline: 2px solid #1976d2; outline-offset: 1px; }
   .color-trigger { display: inline-flex; align-items: center; gap: 7px; }
   .color-trigger .color-chip { width: 18px; height: 18px; border: 1px solid #8999a9; border-radius: 50%; }
   #colorPickerMenu, #colorEditor { max-width: calc(100vw - 20px); max-height: calc(100dvh - 20px); box-sizing: border-box; padding: 14px; border: 1px solid #b9c4ce; border-radius: 10px; }
@@ -1217,19 +1217,19 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .style-menu .color-row { display: flex; gap: 6px; justify-content: center; padding: 4px 0; }
   .style-menu .color-row div { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #ddd; cursor: pointer; }
   .style-menu .color-row div.active { border-color: #1e88e5; box-shadow: 0 0 0 2px #1e88e5; }
-  #hiContainer { box-sizing: border-box; width: min(280px, calc(100vw - 8px)); max-height: calc(100dvh - 16px); overflow-y: auto; touch-action: pan-y; padding: 9px; gap: 8px; font-size: 13px; }
-  .highlighter-color { display: flex; align-items: center; gap: 8px; align-self: flex-start; min-height: 32px; border: 1px solid #b9c4ce; border-radius: 6px; padding: 0 8px; color: #1d3448; background: #fff; cursor: pointer; }
-  .highlighter-color-chip { width: 14px; height: 14px; border: 1px solid #9daebc; border-radius: 50%; }
-  .highlighter-palette { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 5px; justify-items: center; }
-  .highlighter-palette .palette-swatch { box-sizing: border-box; width: min(100%, 26px); height: auto; aspect-ratio: 1; border-radius: 50%; padding: 0; }
-  .highlighter-preview { display: block; flex-shrink: 0; border: 1px solid #dadfe5; border-radius: 6px; background: #fafbfc; }
-  .highlighter-slider { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 8px; }
-  .highlighter-slider-header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
-  .highlighter-presets { display: flex; gap: 4px; }
-  .highlighter-presets button { min-height: 30px; padding: 0 6px; border: 1px solid #c4ced7; border-radius: 5px; background: #fff; color: #1d3448; font: inherit; white-space: nowrap; cursor: pointer; }
-  .highlighter-presets button[aria-pressed="true"] { border-color: #1e6b9f; background: #e3f2fd; }
-  .highlighter-slider output { margin-inline-start: auto; color: #4a5e71; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .highlighter-slider input { box-sizing: border-box; width: 100%; min-height: 28px; margin: 0; accent-color: #1e6b9f; }
+  .style-menu.ink-settings { box-sizing: border-box; width: min(280px, calc(100vw - 8px)); max-height: calc(100dvh - 16px); overflow-y: auto; touch-action: pan-y; padding: 9px; gap: 8px; font-size: 13px; }
+  .ink-settings-color { display: flex; align-items: center; gap: 8px; align-self: flex-start; min-height: 32px; border: 1px solid #b9c4ce; border-radius: 6px; padding: 0 8px; color: #1d3448; background: #fff; cursor: pointer; }
+  .ink-settings-color-chip { width: 14px; height: 14px; border: 1px solid #9daebc; border-radius: 50%; }
+  .ink-settings-palette { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 5px; justify-items: center; }
+  .ink-settings-palette .palette-swatch { box-sizing: border-box; width: min(100%, 26px); height: auto; aspect-ratio: 1; border-radius: 50%; padding: 0; }
+  .ink-settings-preview { display: block; flex-shrink: 0; box-sizing: border-box; width: 100%; height: 76px; border: 1px solid #dadfe5; border-radius: 6px; background: #fafbfc; }
+  .ink-settings-slider { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 8px; }
+  .ink-settings-slider-header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
+  .ink-settings-presets { display: flex; gap: 4px; }
+  .ink-settings-presets button { min-height: 30px; padding: 0 6px; border: 1px solid #c4ced7; border-radius: 5px; background: #fff; color: #1d3448; font: inherit; white-space: nowrap; cursor: pointer; }
+  .ink-settings-presets button[aria-pressed="true"] { border-color: #1e6b9f; background: #e3f2fd; }
+  .ink-settings-slider output { margin-inline-start: auto; color: #4a5e71; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .ink-settings-slider input { box-sizing: border-box; width: 100%; min-height: 28px; margin: 0; accent-color: #1e6b9f; }
   .edit-bar button svg { stroke: #333 !important; }
   .edit-bar select, .edit-bar input[type=color] { height: 28px; background: #fff; color: #333; border: 1px solid #ccc; border-radius: 4px; }
   .node.editing[data-field="title"] .title > *:not(.ProseMirror):not(.title-ink),
@@ -10205,7 +10205,7 @@ function redrawInk() {
       ctx.save();
       ctx.strokeStyle = s.color;
       ctx.lineWidth = s.width || 2;
-      ctx.globalAlpha = s.alpha || 1;
+      ctx.globalAlpha = s.alpha ?? 1;
       const bounds = s.bounds || strokeBounds(s);
       const x1 = bounds ? bounds.minX : s.pts[0][0];
       const y1 = bounds ? bounds.minY : s.pts[0][1];
@@ -10304,66 +10304,69 @@ function redrawInk() {
       ctx.restore();
       return;
     }
-    ctx.save();
-    ctx.globalCompositeOperation = s.tool === 'eraser' ? 'destination-out' : 'source-over';
-    const style = s.tool === 'hi' ? 'ballpoint' : s.penStyle || 'ballpoint';
-    const baseW = s.width || 3;
-    const alpha = s.alpha != null ? s.alpha : (s.tool === 'hi' ? 0.4 : 1);
-    ctx.strokeStyle = s.color;
-    ctx.globalAlpha = alpha;
-    if (s.dash) ctx.setLineDash(s.dash.split(' ').map(Number));
-    const pts = smoothPts(s.pts);
-    if (style === 'fountain' && s.pressures && s.pressures.length) {
-      // Variable width based on pressure
-      for (let i = 1; i < pts.length; i++) {
-        const pr = s.pressures[Math.min(i, s.pressures.length - 1)] || 0.5;
-        ctx.lineWidth = baseW * (0.3 + pr * 1.8);
-        ctx.beginPath();
-        ctx.moveTo(pts[i-1][0], pts[i-1][1]);
-        ctx.lineTo(pts[i][0], pts[i][1]);
-        ctx.stroke();
-      }
-    } else if (style === 'pencil') {
-      ctx.lineWidth = baseW * 0.8;
-      ctx.globalAlpha = alpha * 0.7;
-      ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
-      pts.forEach(p => ctx.lineTo(p[0], p[1]));
-      ctx.stroke();
-      // light texture pass
-      ctx.globalAlpha = alpha * 0.25;
-      ctx.lineWidth = baseW * 1.4;
-      ctx.beginPath(); ctx.moveTo(pts[0][0]+0.5, pts[0][1]);
-      pts.forEach(p => ctx.lineTo(p[0]+0.5, p[1]));
-      ctx.stroke();
-    } else if (style === 'marker') {
-      ctx.lineWidth = baseW * 2.2;
-      ctx.globalAlpha = alpha * 0.55;
-      ctx.lineCap = 'square';
-      ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
-      pts.forEach(p => ctx.lineTo(p[0], p[1]));
-      ctx.stroke();
-    } else if (style === 'crayon') {
-      ctx.lineWidth = baseW * 1.6;
-      ctx.globalAlpha = alpha * 0.45;
-      for (let pass = 0; pass < 3; pass++) {
-        ctx.beginPath();
-        ctx.moveTo(pts[0][0] + (pass-1)*0.8, pts[0][1]);
-        pts.forEach(p => ctx.lineTo(p[0] + (pass-1)*0.8, p[1] + (pass%2)*0.4));
-        ctx.stroke();
-      }
-    } else {
-      // ballpoint: consistent thin line
-      ctx.lineWidth = s.tool === 'hi' ? baseW : baseW * 0.6;
-      ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
-      pts.forEach(p => ctx.lineTo(p[0], p[1]));
-      ctx.stroke();
-    }
-    ctx.restore();
+    paintFreehandStroke(ctx, s);
   });
   // Draw selection handles
   if (selectedStrokes.length && inkOverlay) {
     drawSelectionHandles(inkOverlay.penCtx);
   }
+}
+function paintFreehandStroke(ctx, s) {
+  ctx.save();
+  ctx.globalCompositeOperation = s.tool === 'eraser' ? 'destination-out' : 'source-over';
+  const style = s.tool === 'hi' ? 'ballpoint' : s.penStyle || 'ballpoint';
+  const baseW = s.width || 3;
+  const alpha = s.alpha != null ? s.alpha : (s.tool === 'hi' ? 0.4 : 1);
+  ctx.strokeStyle = s.color;
+  ctx.globalAlpha = alpha;
+  if (s.dash) ctx.setLineDash(String(s.dash).split(/\s+/).map(Number));
+  const pts = smoothPts(s.pts);
+  if (style === 'fountain' && s.pressures && s.pressures.length) {
+    // Variable width based on pressure
+    for (let i = 1; i < pts.length; i++) {
+      const pr = s.pressures[Math.min(i, s.pressures.length - 1)] || 0.5;
+      ctx.lineWidth = baseW * (0.3 + pr * 1.8);
+      ctx.beginPath();
+      ctx.moveTo(pts[i-1][0], pts[i-1][1]);
+      ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+    }
+  } else if (style === 'pencil') {
+    ctx.lineWidth = baseW * 0.8;
+    ctx.globalAlpha = alpha * 0.7;
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    pts.forEach(p => ctx.lineTo(p[0], p[1]));
+    ctx.stroke();
+    // light texture pass
+    ctx.globalAlpha = alpha * 0.25;
+    ctx.lineWidth = baseW * 1.4;
+    ctx.beginPath(); ctx.moveTo(pts[0][0]+0.5, pts[0][1]);
+    pts.forEach(p => ctx.lineTo(p[0]+0.5, p[1]));
+    ctx.stroke();
+  } else if (style === 'marker') {
+    ctx.lineWidth = baseW * 2.2;
+    ctx.globalAlpha = alpha * 0.55;
+    ctx.lineCap = 'square';
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    pts.forEach(p => ctx.lineTo(p[0], p[1]));
+    ctx.stroke();
+  } else if (style === 'crayon') {
+    ctx.lineWidth = baseW * 1.6;
+    ctx.globalAlpha = alpha * 0.45;
+    for (let pass = 0; pass < 3; pass++) {
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0] + (pass-1)*0.8, pts[0][1]);
+      pts.forEach(p => ctx.lineTo(p[0] + (pass-1)*0.8, p[1] + (pass%2)*0.4));
+      ctx.stroke();
+    }
+  } else {
+    // ballpoint: consistent thin line
+    ctx.lineWidth = s.tool === 'hi' ? baseW : baseW * 0.6;
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    pts.forEach(p => ctx.lineTo(p[0], p[1]));
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 let stylusActive = false;
 let endOverlayInput = null;
@@ -10375,7 +10378,8 @@ function annotationWidth(tool) {
   return window._width || (tool === 'eraser' ? 16 : 3);
 }
 function annotationOpacity(tool) {
-  return tool === 'highlighter' ? window._highlighterOpacity ?? 0.2 : 1;
+  if (tool === 'highlighter') return window._highlighterOpacity ?? 0.2;
+  return tool === 'pen' ? window._penOpacity ?? 1 : 1;
 }
 function annotationColor(tool) {
   return tool === 'highlighter' ? highlighterColor || '#fdd835' : window._color || '#FFEB3B';
@@ -17461,152 +17465,151 @@ function guardedObserver(name, callback, maxCalls = 50) {
   wireToolbarButton(document.getElementById('tbRect'), () => { setTool('rect'); closeSubMenus(); });
   wireToolbarButton(document.getElementById('tbCircle'), () => { setTool('circle'); closeSubMenus(); });
   wireToolbarButton(document.getElementById('tbFill'), () => { setTool('fill'); closeSubMenus(); });
-  const penStyleBar = document.getElementById('penStyleBar');
-  const srcColors = document.getElementById('colorSeg');
-  // Pen container via createToolbar
   const svg = (d) => `<svg viewBox="0 0 24 24" width="18" height="18">${d}</svg>`;
-  const penTB = createToolbar({ id: 'penContainer', rows: [
-    { exclusive: true, buttons: [
-      { icon: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'), title: 'Ballpoint', active: true, data: { style: 'ballpoint' }, onClick: () => { window._penStyle = 'ballpoint'; } },
-      { icon: svg('<path d="M17 3l4 4-12 12H5v-4z"/><line x1="13" y1="7" x2="17" y2="11"/>'), title: 'Pencil', data: { style: 'pencil' }, onClick: () => { window._penStyle = 'pencil'; } },
-      { icon: svg('<path d="M12 19c-2 0-4-2-4-5V6c0-2 2-4 4-4s4 2 4 4v8c0 3-2 5-4 5z"/><line x1="12" y1="19" x2="12" y2="22"/>'), title: 'Fountain', data: { style: 'fountain' }, onClick: () => { window._penStyle = 'fountain'; } },
-      { icon: svg('<rect x="4" y="8" width="12" height="6" rx="1"/><path d="M16 10h3l1 1-1 1h-3"/>'), title: 'Marker', data: { style: 'marker' }, onClick: () => { window._penStyle = 'marker'; } },
-      { icon: svg('<path d="M4 18l3-1 11-11-2-2L5 15z"/><path d="M7 17l2 2"/>'), title: 'Crayon', data: { style: 'crayon' }, onClick: () => { window._penStyle = 'crayon'; } },
-    ]},
-    { exclusive: true, buttons: [
-      { icon: svg('<line x1="3" y1="12" x2="21" y2="12" stroke-width="1"/>'), title: 'Thin', data: { width: '1' }, onClick: () => { if (window.MindMap) MindMap.setWidth(1); } },
-      { icon: svg('<line x1="3" y1="12" x2="21" y2="12" stroke-width="2.5"/>'), title: 'Medium', active: true, data: { width: '2' }, onClick: () => { if (window.MindMap) MindMap.setWidth(2); } },
-      { icon: svg('<line x1="3" y1="12" x2="21" y2="12" stroke-width="5"/>'), title: 'Thick', data: { width: '4' }, onClick: () => { if (window.MindMap) MindMap.setWidth(4); } },
-    ]},
-    { exclusive: true, buttons: [
-      { icon: svg('<line x1="3" y1="12" x2="21" y2="12"/>'), title: 'Solid', active: true, data: { dash: '0' }, onClick: () => { if (window.MindMap) MindMap.setDash('0'); } },
-      { icon: svg('<line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="4 3"/>'), title: 'Dashed', data: { dash: '4' }, onClick: () => { if (window.MindMap) MindMap.setDash('4'); } },
-      { icon: svg('<line x1="3" y1="12" x2="21" y2="12" stroke-dasharray="1 3"/>'), title: 'Dotted', data: { dash: '2' }, onClick: () => { if (window.MindMap) MindMap.setDash('2'); } },
-    ]},
-    { colors: loadPalette().slice(0, 9), palette: true, onPick: (c) => { window._color = c; if (window.MindMap) MindMap.setColor(c); } },
-  ]});
-  const penContainer = penTB.el;
-  const hiTB = createToolbar({ id: 'hiContainer' });
-  const hiContainer = hiTB.el;
-  hiContainer.setAttribute('role', 'group');
-  hiContainer.setAttribute('aria-label', 'Highlighter settings');
-  hiContainer.innerHTML = `
-    <button type="button" class="highlighter-color" title="Choose highlighter color">
-      <span class="highlighter-color-chip" aria-hidden="true"></span><span>Color</span><span class="highlighter-color-value"></span>
-    </button>
-    <div class="highlighter-palette" role="group" aria-label="Preset colors"></div>
-    <svg class="highlighter-preview" width="100%" height="76" viewBox="0 0 250 76" role="img" aria-label="Highlighter stroke preview">
-      <path d="M28 31H222 M28 45H222" fill="none" stroke="#c5cdd6"/>
-      <path d="M35 43C66 43 76 27 106 27S145 48 176 48S202 37 215 31" fill="none" stroke-linecap="round"/>
-    </svg>
-    <div class="highlighter-slider">
-      <div class="highlighter-slider-header">
-        <label for="highlighterThickness">Thickness</label>
-        <div id="highlighterThicknessPresets" class="highlighter-presets" role="group" aria-label="Thickness presets">
-          <button type="button" value="8">8 px</button><button type="button" value="14">14 px</button><button type="button" value="24">24 px</button>
-        </div>
-        <output for="highlighterThickness"></output>
-      </div>
-      <span aria-hidden="true">−</span><input id="highlighterThickness" type="range" min="2" max="48" step="1">
-      <span aria-hidden="true">+</span>
-    </div>
-    <div class="highlighter-slider">
-      <div class="highlighter-slider-header">
-        <label for="highlighterOpacity">Opacity</label>
-        <div id="highlighterOpacityPresets" class="highlighter-presets" role="group" aria-label="Opacity presets">
-          <button type="button" value="10">10%</button><button type="button" value="20">20%</button><button type="button" value="40">40%</button>
-        </div>
-        <output for="highlighterOpacity"></output>
-      </div>
-      <span aria-hidden="true">−</span><input id="highlighterOpacity" type="range" min="0" max="100" step="1">
-      <span aria-hidden="true">+</span>
-    </div>`;
-  const hiColorButton = hiContainer.querySelector('.highlighter-color');
-  const hiColorChip = hiContainer.querySelector('.highlighter-color-chip');
-  const hiColorValue = hiContainer.querySelector('.highlighter-color-value');
-  const hiPalette = hiContainer.querySelector('.highlighter-palette');
-  const hiPreview = hiContainer.querySelector('.highlighter-preview path:last-child');
-  const hiThickness = hiContainer.querySelector('#highlighterThickness');
-  const hiOpacity = hiContainer.querySelector('#highlighterOpacity');
-  const hiThicknessPresets = hiContainer.querySelectorAll('#highlighterThicknessPresets button');
-  const hiOpacityPresets = hiContainer.querySelectorAll('#highlighterOpacityPresets button');
-  const hiSliders = [
-    [hiThickness, hiThicknessPresets, value => { window._highlighterWidth = value; }],
-    [hiOpacity, hiOpacityPresets, value => { window._highlighterOpacity = value / 100; }]
-  ];
-  const hiThicknessReadout = hiContainer.querySelector('output[for="highlighterThickness"]');
-  const hiOpacityReadout = hiContainer.querySelector('output[for="highlighterOpacity"]');
-  function updateHighlighterControls() {
-    const color = toHex(annotationColor('highlighter')).toLowerCase();
-    const width = annotationWidth('highlighter');
-    const opacity = annotationOpacity('highlighter');
-    hiColorChip.style.backgroundColor = color;
-    hiColorValue.textContent = color;
-    hiColorButton.setAttribute('aria-label', 'Highlighter color ' + color);
-    for (const swatch of hiPalette.children) {
-      swatch.title = swatch.dataset.color;
-      swatch.setAttribute('aria-label', swatch.dataset.color);
-      swatch.setAttribute('aria-pressed', String(swatch.dataset.color === color));
+
+  function createInkToolbar({ id, tool, name, rows }) {
+    const toolbar = createToolbar({ id, rows });
+    const menu = toolbar.el;
+    const isPen = tool === 'pen';
+    menu.classList.add('ink-settings');
+    menu.setAttribute('role', 'group');
+    menu.setAttribute('aria-label', name + ' settings');
+    menu.insertAdjacentHTML('afterbegin', `
+      <button type="button" class="ink-settings-color" title="Choose ${tool} color">
+        <span class="ink-settings-color-chip" aria-hidden="true"></span><span>Color</span><span class="ink-settings-color-value"></span>
+      </button>
+      <div class="ink-settings-palette" role="group" aria-label="Preset colors"></div>`);
+    menu.insertAdjacentHTML('beforeend', isPen
+      ? `<canvas class="ink-settings-preview" width="500" height="152" role="img" aria-label="${name} stroke preview"></canvas>`
+      : `<svg class="ink-settings-preview" viewBox="0 0 250 76" role="img" aria-label="${name} stroke preview">
+           <path d="M28 31H222 M28 45H222" fill="none" stroke="#c5cdd6"/>
+           <path d="M35 43C66 43 76 27 106 27S145 48 176 48S202 37 215 31" fill="none" stroke-linecap="round"/>
+         </svg>`);
+    const sliders = [
+      {
+        id: tool + 'Thickness', label: 'Thickness', min: isPen ? 1 : 2, max: isPen ? 24 : 48, unit: ' px',
+        presets: isPen ? [1, 2, 4] : [8, 14, 24],
+        read: () => annotationWidth(tool), write: value => MindMap.setWidth(value)
+      },
+      {
+        id: tool + 'Opacity', label: 'Opacity', min: 0, max: 100, unit: '%',
+        presets: isPen ? [25, 50, 100] : [10, 20, 40],
+        read: () => Math.round(annotationOpacity(tool) * 100),
+        write: value => { if (isPen) window._penOpacity = value / 100; else window._highlighterOpacity = value / 100; }
+      }
+    ].map(({ id, label, min, max, unit, presets, read, write }) => {
+      menu.insertAdjacentHTML('beforeend', `
+        <div class="ink-settings-slider">
+          <div class="ink-settings-slider-header">
+            <label for="${id}">${label}</label>
+            <div id="${id}Presets" class="ink-settings-presets" role="group" aria-label="${label} presets">
+              ${presets.map(value => `<button type="button" value="${value}">${value}${unit}</button>`).join('')}
+            </div>
+            <output for="${id}"></output>
+          </div>
+          <span aria-hidden="true">−</span><input id="${id}" type="range" min="${min}" max="${max}" step="1">
+          <span aria-hidden="true">+</span>
+        </div>`);
+      const input = menu.querySelector('#' + id);
+      const buttons = menu.querySelectorAll(`#${id}Presets button`);
+      const output = menu.querySelector(`output[for="${id}"]`);
+      const update = value => { write(value); refresh(); };
+      input.oninput = () => update(input.valueAsNumber);
+      for (const button of buttons) wireToolbarButton(button, () => update(Number(button.value)));
+      return { input, buttons, output, read, unit };
+    });
+    const colorButton = menu.querySelector('.ink-settings-color');
+    const colorChip = menu.querySelector('.ink-settings-color-chip');
+    const colorValue = menu.querySelector('.ink-settings-color-value');
+    const palette = menu.querySelector('.ink-settings-palette');
+    const previewCanvas = isPen ? menu.querySelector('canvas.ink-settings-preview').getContext('2d') : null;
+    const previewPath = menu.querySelector('.ink-settings-preview path:last-child');
+    const styleButtons = menu.querySelectorAll('[data-style]');
+    const dashButtons = menu.querySelectorAll('[data-dash]');
+    const previewPoints = isPen ? Array.from({ length: 41 }, (_, i) => [35 + 4.5 * i, 38 - 10 * Math.sin((i - 3) * Math.PI / 14)]) : null;
+    const previewPressure = previewPoints?.map((_, i) => 0.5 - 0.3 * Math.cos(i * Math.PI / 20));
+
+    function refresh() {
+      const color = toHex(annotationColor(tool)).toLowerCase();
+      const width = annotationWidth(tool);
+      const alpha = annotationOpacity(tool);
+      colorChip.style.backgroundColor = color;
+      colorValue.textContent = color;
+      colorButton.setAttribute('aria-label', name + ' color ' + color);
+      for (const swatch of palette.children) {
+        swatch.title = swatch.dataset.color;
+        swatch.setAttribute('aria-label', swatch.dataset.color);
+        swatch.setAttribute('aria-pressed', String(swatch.dataset.color === color));
+      }
+      colorChip.classList.toggle('active', !palette.querySelector('[aria-pressed="true"]'));
+      for (const { input, buttons, output, read, unit } of sliders) {
+        input.value = read();
+        output.value = input.value + unit;
+        input.setAttribute('aria-valuetext', output.value);
+        for (const button of buttons) button.setAttribute('aria-pressed', String(button.value === input.value));
+      }
+      if (previewCanvas) {
+        const penStyle = window._penStyle || 'ballpoint';
+        const dash = String(window._dash || '0');
+        for (const [buttons, key, value] of [[styleButtons, 'style', penStyle], [dashButtons, 'dash', dash]]) {
+          for (const button of buttons) {
+            const selected = button.dataset[key] === value;
+            button.classList.toggle('active', selected);
+            button.setAttribute('aria-pressed', String(selected));
+          }
+        }
+        previewCanvas.setTransform(2, 0, 0, 2, 0, 0);
+        previewCanvas.clearRect(0, 0, 250, 76);
+        previewCanvas.strokeStyle = '#c5cdd6';
+        previewCanvas.lineWidth = 1;
+        previewCanvas.beginPath();
+        previewCanvas.moveTo(28, 31);
+        previewCanvas.lineTo(222, 31);
+        previewCanvas.moveTo(28, 45);
+        previewCanvas.lineTo(222, 45);
+        previewCanvas.stroke();
+        previewCanvas.lineCap = previewCanvas.lineJoin = 'round';
+        paintFreehandStroke(previewCanvas, { tool, color, width, alpha, penStyle, dash, pts: previewPoints, pressures: previewPressure });
+      } else {
+        previewPath.setAttribute('stroke', color);
+        previewPath.setAttribute('stroke-width', width);
+        previewPath.setAttribute('stroke-opacity', alpha);
+      }
     }
-    hiColorChip.classList.toggle('active', !hiPalette.querySelector('[aria-pressed="true"]'));
-    hiThickness.value = width;
-    hiOpacity.value = Math.round(opacity * 100);
-    for (const [slider, buttons] of hiSliders) {
-      for (const button of buttons) button.setAttribute('aria-pressed', String(button.value === slider.value));
+    function pickColor(color) {
+      MindMap.setColor(color);
+      refresh();
     }
-    hiThicknessReadout.value = hiThickness.value + ' px';
-    hiOpacityReadout.value = hiOpacity.value + '%';
-    hiThickness.setAttribute('aria-valuetext', hiThicknessReadout.value);
-    hiOpacity.setAttribute('aria-valuetext', hiOpacityReadout.value);
-    hiPreview.setAttribute('stroke', color);
-    hiPreview.setAttribute('stroke-width', width);
-    hiPreview.setAttribute('stroke-opacity', opacity);
-  }
-  function pickHighlighterColor(color) {
-    MindMap.setColor(color);
-    updateHighlighterControls();
-  }
-  loadPalette().slice(0, 9).forEach((color, index) => {
-    const swatch = paletteButton(color);
-    swatch.dataset.paletteIndex = index;
-    customizePaletteSwatch(swatch, index, updateHighlighterControls);
-    wireToolbarButton(swatch, () => pickHighlighterColor(swatch.dataset.color), () => !swatch._paletteHold);
-    hiPalette.appendChild(swatch);
-  });
-  wireToolbarButton(hiColorButton, () => showColorPicker(hiColorButton, annotationColor('highlighter'), pickHighlighterColor));
-  for (const [slider, buttons, setValue] of hiSliders) {
-    const update = value => { setValue(value); updateHighlighterControls(); };
-    slider.oninput = () => update(slider.valueAsNumber);
-    for (const button of buttons) wireToolbarButton(button, () => update(Number(button.value)));
-  }
-  if (penContainer) {
-    const colorSeg = penContainer.querySelector('.color-row');
-    penContainer.querySelectorAll('[data-style]').forEach(btn => wireToolbarButton(btn, () => {
-      penContainer.querySelectorAll('[data-style]').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active'); window._penStyle = btn.dataset.style;
-    }));
-    penContainer.querySelectorAll('[data-width]').forEach(btn => wireToolbarButton(btn, () => {
-      penContainer.querySelectorAll('[data-width]').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active'); if (window.MindMap) MindMap.setWidth(+btn.dataset.width);
-    }));
-    penContainer.querySelectorAll('[data-dash]').forEach(btn => wireToolbarButton(btn, () => {
-      penContainer.querySelectorAll('[data-dash]').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active'); if (window.MindMap) MindMap.setDash(btn.dataset.dash);
-    }));
-    penContainer.querySelectorAll('[data-color]').forEach(btn => wireToolbarButton(btn, () => {
-      penContainer.querySelectorAll('[data-color]').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active'); window._color = btn.dataset.color;
-      if (window.MindMap) MindMap.setColor(btn.dataset.color);
-    }));
+    loadPalette().slice(0, 9).forEach((color, index) => {
+      const swatch = paletteButton(color);
+      swatch.dataset.paletteIndex = index;
+      customizePaletteSwatch(swatch, index, refresh);
+      wireToolbarButton(swatch, () => pickColor(swatch.dataset.color), () => !swatch._paletteHold);
+      palette.appendChild(swatch);
+    });
+    wireToolbarButton(colorButton, () => showColorPicker(colorButton, annotationColor(tool), pickColor));
+    return { ...toolbar, refresh };
   }
 
-  function toggleContainer(container, anchor) {
-    const wasOpen = container.classList.contains('open');
-    if (wasOpen) { container.classList.remove('open'); container.style.display = ''; return; }
-    closeSubMenus(container);
-    container.classList.add('open');
-    placeMenu(container, anchor);
-  }
+  const penTB = createInkToolbar({ id: 'penContainer', tool: 'pen', name: 'Pen', rows: [
+    { label: 'Style', exclusive: true, buttons: [
+      ['ballpoint', 'Ballpoint', '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'],
+      ['pencil', 'Pencil', '<path d="M17 3l4 4-12 12H5v-4z"/><line x1="13" y1="7" x2="17" y2="11"/>'],
+      ['fountain', 'Fountain', '<path d="M12 19c-2 0-4-2-4-5V6a4 4 0 0 1 8 0v8c0 3-2 5-4 5z"/><line x1="12" y1="19" x2="12" y2="22"/>'],
+      ['marker', 'Marker', '<rect x="4" y="8" width="12" height="6" rx="1"/><path d="M16 10h3l1 1-1 1h-3"/>'],
+      ['crayon', 'Crayon', '<path d="M4 18l3-1 11-11-2-2L5 15z"/><path d="M7 17l2 2"/>']
+    ].map(([style, title, icon]) => ({
+      icon: svg(icon), title, data: { style }, onClick: () => { window._penStyle = style; penTB.refresh(); }
+    })) },
+    { label: 'Line', exclusive: true, buttons: [
+      ['0', 'Solid'], ['4', 'Dashed', '4 3'], ['2', 'Dotted', '1 3']
+    ].map(([dash, title, pattern]) => ({
+      icon: svg(`<line x1="3" y1="12" x2="21" y2="12"${pattern ? ` stroke-dasharray="${pattern}"` : ''}/>`),
+      title, data: { dash }, onClick: () => { MindMap.setDash(dash); penTB.refresh(); }
+    })) }
+  ] });
+  const hiTB = createInkToolbar({ id: 'hiContainer', tool: 'highlighter', name: 'Highlighter' });
+
   // Arrow style container
   const arrowTB = createToolbar({ id: 'arrowContainer', rows: [
     { exclusive: true, buttons: [
@@ -17641,12 +17644,18 @@ function guardedObserver(name, callback, maxCalls = 50) {
   ]});
 
   wireToolbarButton(document.getElementById('tbArrow'), (e) => { setTool('arrow'); penTB.close(); hiTB.close(); arrowTB.toggle(e.currentTarget); });
-  wireToolbarButton(document.getElementById('tbPen'), (e) => { setTool('pen'); hiTB.close(); arrowTB.close(); penTB.toggle(e.currentTarget); });
+  wireToolbarButton(document.getElementById('tbPen'), event => {
+    setTool('pen');
+    hiTB.close();
+    arrowTB.close();
+    penTB.refresh();
+    penTB.toggle(event.currentTarget);
+  });
   wireToolbarButton(document.getElementById('tbHighlighter'), event => {
     setTool('highlighter');
     penTB.close();
     arrowTB.close();
-    updateHighlighterControls();
+    hiTB.refresh();
     hiTB.toggle(event.currentTarget);
   });
   wireToolbarButton(document.getElementById('editText'), () => {
