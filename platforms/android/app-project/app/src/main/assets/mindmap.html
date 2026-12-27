@@ -404,6 +404,7 @@ SOFTWARE.
   .style-menu .seg { display: flex; border: 1px solid #ccc; border-radius: 10px; overflow: hidden; margin-bottom: 6px; }
   .style-menu .seg:last-child { margin-bottom: 0; }
   .style-menu .seg-label { display: flex; align-items: center; padding: 0 8px; border-right: 1px solid #ccc; font-size: 12px; }
+  #styleFontSize .seg-label { display: grid; align-content: center; padding-block: 4px; white-space: nowrap; }
   .style-menu .seg div { flex: 1; padding: 8px 6px; font-size: 13px; text-align: center; cursor: pointer; color: #333; border-right: 1px solid #ccc; white-space: nowrap; }
   .style-menu .seg svg { stroke: #333; fill: none; stroke-width: 2; stroke-linecap: round; }
   .style-menu .seg button { flex: 1; background: transparent; border: none; border-right: 1px solid #ccc; padding: 6px 4px; display: flex; align-items: center; justify-content: center; }
@@ -8176,7 +8177,7 @@ const styleTB = createToolbar({ id: 'styleMenu', rows: [
     { label: 'Georgia', data: { font: 'Georgia, serif' }, onClick: () => applyFont('Georgia, serif') },
     { label: 'Courier', data: { font: "'Courier New', monospace" }, onClick: () => applyFont("'Courier New', monospace") },
   ]},
-  { label: 'Font size', exclusive: true, buttons: [10, 12, 14, 16, 18, 24, 32, 48].map(size => ({
+  { id: 'styleFontSize', label: 'Font size', exclusive: true, buttons: [10, 12, 14, 16, 18, 24, 32, 48].map(size => ({
     label: String(size),
     title: `${size} px`,
     data: { fontSize: String(size) },
@@ -8195,9 +8196,12 @@ const styleTB = createToolbar({ id: 'styleMenu', rows: [
   ]},
   { id: 'colorSeg', colors: ['#000000','#e53935','#fb8c00','#fdd835','#43a047','#1e88e5','#8e24aa','#6d4c41','#757575'], onPick: (c) => applyColor(c) },
 ]});
+const fontSizeRow = document.getElementById('styleFontSize');
+const currentFontSize = document.createElement('strong');
+fontSizeRow.querySelector('.seg-label').appendChild(currentFontSize);
 wireToolbarButton(document.getElementById('styleBtn'), (e) => {
+  if (!styleTB.el.classList.contains('open')) updateToolbarState(tiptapEditor);
   styleTB.toggle(e.currentTarget);
-  if (styleTB.el.classList.contains('open')) updateToolbarState(tiptapEditor);
 });
 function applyStyle(v) {
   if (!tiptapEditor) return;
@@ -8236,6 +8240,14 @@ function applyVAlign(v) {
 
 function updateToolbarState(editor) {
   const range = editor?.selectionRange();
+  const fontSize = range ? editor.pendingFontSizeAt(range) ?? editor.selectionFontSize(range) : null;
+  const sizeText = Number.isFinite(fontSize) ? `${Math.round(fontSize * 100) / 100} px` : range?.toString() ? 'Mixed' : '';
+  if (currentFontSize.textContent !== sizeText) currentFontSize.textContent = sizeText;
+  fontSizeRow.querySelectorAll('[data-font-size]').forEach(button => {
+    const active = Number(button.dataset.fontSize) === fontSize;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
   if (!range) return;
   const commandState = command => document.queryCommandState(command);
   document.querySelectorAll('#editBar button[data-cmd]').forEach(btn => {
@@ -8249,17 +8261,11 @@ function updateToolbarState(editor) {
   const selectedColor = color ? toHex(color) : '#000000';
   const fontName = value => value.toLowerCase().replace(/["']/g, '').replace(/\s*,\s*/g, ',');
   const font = fontName(document.queryCommandValue('fontName') || 'sans-serif');
-  const fontSize = editor.pendingFontSizeAt(range) ?? editor.selectionFontSize(range);
   const cell = editorTableCell(editor);
   const vertical = cell?.style.verticalAlign || 'middle';
   document.getElementById('styleCellVAlign').style.display = cell ? '' : 'none';
   styleTB.el.querySelectorAll('[data-style]').forEach(button => button.classList.toggle('active', button.dataset.style === block));
   styleTB.el.querySelectorAll('[data-font]').forEach(button => button.classList.toggle('active', fontName(button.dataset.font) === font));
-  styleTB.el.querySelectorAll('[data-font-size]').forEach(button => {
-    const active = Number(button.dataset.fontSize) === fontSize;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
-  });
   styleTB.el.querySelectorAll('[data-align]').forEach(button => button.classList.toggle('active', commandState(textAlignCommands[button.dataset.align])));
   styleTB.el.querySelectorAll('[data-valign]').forEach(button => button.classList.toggle('active', button.dataset.valign === vertical));
   styleTB.el.querySelectorAll('[data-color]').forEach(swatch => swatch.classList.toggle('active', toHex(swatch.dataset.color) === selectedColor));

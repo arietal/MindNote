@@ -4581,6 +4581,47 @@ async function run() {
     }
   });
 
+  test('the font menu shows the size at the caret and for selected text', async () => {
+    for (const touch of [false, true]) {
+      const preview = await browser.newPage({
+        viewport: { width: touch ? 360 : 1000, height: 720 }, isMobile: touch, hasTouch: touch
+      });
+      try {
+        await preview.goto(MAP_URL);
+        await preview.waitForFunction(() => initComplete);
+        await preview.evaluate(() => {
+          loadJsonData({ schemaVersion: 2, name: 'Font sizes', nodes: [
+            { id: 8150, titleHtml: '<span style="font-size: 22px;">Large</span> small', x: 300, y: 350 }
+          ] });
+        });
+        const title = preview.locator('.title').getByText('Large small', { exact: true });
+        await title.dblclick();
+        const editor = preview.locator('.title .ProseMirror[contenteditable="true"]');
+        await editor.press('Home');
+        await editor.press('ArrowRight');
+        const press = selector => preview.locator(selector)[touch ? 'tap' : 'click']();
+        const sizeRow = preview.getByRole('group', { name: 'Font size', exact: true });
+        const shownSize = () => sizeRow.locator('.seg-label').innerText();
+        await press('#styleBtn');
+        assert.match(await shownSize(), /22 px/);
+
+        await press('#styleMenu [data-font-size="18"]');
+        assert.match(await shownSize(), /18 px/);
+        assert.equal(await sizeRow.getByRole('button', { name: '18 px' }).getAttribute('aria-pressed'), 'true');
+
+        await editor.press('Home');
+        await editor.press('Shift+End');
+        assert.match(await shownSize(), /Mixed/);
+        assert.equal(await sizeRow.locator('[aria-pressed="true"]').count(), 0);
+        await press('#styleMenu [data-font-size="14"]');
+        assert.match(await shownSize(), /14 px/);
+        assert.equal(await preview.evaluate(() => getSelection().toString()), 'Large small');
+      } finally {
+        await preview.close();
+      }
+    }
+  });
+
   test('edit toolbar formats selected text and saves it in JMM', async () => {
     for (const touch of [false, true]) {
       const preview = await browser.newPage({
