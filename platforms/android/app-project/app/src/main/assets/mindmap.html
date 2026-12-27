@@ -1966,7 +1966,11 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     el.style.transition = (!animate || Math.abs(cur - w) < 4) ? 'none' : '';
     el.style.width = w + 'px';
   }
-  n.updatePillWidth = () => { if (n.rolledUp) applyWidth(calcPillWidth(n, title), true); };
+  n.updatePillWidth = (animate = true) => {
+    if (!n.rolledUp) return;
+    if (!animate) el.style.transition = 'none';
+    applyWidth(calcPillWidth(n, title), animate);
+  };
   function setRolled(up, { animate = true } = {}) {
     if (up && bodyAnnotationNode === n && n.bodyType === 'canvas') setEditorAnnotate(false);
     n.rolledUp = up;
@@ -7463,6 +7467,7 @@ function closeTiptapEditor({ reflow = true } = {}) {
   const node = editingNode;
   const field = editingField;
   const host = field === 'body' ? node.el.querySelector('.body-content') : node.el.querySelector('.title');
+  const titlebar = field === 'title' ? host.closest('.titlebar') : null;
   let html = cleanHtml(normalizeFormulaHtml(tiptapEditor.getHTML())) || '';
   if (inkOverlay && html.includes('-ink')) {
     const markup = document.createElement('template');
@@ -7557,7 +7562,6 @@ function closeTiptapEditor({ reflow = true } = {}) {
     else propagateToShadows(node, 'body', node.bodyHtml);
   } else {
     const strokes = inkOverlay ? inkOverlay.strokes : [];
-    const titlebar = node.el.querySelector(':scope > .titlebar');
     const ink = inkToSvg(strokes, titlebar.clientWidth, titlebar.clientHeight, 'title-ink');
     node.titleHtml = ink + html;
     node.html = ink + html;
@@ -7578,15 +7582,14 @@ function closeTiptapEditor({ reflow = true } = {}) {
     if (host) host.textContent = val;
   } else {
     const shown = isQuery ? '' : (field === 'body' ? (node.bodyHtml || '<br>') : (node.titleHtml || html || ''));
-    if (host && shown) host.innerHTML = shown;
-    // Preserve height for wrapped title or title with ink
-    if (field === 'title' && host) {
-      const hasInk = /title-ink/.test(shown);
-      const bar = host.closest('.titlebar') || host;
-      const naturalH = host.scrollHeight;
-      if (hasInk || naturalH > 24) {
-        bar.style.minHeight = Math.max(36, naturalH + 16) + 'px';
-      }
+    if (host && (shown || titlebar)) host.innerHTML = shown;
+  }
+  if (titlebar) {
+    titlebar.style.minHeight = '';
+    // Measure the committed title at its final width before laying out the branch.
+    node.updatePillWidth(false);
+    if (host.querySelector('svg.title-ink')) {
+      titlebar.style.minHeight = Math.max(36, host.scrollHeight + 16) + 'px';
     }
   }
   editingNode = null;

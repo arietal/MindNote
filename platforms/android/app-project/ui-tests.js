@@ -162,6 +162,46 @@ async function run() {
     }
   });
 
+  test('accepting a wrapped formula title fits the result and reflows its branch', async () => {
+    const preview = await browser.newPage({ viewport: { width: 920, height: 720 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 8511, titleHtml: 'Short' },
+          { id: 8512, parentId: 8511, side: 'left', titleHtml: 'Left child' },
+          { id: 8513, parentId: 8511, side: 'right', titleHtml: 'Right child' }
+        ] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+      });
+      const dimensions = () => preview.evaluate(() => {
+        const node = nodes[0];
+        const bar = node.el.querySelector(':scope > .titlebar');
+        return {
+          width: bar.offsetWidth,
+          height: bar.offsetHeight,
+          minimumHeight: bar.style.minHeight,
+          foldOffset: node.el.querySelector(':scope > .fold').offsetTop,
+          childOffsets: node.children.map(child => [child.x - node.x, child.y - node.y])
+        };
+      });
+      const initial = await dimensions();
+      const title = preview.locator('.node.selected > .titlebar > .title');
+      await title.dblclick();
+      await title.locator('.ProseMirror[contenteditable="true"]')
+        .fill('=SUM(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25)');
+      const editing = await dimensions();
+      assert.ok(editing.width > initial.width);
+      assert.ok(editing.height > initial.height);
+      await preview.getByRole('button', { name: 'Done', exact: true }).click();
+      assert.equal(await title.textContent(), '325');
+      assert.deepEqual(await dimensions(), initial);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('keyboard navigation and node creation pan clipped selections into view', async () => {
     const mapPage = await browser.newPage({ viewport: { width: 360, height: 320 } });
     mapPage.setDefaultTimeout(5000);
