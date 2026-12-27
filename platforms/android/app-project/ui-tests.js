@@ -1786,16 +1786,18 @@ async function run() {
       await libraryPage.locator('#tbDocName').getByText('Demo', { exact: true }).waitFor();
       await openManager();
       await manager.locator('article').filter({ hasText: 'Quarter plan' }).locator('.map-library-open').tap();
+      await manager.waitFor({ state: 'hidden' });
       assert.match(await libraryPage.evaluate(() => nodes[0].bodyHtml), /Imported revision/);
       assert.equal(await libraryPage.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content).documentId), original.documentId);
     } finally { await libraryPage.close(); }
   });
 
-  test('toolbar Left arrow opens the map library from the main map on touch', async () => {
+  test('toolbar Left arrow slides the map library in from the left on touch', async () => {
     const mapPage = await browser.newPage({
       viewport: { width: 412, height: 915 },
       isMobile: true,
-      hasTouch: true
+      hasTouch: true,
+      reducedMotion: 'no-preference'
     });
     mapPage.setDefaultTimeout(5000);
     try {
@@ -1807,20 +1809,47 @@ async function run() {
       }));
       const back = mapPage.locator('#tbBack');
       const preview = mapPage.locator('.live-preview .ProseMirror');
+      const drawer = mapPage.getByRole('dialog', { name: 'My maps' });
       await preview.tap();
       assert.equal(await preview.getAttribute('contenteditable'), 'false');
+      const viewport = await mapPage.evaluate(() => readJmmViewport());
+      await mapPage.evaluate(() => {
+        const drawer = document.getElementById('mapLibrary');
+        drawer.addEventListener('transitionrun', event => {
+          if (event.propertyName === 'transform' && drawer.open) drawer.dataset.slidingIn = 'true';
+        });
+      });
 
       const chooseJmm = async () => {
         const chooser = mapPage.waitForEvent('filechooser');
         await back.tap();
-        await mapPage.getByRole('dialog', { name: 'My maps' }).waitFor();
+        await drawer.waitFor();
         await mapPage.getByRole('button', { name: 'Import JMM' }).tap();
         const opened = await chooser;
         assert.match(await opened.element().getAttribute('accept'), /\.jmm/);
         await opened.setFiles([]);
         await mapPage.getByRole('button', { name: 'Close', exact: true }).tap();
+        await drawer.waitFor({ state: 'hidden' });
       };
       await chooseJmm();
+      await back.tap();
+      await mapPage.waitForFunction(() => {
+        const drawer = document.getElementById('mapLibrary');
+        return drawer.open && drawer.dataset.slidingIn && Math.abs(drawer.getBoundingClientRect().left) < 0.1;
+      });
+      const bounds = await drawer.boundingBox();
+      assert.equal(bounds.y, 0);
+      assert.equal(bounds.height, 915);
+      assert.ok(bounds.width < 412);
+      await mapPage.touchscreen.tap(404, 160);
+      await drawer.waitFor({ state: 'hidden' });
+      assert.deepEqual(await mapPage.evaluate(() => readJmmViewport()), viewport);
+
+      await back.tap();
+      await drawer.waitFor();
+      await mapPage.waitForFunction(() => !document.getElementById('mapLibrary').hasAttribute('aria-busy'));
+      await mapPage.keyboard.press('Escape');
+      await drawer.waitFor({ state: 'hidden' });
 
       let unexpectedPicker = false;
       const recordPicker = () => { unexpectedPicker = true; };

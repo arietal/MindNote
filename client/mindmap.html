@@ -569,14 +569,40 @@ SOFTWARE.
   .sep { width: 1px; height: 20px; background: #ccc; margin: 0 6px; flex-shrink: 0; }
   #canvas { top: 40px; }
   #mapLibrary {
-    box-sizing: border-box; width: min(680px, calc(100% - 24px)); max-height: 88vh;
-    padding: 0; border: 1px solid #d6dfeb; border-radius: 16px;
-    color: #183047; background: #f5f8fc; box-shadow: 0 20px 70px #132d4850;
+    position: fixed; inset: 0 auto 0 0; margin: 0; padding: 0;
+    box-sizing: border-box; width: min(420px, calc(100% - 44px)); max-width: none;
+    height: 100%; height: 100dvh; max-height: none; overflow: hidden;
+    border: 0; border-right: 1px solid #d6dfeb;
+    color: #183047; background: #f5f8fc; box-shadow: 8px 0 32px #132d4833;
+    transform: translateX(-100%);
+    transition: transform 230ms ease, display 230ms allow-discrete, overlay 230ms allow-discrete;
   }
-  #mapLibrary::backdrop { background: #162a425e; }
+  #mapLibrary[open] { display: flex; flex-direction: column; transform: translateX(0); }
+  #mapLibrary::backdrop {
+    background: #162a425e; opacity: 0;
+    transition: opacity 230ms ease, display 230ms allow-discrete, overlay 230ms allow-discrete;
+  }
+  #mapLibrary[open]::backdrop { opacity: 1; }
+  #mapLibrary:not([open]), #mapLibrary:not([open])::backdrop { pointer-events: none; }
+  @starting-style {
+    #mapLibrary[open] { transform: translateX(-100%); }
+    #mapLibrary[open]::backdrop { opacity: 0; }
+  }
+  @supports not (transition-behavior: allow-discrete) {
+    #mapLibrary[open] { animation: map-library-slide-in 230ms ease both; }
+    #mapLibrary[open]::backdrop { animation: map-library-fade-in 230ms ease both; }
+  }
+  @keyframes map-library-slide-in { from { transform: translateX(-100%); } }
+  @keyframes map-library-fade-in { from { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) {
+    #mapLibrary, #mapLibrary::backdrop, #mapLibrary[open], #mapLibrary[open]::backdrop {
+      transition: none; animation: none;
+    }
+  }
   .map-library-head, .map-library-content { padding: 16px 20px; }
-  .map-library-head { display: flex; gap: 14px; align-items: center; background: white; border-bottom: 1px solid #dfe6ee; }
+  .map-library-head { display: flex; flex: none; gap: 14px; align-items: center; background: white; border-bottom: 1px solid #dfe6ee; }
   .map-library-head h2 { flex: 1; margin: 0; font-size: 21px; }
+  .map-library-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   #mapLibrary button, #mapLibrary input, #mapLibrary select {
     min-height: 40px; box-sizing: border-box; font: inherit; color: inherit; border: 1px solid #cbd7e6;
     border-radius: 8px; background: white; padding: 7px 11px;
@@ -593,14 +619,21 @@ SOFTWARE.
   .map-library-filters select, .map-library-form input, .map-library-form select { width: 100%; }
   #mapLibraryStatus { margin: 12px 0 0; font-size: 14px; }
   #mapLibraryStatus:empty { display: none; }
-  #mapLibraryMaps { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 176px), 1fr)); gap: 12px; margin-top: 14px; }
-  .map-library-card { min-width: 0; border: 1px solid #dfe6ee; border-radius: 10px; background: white; overflow: hidden; }
-  #mapLibrary .map-library-open { display: grid; gap: 8px; width: 100%; border: 0; border-radius: 0; text-align: left; padding: 9px; }
-  .map-library-open img, .map-library-thumbnail { width: 100%; aspect-ratio: 2 / 1; object-fit: contain; border-radius: 5px; background: #f1f5fa; }
+  #mapLibraryMaps { display: grid; gap: 8px; margin-top: 14px; }
+  .map-library-card {
+    display: flex; align-items: center; min-width: 0;
+    border: 1px solid #dfe6ee; border-radius: 10px; background: white;
+  }
+  #mapLibrary .map-library-open {
+    display: grid; grid-template-columns: min(22vw, 84px) minmax(0, 1fr); align-items: center;
+    flex: 1; min-width: 0; gap: 10px; border: 0; text-align: left; padding: 9px;
+  }
+  .map-library-thumbnail { width: 100%; aspect-ratio: 2 / 1; object-fit: contain; border-radius: 5px; background: #f1f5fa; }
+  .map-library-label { display: grid; gap: 3px; }
   .map-library-map-name, .map-library-map-details { overflow-wrap: anywhere; }
   .map-library-map-name { font-weight: 650; }
   .map-library-map-details { color: #425e79; font-size: 13px; }
-  #mapLibrary .map-library-edit { margin: 0 9px 9px; font-size: 13px; }
+  #mapLibrary .map-library-edit { flex: none; margin-right: 8px; font-size: 13px; }
   #mapLibrary[aria-busy="true"] .map-library-content { opacity: .66; }
   @media (max-width: 450px) {
     .map-library-head, .map-library-content { padding: 12px; }
@@ -14300,13 +14333,16 @@ function guardedObserver(name, callback, maxCalls = 50) {
       const name = document.createElement('span');
       name.className = 'map-library-map-name';
       name.textContent = entry.name;
-      open.append(image, name);
+      const label = document.createElement('span');
+      label.className = 'map-library-label';
+      label.appendChild(name);
+      open.append(image, label);
       const details = [libraryFolderName(entry.folderId), ...(entry.tags || [])].filter(Boolean);
       if (details.length) {
         const text = document.createElement('span');
         text.className = 'map-library-map-details';
         text.textContent = details.join(' · ');
-        open.appendChild(text);
+        label.appendChild(text);
       }
       const edit = document.createElement('button');
       edit.type = 'button';
@@ -14437,6 +14473,20 @@ function guardedObserver(name, callback, maxCalls = 50) {
   libraryFolder.onchange = libraryTag.onchange = renderLibraryMaps;
   libraryDialog.oncancel = event => { if (libraryBusy) event.preventDefault(); };
   libraryDialog.addEventListener('keydown', event => event.stopPropagation());
+  function isLibraryBackdrop(event) {
+    if (event.target !== libraryDialog) return false;
+    const rect = libraryDialog.getBoundingClientRect();
+    return event.clientX < rect.left || event.clientX >= rect.right ||
+      event.clientY < rect.top || event.clientY >= rect.bottom;
+  }
+  let libraryBackdropPressed = false;
+  libraryDialog.addEventListener('pointerdown', event => {
+    libraryBackdropPressed = event.isPrimary && event.button === 0 && isLibraryBackdrop(event);
+  });
+  libraryDialog.addEventListener('click', event => {
+    if (libraryBackdropPressed && !libraryBusy && isLibraryBackdrop(event)) libraryDialog.close();
+    libraryBackdropPressed = false;
+  });
   if (!useNativeJmmSave) {
     queueLibraryOperation(async () => {
       const id = await mapLibraryStorage('active');
