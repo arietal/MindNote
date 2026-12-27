@@ -372,6 +372,47 @@ async function run() {
     }
   });
 
+  test('outside clicks and taps dismiss popups over the canvas and toolbar', async () => {
+    for (const touch of [false, true]) {
+      const preview = await browser.newPage({ viewport: { width: 440, height: 780 }, isMobile: touch, hasTouch: touch });
+      try {
+        await preview.goto(MAP_URL);
+        await preview.waitForFunction(() => initComplete);
+        preview.setDefaultTimeout(6000);
+        const press = locator => touch ? locator.tap() : locator.click();
+        const outside = () => touch ? preview.touchscreen.tap(8, 760) : preview.mouse.click(8, 760);
+        const trigger = preview.locator('#tbCanvasBg');
+        const bgMenu = preview.locator('#canvasBgMenu');
+        const palette = preview.getByRole('dialog', { name: 'Choose color' });
+        const minimap = preview.locator('#tbMinimap');
+        const background = await preview.evaluate(() => JSON.stringify(canvasBackground));
+
+        await press(trigger);
+        await bgMenu.waitFor();
+        await press(minimap);
+        await bgMenu.waitFor({ state: 'detached' });
+        assert.ok(await preview.evaluate(() => minimapVisible));
+        await press(minimap);
+
+        await press(trigger);
+        await press(bgMenu.getByRole('button', { name: 'Color', exact: true }));
+        await palette.waitFor();
+        await outside();
+        await palette.waitFor({ state: 'detached' });
+        assert.ok(await bgMenu.isVisible());
+        assert.equal(await preview.evaluate(() => JSON.stringify(canvasBackground)), background);
+        await outside();
+        await bgMenu.waitFor({ state: 'detached' });
+
+        await press(trigger);
+        await press(trigger);
+        await bgMenu.waitFor({ state: 'detached' });
+      } finally {
+        await preview.close();
+      }
+    }
+  });
+
   test('ink stays visible over a styled note while editing at map zoom and after JMM reopen', async () => {
     const mapPage = await browser.newPage({ viewport: { width: 880, height: 640 } });
     try {
