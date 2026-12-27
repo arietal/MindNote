@@ -1299,6 +1299,7 @@ async function run() {
         await send('touchEnd');
       };
       const read = () => preview.evaluate(() => selectedStrokes.map(stroke => [stroke.color, stroke.width]));
+      const previewAlpha = (x, y) => preview.evaluate(([x, y]) => inkOverlay.penCtx.getImageData(x, y, 1, 1).data[3], [x, y]);
       const settings = preview.getByRole('group', { name: 'Ink selection settings' });
       const actionsButton = preview.getByRole('button', { name: 'Selected ink', exact: true });
       const actions = preview.getByRole('group', { name: 'Selected ink actions' });
@@ -1307,7 +1308,10 @@ async function run() {
         await settings.getByRole('button', { name: mode, exact: true }).tap();
       };
       await choose('#tbLasso', 'Whole object');
-      await draw([180, 145], [210, 145], [210, 188], [180, 188]);
+      await send('touchStart', [180, 145]);
+      for (const point of [[210, 145], [210, 188], [180, 188]]) await send('touchMove', point);
+      assert.ok(await previewAlpha(179, 158) > 180, 'The lasso border should close the active selection area');
+      await send('touchEnd');
       assert.deepEqual(await read(), [['#ad241f', 4]]);
       await actionsButton.tap();
       await actions.getByRole('button', { name: '8 px', exact: true }).tap();
@@ -1320,7 +1324,10 @@ async function run() {
       assert.deepEqual(await read(), [['#1346aa', 4]]);
 
       await choose('#tbSelect', 'Ink in area');
-      await draw([80, 85], [150, 130]);
+      await send('touchStart', [80, 85]);
+      await send('touchMove', [150, 130]);
+      assert.ok(await previewAlpha(149, 95) > 180, 'The rectangle border should be visible during the drag');
+      await send('touchEnd');
       assert.deepEqual(await read(), [['#1346aa', 4]]);
       assert.equal(await preview.evaluate(() => inkOverlay.strokes.length), 2, 'Making the selection alone should leave the ink intact');
       await draw([115, 110], [115, 210]);
@@ -1346,8 +1353,18 @@ async function run() {
       assert.deepEqual(await pixels(), moved);
 
       await choose('#tbBrushSelect', 'Ink in area');
+      await send('touchStart', [148, 148]);
+      await send('touchMove', [148, 190]);
+      assert.ok(await previewAlpha(136, 155) > 180, 'The brush border should follow the edge of the swept area');
+      assert.ok(await previewAlpha(148, 155) < 100, 'The brush interior should stay translucent');
+      await preview.evaluate(() => syncInkOverlay());
+      assert.ok(await previewAlpha(136, 155) > 180, 'Redrawing the overlay should keep the active border');
+      await send('touchCancel');
+      assert.equal(await previewAlpha(136, 155), 0, 'Canceling should clear the active border');
+      assert.deepEqual(await read(), []);
       await draw([148, 148], [148, 190]);
       assert.deepEqual(await read(), [['#ad241f', 4]]);
+      assert.equal(await previewAlpha(136, 155), 0, 'The preview should clear once the area is selected');
       await draw([148, 170], [188, 232]);
       const brushPixels = await preview.evaluate(async () => {
         setEditorAnnotate(false);

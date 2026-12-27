@@ -9595,6 +9595,7 @@ const canvasInkResize = new ResizeObserver(syncInkOverlay);
 let inkTool = 'pen';
 let selectedStrokes = [];
 let inkSelectionMask = null;
+let inkSelectionPreview = null;
 let inkSelectionMode = 'object';
 let inkSelectionBrushSize = 24;
 let selectionBounds = null;
@@ -10373,12 +10374,20 @@ function redrawInk() {
   if (selectedStrokes.length) {
     drawSelectionHandles(inkOverlay.penCtx);
   }
+  if (inkSelectionPreview) drawInkSelectionPreview(o.penCtx, inkSelectionPreview);
 }
 let eraserSize = 16;
 let eraserTip = 'round';
 let eraserMode = 'area';
 let maskedInkContext;
 let eraserHitContext;
+let inkSelectionBorderContext;
+
+function traceInkPolygon(ctx, [start, ...rest]) {
+  ctx.moveTo(...start);
+  for (const vertex of rest) ctx.lineTo(...vertex);
+  ctx.closePath();
+}
 
 function squareEraserPolygons({ pts, size, rotation = 0 }) {
   const r = size / 2;
@@ -10394,9 +10403,7 @@ function paintInkMask(ctx, erasure, color = '#000') {
   ctx.beginPath();
   ctx.fillStyle = ctx.strokeStyle = color;
   if (tip === 'polygon') {
-    ctx.moveTo(...pts[0]);
-    for (const point of pts.slice(1)) ctx.lineTo(...point);
-    ctx.closePath();
+    traceInkPolygon(ctx, pts);
     ctx.fill('evenodd');
   } else if (tip === 'square') {
     for (const [start, ...rest] of squareEraserPolygons(erasure)) {
@@ -10416,6 +10423,57 @@ function paintInkMask(ctx, erasure, color = '#000') {
     ctx.stroke();
   }
   ctx.restore();
+}
+function drawInkSelectionPreview(ctx, mask) {
+  const transform = ctx.getTransform();
+  const pixel = 1 / Math.max(transform.a, transform.d);
+  ctx.save();
+  if (mask.tip === 'polygon') {
+    ctx.beginPath();
+    traceInkPolygon(ctx, mask.pts);
+    ctx.lineWidth = 3 * pixel;
+    ctx.strokeStyle = '#fff';
+    ctx.stroke();
+    ctx.setLineDash([4 * pixel, 3 * pixel]);
+    ctx.lineWidth = 1.5 * pixel;
+    ctx.strokeStyle = '#1766c2';
+    ctx.stroke();
+  } else {
+    ctx.globalAlpha = .28;
+    paintInkMask(ctx, mask, '#2196f3');
+    ctx.globalAlpha = 1;
+    drawInkBrushBorder(ctx, mask, transform, pixel);
+  }
+  ctx.restore();
+}
+function drawInkBrushBorder(ctx, mask, transform, pixel) {
+  const outer = { ...mask, size: mask.size + 4 * pixel };
+  const bounds = inkMaskBounds(outer);
+  // Ink overlays use an axis-aligned transform. Limit the temporary buffer to the visible brush footprint.
+  const { a, d, e, f } = transform;
+  const x = Math.max(0, Math.floor(a * bounds.minX + e));
+  const y = Math.max(0, Math.floor(d * bounds.minY + f));
+  const width = Math.min(ctx.canvas.width, Math.ceil(a * bounds.maxX + e)) - x;
+  const height = Math.min(ctx.canvas.height, Math.ceil(d * bounds.maxY + f)) - y;
+  if (width <= 0 || height <= 0) return;
+  inkSelectionBorderContext ??= document.createElement('canvas').getContext('2d');
+  const layer = inkSelectionBorderContext;
+  if (layer.canvas.width < width) layer.canvas.width = Math.ceil(width / 128) * 128;
+  if (layer.canvas.height < height) layer.canvas.height = Math.ceil(height / 128) * 128;
+  layer.setTransform(1, 0, 0, 1, 0, 0);
+  layer.clearRect(0, 0, width, height);
+  layer.setTransform(a, 0, 0, d, e - x, f - y);
+  layer.globalCompositeOperation = 'source-over';
+  paintInkMask(layer, outer, '#fff');
+  paintInkMask(layer, { ...mask, size: mask.size + 2 * pixel }, '#1766c2');
+  const innerSize = mask.size - 2 * pixel;
+  if (innerSize > 0) {
+    // Subtract the whole swept interior so overlapping brush segments have no internal borders.
+    layer.globalCompositeOperation = 'destination-out';
+    paintInkMask(layer, { ...mask, size: innerSize });
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(layer.canvas, 0, 0, width, height, x, y, width, height);
 }
 function paintInkStroke(ctx, stroke) {
   if (!stroke.erasures?.length) { paintInkObject(ctx, stroke); return; }
@@ -10964,19 +11022,13 @@ function onOverlayDown(e) {
   if (tryTransformInkSelection(e, point)) return;
   if (tool === 'brush-select') {
     const trail = { tip: 'round', pts: [point(e)], size: inkSelectionBrushSize };
-    function previewBrush() {
-      redrawInk();
-      const ctx = inkOverlay.penCtx;
-      ctx.save();
-      ctx.globalAlpha = .28;
-      paintInkMask(ctx, trail, '#2196f3');
-      ctx.restore();
-    }
-    previewBrush();
+    inkSelectionPreview = trail;
+    redrawInk();
     trackOverlayPointer(e, ev => {
       trail.pts.push(point(ev));
-      previewBrush();
+      redrawInk();
     }, commit => {
+      inkSelectionPreview = null;
       if (commit) selectInkWithMask(trail);
       else redrawInk();
     });
@@ -10991,19 +11043,10 @@ function onOverlayDown(e) {
       if (!polygon && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < 4) return;
       lasso.push([x, y]);
       polygon = tool === 'select' ? [origin, [x, origin[1]], [x, y], [origin[0], y]] : lasso;
+      inkSelectionPreview = { tip: 'polygon', pts: polygon };
       redrawInk();
-      const ctx = inkOverlay.penCtx;
-      ctx.save();
-      ctx.strokeStyle = '#2196F3';
-      ctx.lineWidth = 1;
-      ctx.setLineDash([4, 2]);
-      ctx.beginPath();
-      ctx.moveTo(...polygon[0]);
-      for (const vertex of polygon.slice(1)) ctx.lineTo(...vertex);
-      ctx.closePath();
-      ctx.stroke();
-      ctx.restore();
     }, commit => {
+      inkSelectionPreview = null;
       if (!commit) { redrawInk(); return; }
       if (polygon?.length >= 3) { selectInkWithMask({ tip: 'polygon', pts: polygon }); return; }
       if (polygon) { setInkSelection([]); redrawInk(); return; }
