@@ -7843,7 +7843,7 @@ async function run() {
         await MindMap.openPdfViewer(nodes[2]);
         setMaximized(true, nodes[2]);
       }, content);
-      const layers = preview.getByRole('dialog', { name: 'PDF annotation layers' });
+      const layers = preview.getByRole('dialog', { name: 'Layers', exact: true });
       const openLayers = () => preview.locator('#maxOverlay').getByRole('button', { name: 'PDF annotation layers' }).click();
       const visibleInk = () => preview.evaluate(() => nodes.slice(1).map(node =>
         node.el.querySelectorAll('.pdf-page > svg.body-ink > polyline').length));
@@ -7870,7 +7870,7 @@ async function run() {
       const saved = await preview.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
       assert.ok(saved.nodes.find(node => node.id === 7314).pdfInkLayers[0].pages[1].includes('polyline'));
       await openLayers();
-      await active.locator('.pdf-layer-thumb svg').waitFor();
+      await active.locator('.annotation-layer-thumb svg').waitFor();
       await layers.getByRole('button', { name: 'Hide Review marks' }).click();
       assert.deepEqual(await visibleInk(), [0, 0]);
       await layers.getByRole('button', { name: 'Show Review marks' }).click();
@@ -7882,6 +7882,170 @@ async function run() {
       const stored = await preview.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
       assert.ok(stored.nodes.find(node => node.id === 7313).pdfInk[1].includes('polyline'));
       assert.equal(stored.nodes.find(node => node.id === 7314).pdfInkLayers, undefined);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('the same layer panel manages canvas, note body, and image ink', async () => {
+    for (const bodyType of ['canvas', 'richtext', 'attachment']) {
+      const preview = await browser.newPage({ viewport: { width: 1050, height: 840 } });
+      preview.setDefaultTimeout(8500);
+      try {
+        await preview.goto(MAP_URL);
+        await preview.waitForFunction(() => initComplete);
+        await preview.evaluate(async bodyType => {
+          const canvas = document.createElement('canvas');
+          Object.assign(canvas, { width: 420, height: 500 });
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          const bodyHtml = bodyType === 'richtext' ? '<p>Source text remains editable.</p>' : '';
+          loadJsonData({ schemaVersion: 2, nodes: [
+            { id: 7323, titleHtml: 'Layer types' },
+            { id: 7324, parentId: 7323, titleHtml: 'Original', bodyType, bodyHtml, bodyW: 360, bodyH: 300, rolledUp: false,
+              ...(bodyType === 'attachment' ? { attachment: { name: 'Canvas.png',
+                mimeType: 'image/png', content: canvas.toDataURL().split(',')[1] } } : {}) },
+            { id: 7325, parentId: 7323, titleHtml: 'Shadow', shadowSourceId: 7324, bodyType, bodyHtml,
+              bodyW: 360, bodyH: 300, rolledUp: false }
+          ] });
+          setMaximized(true, nodes[2]);
+          if (bodyType === 'attachment') await MindMap.prepareImagePreview(nodes[2]);
+        }, bodyType);
+        const layerButton = preview.locator('#tbLayers');
+        const layers = preview.getByRole('dialog', { name: 'Layers', exact: true });
+        const strokeCount = () => preview.evaluate(() => nodes.slice(1).map(node =>
+          node.el.querySelectorAll('svg.body-ink > polyline').length));
+        const addLayer = async name => {
+          await layers.getByRole('textbox', { name: 'Layer name' }).fill(name);
+          await layers.getByRole('button', { name: 'Add layer' }).click();
+        };
+        await layerButton.click();
+        await addLayer('Local ink');
+        await addLayer('Another layer');
+        await layers.getByRole('button', { name: 'Move down', exact: true }).click();
+        assert.deepEqual(await layers.locator('.annotation-layer-row button:first-child').evaluateAll(buttons =>
+          buttons.map(button => button.getAttribute('aria-label'))),
+          ['Activate Local ink, This shadow', 'Activate Another layer, This shadow', 'Activate Document ink, Document']);
+        await layers.getByRole('button', { name: 'Activate Local ink, This shadow' }).click();
+        await layers.getByRole('button', { name: 'Done' }).click();
+        await preview.locator('#tbPen').click();
+        const overlay = preview.locator('#inkOverlay');
+        await overlay.waitFor();
+        const box = await overlay.boundingBox();
+        await preview.mouse.move(box.x + 45, box.y + 60);
+        await preview.mouse.down();
+        await preview.mouse.move(box.x + 160, box.y + 85, { steps: 6 });
+        await preview.mouse.up();
+        await preview.locator('#tbPointer').click();
+        assert.deepEqual(await strokeCount(), [0, 1]);
+        const saved = await preview.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+        assert.match(saved.nodes.find(node => node.id === 7325).bodyInkLayers.find(layer => layer.name === 'Local ink').pages[0],
+          /polyline/);
+        await preview.evaluate(map => {
+          loadJsonData(map);
+          setMaximized(true, nodes[2]);
+        }, saved);
+        if (bodyType === 'attachment') await preview.waitForFunction(() => nodes.slice(1).every(MindMap.imageAnnotationSurface));
+        assert.deepEqual(await strokeCount(), [0, 1]);
+        await layerButton.click();
+        const local = layers.getByRole('button', { name: 'Activate Local ink, This shadow' });
+        assert.equal(await local.getAttribute('aria-pressed'), 'true');
+        await local.locator('.annotation-layer-thumb svg').waitFor();
+        await layers.getByRole('button', { name: 'Hide Local ink' }).click();
+        assert.deepEqual(await strokeCount(), [0, 0]);
+        await layers.getByRole('button', { name: 'Show Local ink' }).click();
+        await layers.getByRole('combobox', { name: 'Merge into' }).selectOption('document');
+        preview.once('dialog', dialog => dialog.accept());
+        await layers.getByRole('button', { name: 'Merge', exact: true }).click();
+        assert.deepEqual(await strokeCount(), [1, 1]);
+        await layers.getByRole('button', { name: 'Activate Another layer, This shadow' }).click();
+        preview.once('dialog', dialog => dialog.accept());
+        await layers.getByRole('button', { name: 'Delete layer' }).click();
+        assert.equal(await layers.getByRole('button', { name: 'Activate Another layer, This shadow' }).count(), 0);
+        if (bodyType === 'richtext') {
+          await layers.getByRole('button', { name: 'Done' }).click();
+          await preview.locator('#imageInkDone').click();
+          await preview.getByRole('button', { name: 'Edit body' }).click();
+          await preview.locator('#maxOverlay .ProseMirror[contenteditable=true]').fill('Updated source text.');
+          await preview.locator('#tbDone').click();
+          assert.deepEqual(await strokeCount(), [1, 1]);
+          assert.match(await preview.evaluate(() => nodes[1].bodyHtml), /Updated source text/);
+        }
+      } finally {
+        await preview.close();
+      }
+    }
+  });
+
+  test('an embedded note can be hidden with its layer and published from a shadow', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1050, height: 840 } });
+    preview.setDefaultTimeout(8500);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7326, titleHtml: 'Layered bodies' },
+          { id: 7327, parentId: 7326, titleHtml: 'Shared canvas', bodyType: 'canvas', rolledUp: false },
+          { id: 7328, parentId: 7326, titleHtml: 'Canvas shadow', shadowSourceId: 7327, bodyType: 'canvas', rolledUp: false }
+        ] });
+        setMaximized(true, nodes[2]);
+      });
+      const layers = preview.getByRole('dialog', { name: 'Layers', exact: true });
+      const openLayers = () => preview.locator('#tbLayers').click();
+      const children = () => preview.evaluate(() => [7327, 7328].map(id => nodes.find(node => node.id === id).children.map(child => ({
+        id: (child._source || child).id, hidden: child.el.hasAttribute('data-hidden-layer')
+      }))));
+      await openLayers();
+      await layers.getByRole('textbox', { name: 'Layer name' }).fill('Draft objects');
+      await layers.getByRole('button', { name: 'Add layer' }).click();
+      await layers.getByRole('button', { name: 'Done' }).click();
+      await preview.locator('#imageInkDone').click();
+      await preview.getByRole('button', { name: 'Body actions' }).click();
+      await preview.locator('.type-menu').getByRole('button', { name: 'Node', exact: true }).click();
+      const id = await preview.evaluate(() => selected.id);
+      assert.deepEqual(await children(), [[], [{ id, hidden: false }]]);
+      await preview.locator('#maxOverlay > .node.maximized > .body').click({ position: { x: 28, y: 40 } });
+      await openLayers();
+      await layers.getByRole('button', { name: 'Activate Draft objects, This shadow' }).locator('.layer-object-preview').waitFor();
+      await layers.getByRole('button', { name: 'Hide Draft objects' }).click();
+      assert.deepEqual(await children(), [[], [{ id, hidden: true }]]);
+      await layers.getByRole('button', { name: 'Show Draft objects' }).click();
+      await layers.getByRole('combobox', { name: 'Merge into' }).selectOption('document');
+      preview.once('dialog', dialog => dialog.accept());
+      await layers.getByRole('button', { name: 'Merge', exact: true }).click();
+      assert.deepEqual(await children(), [[{ id, hidden: false }], [{ id, hidden: false }]]);
+      await layers.getByRole('button', { name: 'Done' }).click();
+      await preview.locator('#tbUndo').click();
+      assert.deepEqual(await children(), [[], [{ id, hidden: false }]]);
+      await preview.locator('#tbRedo').click();
+      assert.deepEqual(await children(), [[{ id, hidden: false }], [{ id, hidden: false }]]);
+      await openLayers();
+      await layers.getByRole('textbox', { name: 'Layer name' }).fill('Published objects');
+      await layers.getByRole('combobox', { name: 'Layer scope' }).selectOption('document');
+      await layers.getByRole('button', { name: 'Add layer' }).click();
+      await layers.getByRole('button', { name: 'Done' }).click();
+      await preview.locator('#imageInkDone').click();
+      await preview.locator('#maxOverlay .body-canvas .node > .titlebar .title').click();
+      await preview.locator('.node.selected > .titlebar > .dots').click();
+      await preview.locator('#menu').getByRole('button', { name: 'Move to layer' }).click();
+      await preview.getByRole('button', { name: 'Published objects (Document)', exact: true }).click();
+      const saved = await preview.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+      assert.equal(saved.nodes.find(node => node.id === id).bodyObjectLayer,
+        saved.nodes.find(node => node.id === 7327).bodyInkLayers.find(layer => layer.name === 'Published objects').id);
+      await preview.evaluate(map => {
+        loadJsonData(map);
+        setMaximized(true, nodes.find(node => node.id === 7328));
+      }, saved);
+      await openLayers();
+      await layers.getByRole('button', { name: 'Activate Published objects, Document' }).click();
+      preview.once('dialog', dialog => dialog.accept());
+      await layers.getByRole('button', { name: 'Delete layer' }).click();
+      assert.deepEqual(await children(), [[], []]);
+      await layers.getByRole('button', { name: 'Done' }).click();
+      await preview.locator('#tbUndo').click();
+      assert.deepEqual(await children(), [[{ id, hidden: false }], [{ id, hidden: false }]]);
     } finally {
       await preview.close();
     }

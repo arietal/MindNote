@@ -3467,8 +3467,8 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node svg.body-ink, .node svg.title-ink { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; }
   .canvas-viewport > .body-canvas > svg.body-ink { width: 100%; height: 100%; overflow: visible; }
   .node[data-annotating] > svg.body-ink,
-  .node[data-annotating] > .body > .body-content > svg.body-ink,
-  .node[data-annotating] > .canvas-viewport > .body-canvas > svg.body-ink,
+  .node[data-annotating] > .body > .body-content > svg.body-ink[data-active-ink-layer],
+  .node[data-annotating] > .canvas-viewport > .body-canvas > svg.body-ink[data-active-ink-layer],
   .node[data-annotating] > .titlebar > svg.title-ink { visibility: hidden; }
   .live-preview { position: relative; width: 100%; height: 100%; overflow: auto; overscroll-behavior: contain; }
   .note-attachment p { margin: 0 0 6px; overflow-wrap: anywhere; }
@@ -3480,7 +3480,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .image-view-tools { position: sticky; top: 0; z-index: 3; height: 0; }
   .image-page { position: relative; isolation: isolate; overflow: hidden; width: calc(min(100%, 900px) * var(--attachment-zoom, 1)); margin: 0 auto; }
   .image-page > svg.attachment-ink { width: 100%; height: 100%; }
-  .node[data-annotating] > .body > .body-content .image-page > svg.attachment-ink { visibility: hidden; }
+  .node[data-annotating] > .body > .body-content .image-page > svg.attachment-ink[data-active-ink-layer] { visibility: hidden; }
   .note-attachment-image .attachment-crop-view { display: block; width: 100%; height: 100%; overflow: hidden; }
   #imageCropEditor { padding: 14px; max-width: calc(100vw - 28px); border: 1px solid #aaa; border-radius: 10px; box-sizing: border-box; }
   #imageCropEditor::backdrop { background: rgba(0,0,0,.45); }
@@ -3511,20 +3511,23 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .pdf-page { position: relative; isolation: isolate; overflow: hidden; width: calc(min(100%, 900px) * var(--attachment-zoom, 1)); margin: 0 auto; background: #fff; }
   .pdf-page-image, .pdf-page > .body-ink { position: absolute; inset: 0; width: 100%; height: 100%; }
   .pdf-page.pdf-inking > .body-ink[data-active-ink-layer] { display: none !important; }
-  .pdf-layers { width: min(360px, calc(100vw - 32px)); max-height: 85vh; overflow: auto; border: 1px solid #bcc4cd;
+  .annotation-layers { width: min(380px, calc(100vw - 32px)); max-height: 85vh; overflow: auto; box-sizing: border-box; border: 1px solid #bcc4cd;
     border-radius: 10px; padding: 16px; color: #23282f; background: #f6f8fa; }
-  .pdf-layers h2 { margin: 0 0 12px; font-size: 18px; }
-  .pdf-layer-row { display: grid; grid-template-columns: 1fr auto; margin-block: 4px; gap: 4px; }
-  .pdf-layers button, .pdf-layers input, .pdf-layers select { min-height: 36px; box-sizing: border-box; font: inherit; }
-  .pdf-layers button { border: 1px solid #b8c1cb; border-radius: 5px; background: white; color: inherit; }
-  .pdf-layer-row button:first-child { display: flex; gap: 8px; align-items: center; text-align: left; padding: 5px; }
-  .pdf-layer-row button[aria-pressed="true"]:first-child { border-color: #1976d2; background: #e8f2ff; }
-  .pdf-layer-row small { display: block; color: #4a5767; }
-  .pdf-layer-thumb { flex: none; width: 36px; height: 36px; overflow: hidden; display: grid; place-items: center;
-    background: white; border: 1px solid #c9d1da; }
-  .pdf-layer-thumb svg { position: static !important; width: 100%; height: 100%; }
-  .pdf-layers form, .pdf-layers footer { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-  .pdf-layers input, .pdf-layers select { max-width: 100%; }
+  .annotation-layers h2 { margin: 0 0 12px; font-size: 18px; }
+  .annotation-layer-row { display: grid; grid-template-columns: 1fr auto; margin-block: 4px; gap: 4px; }
+  .annotation-layers button, .annotation-layers input, .annotation-layers select { min-height: 36px; box-sizing: border-box; font: inherit; }
+  .annotation-layers button { border: 1px solid #b8c1cb; border-radius: 5px; background: white; color: inherit; }
+  .annotation-layer-row button:first-child { display: flex; gap: 8px; align-items: center; text-align: left; min-width: 0; overflow-wrap: anywhere; padding: 5px; }
+  .annotation-layer-row button[aria-pressed="true"]:first-child { border-color: #1976d2; background: #e8f2ff; }
+  .annotation-layer-row small { display: block; color: #4a5767; }
+  .annotation-layer-thumb { flex: none; width: 36px; height: 36px; overflow: hidden; display: grid; place-items: center;
+    position: relative; background: white; border: 1px solid #c9d1da; }
+  .annotation-layer-thumb svg { position: static !important; width: 100%; height: 100%; }
+  .annotation-layer-thumb .layer-object-preview { position: absolute; width: 7px; height: 5px; border: 1px solid #486074;
+    border-radius: 1px; background: #dceaf6; transform: translate(-20%, -20%); }
+  .node[data-hidden-layer] { display: none !important; }
+  .annotation-layers form, .annotation-layers footer { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .annotation-layers input, .annotation-layers select { max-width: 100%; }
   .image-page > img { display: block; width: 100%; height: auto; }
   .image-page, .pdf-page { -webkit-touch-callout: none; user-select: none; }
   .body-canvas > .node[data-attachment-positioned] { transition-property: opacity, width; }
@@ -3860,6 +3863,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   <div style="flex:1"></div>
   <button id="tbBodyEdit" title="Edit body" aria-label="Edit body" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM13 7l4 4"/></svg></button>
   <button id="tbBodyMenu" title="Body actions" aria-label="Body actions" aria-haspopup="true" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h1m7 0h1m7 0h1" stroke-width="3" stroke-linecap="round"/></svg></button>
+  <button id="tbLayers" title="Layers" aria-label="Layers" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/></svg></button>
   <button id="tbBodyView" title="Read-only view" aria-label="Read-only view" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg></button>
   <button id="tbDone" title="Done" style="display:none"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></button>
   <button id="tbMax" title="Maximize" style="display:none"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M4 4l6 6M20 9V4h-5M20 4l-6 6M4 15v5h5M4 20l6-6M20 15v5h-5M20 20l-6-6"/></svg></button>
@@ -5989,6 +5993,10 @@ wireToolbarButton(document.getElementById('tbBodyEdit'), () => {
 wireToolbarButton(document.getElementById('tbBodyMenu'), event => {
   if (selected) showBodyActions(selected, event.currentTarget);
 });
+wireToolbarButton(document.getElementById('tbLayers'), () => {
+  const node = bodyAnnotationNode || pointerAnnotation?.owner || (tiptapEditor && editingField === 'body' ? editingNode : selected);
+  if (node) MindMap.showBodyLayers(node);
+});
 wireToolbarButton(document.getElementById('tbBodyView'), () => {
   const node = selected;
   if (!node) return;
@@ -6809,6 +6817,21 @@ function showNodeMenu(n, anchor) {
   const create = nodeSubmenuButton('Create', '<path d="M12 4v16M4 12h16"/>');
   create.onclick = () => showNodeCreationMenu(n, create);
   menu.append(create);
+  const layerOptions = MindMap.objectLayerOptions(n);
+  if (layerOptions.length) {
+    const layerButton = nodeSubmenuButton('Move to layer', '<path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/>');
+    layerButton.onclick = () => {
+      const submenu = document.createElement('div');
+      submenu.className = 'menu open action-menu';
+      for (const { label, move } of layerOptions) {
+        const choice = menuAction(label, MENU_ICONS.node);
+        choice.onclick = () => { hideMenu(); move(); };
+        submenu.append(choice);
+      }
+      showNodeSubmenu(submenu, layerButton);
+    };
+    menu.append(layerButton);
+  }
   const copy = nodeSubmenuButton('Copy reference', MENU_ICONS.copyLink);
   copy.onclick = () => {
     const submenu = document.createElement('div');
@@ -7807,6 +7830,10 @@ function updateAdaptiveToolbar() {
   const reading = isReadingNote(selected);
   bodyEdit.hidden = ctx !== 'body' || reading;
   document.getElementById('tbBodyMenu').hidden = ctx !== 'body' || reading;
+  const layerNode = bodyAnnotationNode || pointerAnnotation?.owner || (tiptapEditor && editingField === 'body' ? editingNode : selected);
+  document.getElementById('tbLayers').hidden = !MindMap.hasBodyLayers?.(layerNode)
+    || (layerNode === selected && selected.el.dataset.focusPart !== 'body')
+    || (layerNode.rolledUp && layerNode !== editorSaved?.node);
   const view = document.getElementById('tbBodyView');
   view.hidden = !selected || selected.rolledUp || selected.el.dataset.focusPart !== 'body';
   view.classList.toggle('active', reading);
@@ -8531,6 +8558,8 @@ function drawBodyEdges() {
   const depths = new Map();
   document.querySelectorAll('.body-canvas').forEach(canvasLayer => {
     if (canvasLayer.closest('.reparent-drag-preview') || (editorSaved && !editorSaved.element.contains(canvasLayer))) return;
+    const owner = nodes.find(node => node.el === canvasLayer.parentElement.parentElement);
+    if (owner) MindMap.refreshLayerObjects?.(owner);
     keepDocumentTextClear(canvasLayer);
     const pdfHost = canvasLayer.parentElement.querySelector(':scope > .body-content.pdf-scroll');
     if (pdfHost) positionDocumentBodyCanvas(canvasLayer, pdfHost, false);
@@ -8544,7 +8573,7 @@ function drawBodyEdges() {
     }
     svg.innerHTML = '';
     const nodesIn = nodes.filter(node => node.el.parentElement === canvasLayer && node.el.style.display !== 'none'
-      && !node.el.hasAttribute('data-outside-attachment'));
+      && !node.el.hasAttribute('data-outside-attachment') && !node.el.hasAttribute('data-hidden-layer'));
     updateAttachmentScrollBounds(canvasLayer, nodesIn);
     nodesIn.forEach(n => {
       if (!n.parent || !n.parent._inBody) return;
@@ -9597,6 +9626,7 @@ function attachDroppedNode(node, destination) {
     child._inBody = inside;
     child.el.removeAttribute('data-outside-attachment');
     child.el.removeAttribute('data-attachment-positioned');
+    child.el.removeAttribute('data-hidden-layer');
     child.el.style.pointerEvents = inside ? 'auto' : '';
     if (visible) {
       const container = nodeContainer(child);
@@ -10918,7 +10948,7 @@ function openTiptapEditor(n, field, draft = null) {
     if (nodes[0]) layoutHierarchical(nodes[0]);
   }
   // Load ink even when opening the editor in text mode.
-  ensureInkOverlay().strokes = loadInk(n);
+  ensureInkOverlay().strokes = loadInk(n, field === 'body' && MindMap.hasBodyLayers(n) ? MindMap.readBodyLayerInk(n) : undefined);
   showInkPreview(n);
   const editor = tiptapEditor;
   const startingText = editor.getText();
@@ -11568,7 +11598,11 @@ function closeTiptapEditor({ reflow = true, keepFullScreen = false } = {}) {
       }
     }
     const strokes = inkOverlay ? inkOverlay.strokes : [];
-    const ink = strokes.length ? inkToSvg(strokes, host.scrollWidth, host.scrollHeight) : '';
+    let ink = strokes.length ? inkToSvg(strokes, host.scrollWidth, host.scrollHeight) : '';
+    if (MindMap.hasBodyLayers(node) && !MindMap.isBaseBodyLayer(node)) {
+      MindMap.commitBodyLayerInk(node, 0, ink);
+      ink = textBodyInkMarkup(titleOwner.bodyHtml || '');
+    }
     // Evaluate formulas in the HTML
     const tmp = document.createElement('div');
     tmp.innerHTML = html;
@@ -12220,8 +12254,8 @@ function beginBodyAnnotation(node) {
   editingNode = bodyAnnotationNode = node;
   editingField = 'body';
   const overlay = ensureInkOverlay();
-  const pdf = MindMap.isPdfNode(node);
-  overlay.strokes = loadInk(node._source || node, pdf ? MindMap.readPdfInk(node) : undefined);
+  MindMap.showActiveBodyLayer(node);
+  overlay.strokes = loadInk(node._source || node, MindMap.hasBodyLayers(node) ? MindMap.readBodyLayerInk(node) : undefined);
   overlay.history = MindMap.isAttachmentInkNode(node) || node.bodyType === 'canvas' || hasTextBody(node) ? { undo: [], redo: [] } : null;
   setInkSelection([]);
   selectionBounds = null;
@@ -12253,7 +12287,6 @@ function startPdfAnnotation(node, page = MindMap.pdfAnnotationSurface(node)) {
   if (tiptapEditor || bodyAnnotationNode) closeTiptapEditor({ reflow: false });
   select(node);
   page.reader.inkPage = page;
-  MindMap.showActivePdfLayer(node);
   page.stage.classList.add('pdf-inking');
   beginAttachmentAnnotation(node);
 }
@@ -12289,24 +12322,22 @@ function canvasInkLayer(node) {
 function renderCanvasInk(node) {
   const layer = canvasInkLayer(node);
   if (!layer) return;
-  const original = document.createElement('template');
-  original.innerHTML = (node._source || node).bodyHtml || '';
-  const ink = original.content.querySelector('svg.body-ink');
-  layer.parentElement.querySelector(':scope > .body-content > svg.body-ink')?.remove();
-  layer.querySelector(':scope > svg.body-ink')?.remove();
-  if (ink) layer.appendChild(ink);
+  layer.parentElement.querySelectorAll(':scope > .body-content > svg.body-ink').forEach(ink => ink.remove());
+  layer.querySelectorAll(':scope > svg.body-ink').forEach(ink => ink.remove());
+  layer.append(...MindMap.bodyLayerSvgs(node, 0));
 }
 function textBodyInkMarkup(html) {
   return html.match(/^<svg class="body-ink"[\s\S]*?<\/svg>/)?.[0] || '';
 }
 function positionTextBodyInk(host, preview) {
-  const ink = host.querySelector(':scope > svg.body-ink');
-  if (ink && preview) ink.style.transform = `translate(${-preview.scrollLeft}px, ${-preview.scrollTop}px)`;
+  if (!preview) return;
+  for (const ink of host.querySelectorAll(':scope > svg.body-ink')) {
+    ink.style.transform = `translate(${-preview.scrollLeft}px, ${-preview.scrollTop}px)`;
+  }
 }
-function renderTextBodyInk(host, markup) {
-  host.querySelector(':scope > svg.body-ink')?.remove();
-  if (!markup) return;
-  host.insertAdjacentHTML('beforeend', markup);
+function renderTextBodyInk(node, host, draft = null) {
+  host.querySelectorAll(':scope > svg.body-ink').forEach(ink => ink.remove());
+  host.append(...MindMap.bodyLayerSvgs(node, 0, draft));
   positionTextBodyInk(host, host.querySelector(':scope > .live-preview'));
 }
 function commitBodyAnnotation(node, host) {
@@ -12320,31 +12351,8 @@ function commitBodyAnnotation(node, host) {
     MindMap.commitImageInk(image);
     return;
   }
-  const owner = node._source || node;
-  const strokes = inkOverlay?.strokes || [];
   if (!host) return;
-  const previous = owner.bodyHtml || '';
-  const original = document.createElement('template');
-  original.innerHTML = previous;
-  original.content.querySelectorAll('svg.body-ink').forEach(element => element.remove());
-  const next = inkToSvg(strokes, host.clientWidth, host.clientHeight) + original.innerHTML;
-  const apply = html => {
-    owner.bodyHtml = html;
-    const ink = textBodyInkMarkup(html);
-    for (const view of [owner, ...nodes.filter(item => item._source === owner)]) {
-      view.bodyHtml = html;
-      if (view.rolledUp) continue;
-      const body = view.el.querySelector(':scope > .body > .body-content');
-      if (view.bodyType === 'canvas') renderCanvasInk(view);
-      else if (hasTextBody(view)) renderTextBodyInk(body, ink);
-      else MindMap.renderAttachment(view, body);
-    }
-    markMapDirty();
-  };
-  apply(next);
-  if ((node.bodyType === 'canvas' || hasTextBody(node)) && previous !== next) {
-    pushHistory({ undo: () => apply(previous), redo: () => apply(next) });
-  }
+  MindMap.commitBodyLayerInk(node, 0, inkToSvg(inkOverlay?.strokes || [], host.scrollWidth, host.scrollHeight));
 }
 
 let inkOverlay = null;
@@ -14240,6 +14248,7 @@ function setEditorAnnotate(on) {
   }
   const noteBodyInk = bodyAnnotationNode?.bodyType === 'canvas' || hasTextBody(bodyAnnotationNode);
   const endingBodyInk = !on && bodyAnnotationNode;
+  if (on && tiptapEditor && editingField === 'body') MindMap.showActiveBodyLayer(editingNode);
   if (!on) {
     setAttachmentPlacement(null);
     endOverlayInput?.(true);
@@ -14273,7 +14282,10 @@ function setEditorAnnotate(on) {
   updateTableCellActions();
   if (editingNode) {
     ensureInkOverlay();
-    if (on && !bodyAnnotationNode && !inkOverlay.strokes.length) inkOverlay.strokes = loadInk(editingNode);
+    if (on && !bodyAnnotationNode && !inkOverlay.strokes.length) {
+      inkOverlay.strokes = loadInk(editingNode, editingField === 'body' && MindMap.hasBodyLayers(editingNode)
+        ? MindMap.readBodyLayerInk(editingNode) : undefined);
+    }
     showInkPreview(editingNode);
   }
   if (editorMaximized && typeof fitMaximized === 'function') fitMaximized();
@@ -14301,6 +14313,11 @@ function showInkPreview(node) {
   const host = inkHost() || node.el.querySelector('.body-content');
   if (!host || !inkOverlay) return;
   const cls = editingField === 'title' ? 'title-ink' : 'body-ink';
+  if (cls === 'body-ink' && MindMap.hasBodyLayers(node)) {
+    const markup = inkToSvg(inkOverlay.strokes, host.scrollWidth, host.scrollHeight);
+    renderTextBodyInk(node, host, MindMap.bodyLayerDraft(node, markup));
+    return;
+  }
   // For title, the SVG lives in the titlebar so it covers the whole pill
   let svg = host.querySelector('svg.' + cls);
   const markup = inkToSvg(inkOverlay.strokes, host.scrollWidth || 200, host.scrollHeight || 120, cls);
@@ -14906,8 +14923,11 @@ function nodeContainer(node) {
   return body ? ensureBodyCanvas(body) : content;
 }
 function createFloatingAt(spot, type, attachment = null) {
-  const { owner, root } = spot;
-  if (!nodes.includes(root) || (owner && (!nodes.includes(owner) || isReadingNote(owner)))) return;
+  const { owner: view, root } = spot;
+  if (!nodes.includes(root) || (view && (!nodes.includes(view) || isReadingNote(view)))) return;
+  const placement = view && MindMap.layerObjectPlacement(view);
+  const owner = placement?.holder || view;
+  if (owner && !nodes.includes(owner)) return;
   const body = owner?.el.querySelector(':scope > .body');
   const typed = NEW_NODE_LABELS[type];
   const label = attachment ? escapeHtml(attachment.name) : type === 'label' ? '' : typed || 'New note';
@@ -14929,10 +14949,11 @@ function createFloatingAt(spot, type, attachment = null) {
     n._inBody = true;
     n.isNestedMapRoot = true;
     n.attachmentAnchor = spot.attachmentAnchor;
+    if (placement) n.bodyObjectLayer = placement.id;
     const layer = ensureBodyCanvas(body);
     layer.appendChild(n.el);
     n.el.style.pointerEvents = 'auto';
-    n.x = fitBodyNodeX(owner, n, n.x);
+    n.x = fitBodyNodeX(view, n, n.x);
     owner.el.classList.add('has-body');
   } else {
     n.isFloatingRoot = true;
@@ -14940,16 +14961,17 @@ function createFloatingAt(spot, type, attachment = null) {
     n._rootDy = n.y - root.y;
   }
   if (type === 'label') n.setRolled(false, { animate: false });
-  const shadows = pdfOverlayBranch(n) ? createShadowsForChild(n) : [];
+  const shadows = placement || pdfOverlayBranch(n) ? createShadowsForChild(n) : [];
+  const selectedView = shadows.find(shadow => shadow.parent === view) || n;
   setNodePos(n);
   fadeIn(n);
-  recordAdd(n, { shadows });
+  recordAdd(n, { shadows, selection: selectedView });
   if (!body) sizeContent({ preserveView: true });
   if (body) drawBodyEdges();
-  select(n);
-  if (n.attachmentAnchor && type === 'label') openTiptapEditor(n, 'body');
+  select(selectedView);
+  if (n.attachmentAnchor && type === 'label') openTiptapEditor(selectedView, 'body');
   queueJmmLayoutSave();
-  return n;
+  return selectedView;
 }
 function addNestedMap(owner) {
   const bodyEl = owner?.el?.querySelector(':scope > .body');
@@ -15028,10 +15050,13 @@ function plusMenuItems(anchor) {
       { label: 'Node', icon: MENU_ICONS.node, action: () => place('normal') }
     ];
   }
-  const owner = editingNode || editorSaved?.node || selected;
+  const owner = editingNode || pointerAnnotation?.owner || editorSaved?.node || selected;
   const spot = editingNode && editingField === 'body' && tiptapEditor ? attachmentCaretSpot(editingNode, tiptapEditor) : null;
+  const drawingBody = bodyAnnotationNode || (pointerAnnotation?.body ? pointerAnnotation.owner : null);
+  const activeSpot = owner && MindMap.layerObjectPlacement(owner)
+    ? spot || (drawingBody === owner ? visibleBodySpot(owner) : null) : null;
   const insertNode = action => {
-    if (editorAnnotating) closeTiptapEditor({ reflow: false });
+    if (editorAnnotating) closeTiptapEditor({ reflow: false, keepFullScreen: !!activeSpot });
     if (owner) action();
   };
   const insertInEditor = action => {
@@ -15039,10 +15064,11 @@ function plusMenuItems(anchor) {
     action();
   };
   const insertAttachment = mimeType => insertInEditor(() => MindMap.pickAttachment(owner, mimeType, { placement: 'floating', spot }));
+  const insertTyped = (type, fallback) => insertNode(() => activeSpot ? createFloatingAt(activeSpot, type) : fallback());
   return [
-    { label: 'Canvas', icon: MENU_ICONS.canvas, action: () => insertNode(() => addNestedMap(owner)) },
-    { label: 'Document', icon: MENU_ICONS.document, action: () => insertNode(() => addTypedNode(owner, 'document', 'New document')) },
-    { label: 'Query', icon: MENU_ICONS.query, action: () => insertNode(() => addTypedNode(owner, 'query', 'New query')) },
+    { label: 'Canvas', icon: MENU_ICONS.canvas, action: () => insertTyped('canvas', () => addNestedMap(owner)) },
+    { label: 'Document', icon: MENU_ICONS.document, action: () => insertTyped('document', () => addTypedNode(owner, 'document', 'New document')) },
+    { label: 'Query', icon: MENU_ICONS.query, action: () => insertTyped('query', () => addTypedNode(owner, 'query', 'New query')) },
     ...(spot ? [
       { label: 'PDF', icon: MENU_ICONS.pdf, action: () => insertAttachment('application/pdf') },
       { label: 'Attachment', icon: MENU_ICONS.attachment, action: () => insertAttachment('') }
@@ -17577,7 +17603,7 @@ function createShadowNode(source, parent, attachmentOverlay = false) {
   sh.pillW = source.pillW;
   sh.isNestedMapRoot = !!(source._inBody && source.isNestedMapRoot && source.parent === parent._source);
   sh._inBody = !!parent._inBody || sh.isNestedMapRoot;
-  attachmentOverlay ||= source.parent === parent._source && !!pdfOverlayBranch(source);
+  attachmentOverlay ||= source.parent === parent._source && (!!source.bodyObjectLayer || !!pdfOverlayBranch(source));
   if (attachmentOverlay) {
     if (source.attachmentAnchor) sh.attachmentAnchor = { ...source.attachmentAnchor };
     if (source.pdfPreview) sh.pdfPreview = { ...source.pdfPreview };
@@ -17974,7 +18000,7 @@ function showCachedPreview(node) {
       cell.style.textUnderlineOffset = '3px';
     });
   }
-  renderTextBodyInk(host, inkSvg);
+  renderTextBodyInk(node, host);
   live.addEventListener('scroll', () => positionTextBodyInk(host, live), { passive: true });
   restoreNoteScroll(node);
 }
@@ -18611,9 +18637,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   function snapshotJmmMap({ finishEditing = true } = {}) {
     if (finishEditing && editingNode && (tiptapEditor || bodyAnnotationNode)) closeTiptapEditor({ reflow: false });
     const records = [];
-    const pdfPage = pdfAnnotationSurface(bodyAnnotationNode);
-    const pdfLayer = pdfPage && activePdfLayer(pdfPage.reader.node);
-    const image = imageAnnotationSurface(bodyAnnotationNode);
+    const draft = currentLayerInkDraft();
     const pending = nodes.filter(n => !n.parent).reverse();
     const seen = new Set();
     while (pending.length) {
@@ -18622,9 +18646,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
       seen.add(node.id);
       const record = sanitizeMapNode({
         ...node,
-        ...(pdfLayer?.holder === node
-          ? pdfLayerInkFields(pdfLayer, pdfInkByPage(pdfLayer.pages, pdfPage.page, pdfInkDraft(pdfPage))) : {}),
-        ...(image?.owner === node ? { bodyHtml: imageInkDraft(image) } : {}),
+        ...(draft?.layer.holder === node
+          ? layerInkFields(draft.layer, inkByPage(draft.layer.pages, draft.page, draft.markup)) : {}),
         parent: node.parent?.id ?? null,
         inBody: !!node._inBody,
         shadowSourceId: node._isShadow ? node._source?.id : undefined,
@@ -19515,7 +19538,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       const ink = imageNodeInk(owner);
       if (ink && !readImageInkFrame(ink)) {
         ink.setAttribute('data-image-frame', imageInkFrame(owner, image, ink).join(' '));
-        owner.bodyHtml = imageBodyWithInk(owner, ink.outerHTML);
+        owner.bodyHtml = bodyHtmlWithInk(owner, ink.outerHTML);
       }
       owner.imageCrop = sanitizeImageCrop(crop);
       for (const view of [owner, ...nodes.filter(n => n._source === owner)]) {
@@ -19681,103 +19704,327 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const page = reader?.inkPage || reader?.pages[reader.page - 1];
     return page?.width && page.stage.isConnected ? page : null;
   }
-  function pdfLayerEntries(node) {
+  const PDF_LAYER_FIELDS = { items: 'pdfInkLayers', active: 'pdfActiveLayer', hidden: 'pdfHiddenLayers' };
+  const BODY_LAYER_FIELDS = { items: 'bodyInkLayers', active: 'bodyActiveLayer', hidden: 'bodyHiddenLayers' };
+
+  function layerFields(node) {
+    return isPdfNode(node) ? PDF_LAYER_FIELDS : BODY_LAYER_FIELDS;
+  }
+
+  function hasBodyLayers(node) {
+    return !!node && (node.bodyType === 'canvas' || hasTextBody(node) || MindMap.isAttachmentInkNode(node));
+  }
+
+  function layerEntries(node) {
     const owner = node._source || node;
-    const entries = [{ id: 'document', name: 'Document ink', holder: owner, pages: owner.pdfInk, base: true }];
+    const { items } = layerFields(node);
+    const baseInk = isPdfNode(node) ? owner.pdfInk : { 0: textBodyInkMarkup(owner.bodyHtml || '') };
+    const entries = [{ id: 'document', name: 'Document ink', holder: owner, pages: baseInk, base: true }];
     for (const holder of owner === node ? [owner] : [owner, node]) {
-      for (const layer of holder.pdfInkLayers || []) entries.push({ ...layer, holder });
+      for (const layer of holder[items] || []) entries.push({ ...layer, holder });
     }
     return entries;
   }
-  function activePdfLayer(node, entries = pdfLayerEntries(node)) {
-    return entries.find(layer => layer.id === node.pdfActiveLayer) || entries[0];
+
+  function activeLayer(node, entries = layerEntries(node)) {
+    return entries.find(layer => layer.id === node[layerFields(node).active]) || entries[0];
   }
+
+  function layerObjectOrigin(node) {
+    return node._source && node.parent?._source && node.parent._source === node._source.parent ? node._source : node;
+  }
+
+  function layerObjectId(node, view = node.parent) {
+    const id = layerObjectOrigin(node).bodyObjectLayer;
+    if (!id || id === 'document' || !view) return 'document';
+    const { items } = layerFields(view);
+    return view[items]?.some(layer => layer.id === id) || view._source?.[items]?.some(layer => layer.id === id) ? id : 'document';
+  }
+
+  function bodyLayerObjects(node) {
+    return node.children.filter(child => child._inBody && child.isNestedMapRoot);
+  }
+
+  function visibleLayerObject(view, object) {
+    return !view[layerFields(view).hidden]?.includes(layerObjectId(object, view));
+  }
+
+  function refreshLayerObjects(view) {
+    for (const object of bodyLayerObjects(view)) {
+      const hidden = !visibleLayerObject(view, object);
+      if (!hidden && !object.el.hasAttribute('data-hidden-layer')) continue;
+      for (const child of collectSubtree(object)) {
+        if (child === object || child.el.parentElement === object.el.parentElement) {
+          child.el.toggleAttribute('data-hidden-layer', hidden);
+        }
+      }
+    }
+  }
+
+  function layerObjectPlacement(view) {
+    // A shadow without an explicit layer selection keeps its existing local placement behavior.
+    return view[layerFields(view).active] ? activeLayer(view) : null;
+  }
+
+  function layerObjectSnapshot(node) {
+    return { node, placement: dropNodePlacement(node), subtree: collectSubtree(node) };
+  }
+
+  function detachLayerObject({ node, placement, subtree }) {
+    const index = placement.parent.children.indexOf(node);
+    if (index !== -1) placement.parent.children.splice(index, 1);
+    const removing = new Set(subtree);
+    nodes = nodes.filter(item => !removing.has(item));
+    subtree.forEach(item => item.el.remove());
+    placement.parent.updateFoldBtn?.();
+  }
+
+  function restoreLayerObject({ node, placement, subtree }) {
+    for (const item of subtree) {
+      if (!nodes.includes(item)) nodes.push(item);
+    }
+    attachDroppedNode(node, placement);
+  }
+
+  function moveLayerObjects(objects, destination) {
+    const changes = objects.map(node => ({
+      node, before: dropNodePlacement(node), previousLayer: node.bodyObjectLayer, projections: []
+    }));
+    for (const change of changes) {
+      const { node, before } = change;
+      node.bodyObjectLayer = destination.id;
+      if (before.parent !== destination.holder) {
+        attachDroppedNode(node, { ...before, parent: destination.holder, insertAt: destination.holder.children.length });
+        change.projections = createShadowsForChild(node).map(layerObjectSnapshot);
+      }
+      change.after = dropNodePlacement(node);
+    }
+    return {
+      undo() {
+        for (const { node, before, previousLayer, projections } of changes) {
+          projections.forEach(detachLayerObject);
+          node.bodyObjectLayer = previousLayer;
+          if (node.parent !== before.parent) attachDroppedNode(node, before);
+        }
+      },
+      redo() {
+        for (const { node, after, projections } of changes) {
+          node.bodyObjectLayer = destination.id;
+          if (node.parent !== after.parent) attachDroppedNode(node, after);
+          projections.forEach(restoreLayerObject);
+        }
+      }
+    };
+  }
+
+  function removeLayerObjects(objects) {
+    const roots = new Set(objects);
+    const removed = [...objects, ...nodes.filter(node => node._source && roots.has(node._source)
+      && layerObjectOrigin(node) === node._source)].map(layerObjectSnapshot);
+    const redo = () => removed.forEach(detachLayerObject);
+    redo();
+    return { undo: () => removed.forEach(restoreLayerObject), redo };
+  }
+
+  function objectLayerOptions(view) {
+    const object = layerObjectOrigin(view);
+    const parent = object.parent;
+    const viewParent = view.parent;
+    if (!view._inBody || !view.isNestedMapRoot || object._isShadow || !hasBodyLayers(parent) || isReadingNote(view)) return [];
+    const owner = parent._source || parent;
+    return layerEntries(viewParent).filter(layer => (layer.holder === parent || layer.holder === owner)
+      && (layer.id !== layerObjectId(view) || layer.holder !== parent)).map(layer => {
+      const scope = layer.holder._isShadow ? 'This shadow' : 'Document';
+      return {
+        label: `${layer.name} (${scope})`,
+        move() {
+          if (!nodes.includes(object) || !nodes.includes(layer.holder)) return;
+          if (layer.holder !== parent
+              && !confirm(`Publish “${object.text || 'Untitled'}” to “${layer.name}” (${scope})?`)) return;
+          const change = moveLayerObjects([object], layer);
+          const apply = move => {
+            move();
+            refreshLayerViews(owner);
+          };
+          pushHistory({ undo: () => apply(change.undo), redo: () => apply(change.redo) });
+          refreshLayerViews(owner);
+          if (layer.holder !== parent || !visibleLayerObject(viewParent, object)) select(viewParent, { part: 'body' });
+        }
+      };
+    });
+  }
+
   function pageInk(page) {
-    return activePdfLayer(page.reader.node).pages?.[page.page] || '';
+    return activeLayer(page.reader.node).pages?.[page.page] || '';
   }
-  function pdfInkSvg(markup) {
+
+  function inkSvg(markup, scaleToFrame = false) {
     if (!markup) return null;
     const template = document.createElement('template');
     template.innerHTML = markup;
     const svg = template.content.querySelector('svg.body-ink');
     if (!svg) return null;
-    const width = Number(svg.getAttribute('width'));
-    const height = Number(svg.getAttribute('height'));
-    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    svg.setAttribute('preserveAspectRatio', 'none');
+    if (scaleToFrame) {
+      const width = Number(svg.getAttribute('width'));
+      const height = Number(svg.getAttribute('height'));
+      svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+      svg.setAttribute('preserveAspectRatio', 'none');
+    }
     return svg;
   }
+
+  function visibleLayerMarkup(node, page, draft = null) {
+    const { hidden } = layerFields(node);
+    return layerEntries(node).flatMap(layer => {
+      if (node[hidden]?.includes(layer.id)) return [];
+      const markup = draft?.layer.holder === layer.holder && draft.layer.id === layer.id && draft.page === page
+        ? draft.markup : layer.pages?.[page];
+      return markup ? [{ markup, id: layer.id }] : [];
+    });
+  }
+
+  function layerSvgElements(node, page, draft = null) {
+    const active = activeLayer(node).id;
+    return visibleLayerMarkup(node, page, draft).flatMap(({ markup, id }) => {
+      const svg = inkSvg(markup, isPdfNode(node));
+      if (!svg) return [];
+      svg.toggleAttribute('data-active-ink-layer', id === active);
+      return [svg];
+    });
+  }
+
   function renderPdfInk(page) {
     page.stage.querySelectorAll(':scope > svg.body-ink').forEach(ink => ink.remove());
-    const { node } = page.reader;
-    const entries = pdfLayerEntries(node);
-    const active = activePdfLayer(node, entries);
-    for (const layer of entries) {
-      if (node.pdfHiddenLayers?.includes(layer.id)) continue;
-      const svg = pdfInkSvg(layer.pages?.[page.page]);
-      if (!svg) continue;
-      svg.toggleAttribute('data-active-ink-layer', layer.id === active.id);
-      page.stage.appendChild(svg);
-    }
+    page.stage.append(...layerSvgElements(page.reader.node, page.page));
   }
-  function pdfInkByPage(existing, number, markup) {
+
+  function inkByPage(existing, number, markup) {
     const pages = { ...existing };
     if (markup) pages[number] = markup;
     else delete pages[number];
-    return Object.keys(pages).length ? pages : undefined;
+    return Object.values(pages).some(Boolean) ? pages : undefined;
   }
-  function pdfLayerInkFields(layer, pages) {
-    if (layer.base) return { pdfInk: pages };
-    return { pdfInkLayers: layer.holder.pdfInkLayers.map(entry => entry.id === layer.id ? { ...entry, pages } : entry) };
-  }
-  function refreshPdfLayers(owner) {
-    for (const reader of pdfViews.values()) {
-      if (reader.owner === owner) reader.pages.forEach(renderPdfInk);
+
+  function layerInkFields(layer, pages) {
+    if (layer.base) {
+      return isPdfNode(layer.holder) ? { pdfInk: pages }
+        : { bodyHtml: bodyHtmlWithInk(layer.holder, pages?.[0] || '') };
     }
+    const { items } = layerFields(layer.holder);
+    return { [items]: layer.holder[items].map(entry => entry.id === layer.id ? { ...entry, pages } : entry) };
+  }
+
+  function refreshLayerViews(owner) {
+    for (const view of nodes) {
+      if (view === owner || view._source === owner) refreshLayerObjects(view);
+    }
+    if (isPdfNode(owner)) {
+      for (const reader of pdfViews.values()) {
+        if (reader.owner === owner) reader.pages.forEach(renderPdfInk);
+      }
+    } else {
+      for (const view of nodes) {
+        if (view !== owner && view._source !== owner) continue;
+        if (view !== owner) view.bodyHtml = owner.bodyHtml;
+        if (view.bodyType === 'canvas') renderCanvasInk(view);
+        else if (hasTextBody(view)) {
+          const host = view.el.querySelector(':scope > .body > .body-content');
+          renderTextBodyInk(view, host);
+        } else {
+          const image = imageAnnotationSurface(view);
+          if (image) paintImageInk(image);
+        }
+      }
+    }
+    drawBodyEdges();
+    refreshNodeSelection(editorSaved?.node || selected?.parent || owner);
     markMapDirty();
     MindMap.saveLibraryEdit?.();
   }
+
   function pdfInkDraft(page) {
     return inkToSvg(inkOverlay.strokes, page.width, page.height, 'body-ink');
   }
-  function commitPdfInk(page) {
-    const layer = activePdfLayer(page.reader.node);
-    const before = layer.pages?.[page.page] || '';
-    const after = sanitizePdfInk({ [page.page]: pdfInkDraft(page) })?.[page.page] || '';
+
+  function commitLayerInk(node, page, markup) {
+    const layer = activeLayer(node);
+    const before = layer.pages?.[page] || '';
+    const after = sanitizeLayerInk({ [page]: markup })?.[page] || '';
     if (before === after) return;
-    const apply = markup => {
-      const current = pdfLayerEntries(page.reader.node).find(entry => entry.id === layer.id);
+    const apply = next => {
+      const current = layerEntries(node).find(entry => entry.id === layer.id);
       if (!current) return;
-      Object.assign(current.holder, pdfLayerInkFields(current, pdfInkByPage(current.pages, page.page, markup)));
-      refreshPdfLayers(page.owner);
+      Object.assign(current.holder, layerInkFields(current, inkByPage(current.pages, page, next)));
+      refreshLayerViews(node._source || node);
     };
     apply(after);
     pushHistory({ undo: () => apply(before), redo: () => apply(after) });
   }
 
-  function joinPdfLayerPages(lower, upper) {
+  function currentLayerInkDraft() {
+    if (!inkOverlay || !editingNode || editingField !== 'body' || !hasBodyLayers(editingNode)) return null;
+    const node = editingNode;
+    const layer = activeLayer(node);
+    const page = pdfAnnotationSurface(bodyAnnotationNode);
+    if (page) return { layer, page: page.page, markup: pdfInkDraft(page) };
+    const image = imageAnnotationSurface(bodyAnnotationNode);
+    if (image) return { layer, page: 0, markup: imageInkDraft(image) };
+    const host = inkHost();
+    if (host) return { layer, page: 0, markup: inkToSvg(inkOverlay.strokes, host.scrollWidth, host.scrollHeight) };
+    return null;
+  }
+
+  function joinLayerPages(lower, upper, node) {
     const pages = { ...lower };
+    const image = imageAnnotationSurface(node);
     for (const [number, markup] of Object.entries(upper || {})) {
+      if (!markup) continue;
       if (!pages[number]) { pages[number] = markup; continue; }
-      const a = pdfInkSvg(pages[number]);
-      const b = pdfInkSvg(markup);
-      if (!a || !b || a.getAttribute('viewBox') !== b.getAttribute('viewBox')) return null;
+      const a = inkSvg(pages[number]);
+      const b = inkSvg(markup);
+      if (!a || !b) return null;
+      const fields = ['width', 'height'];
+      if (image) {
+        const frame = imageInkFrame(image.owner, image.image, a);
+        const other = imageInkFrame(image.owner, image.image, b);
+        if (frame.some((value, index) => Math.abs(value - other[index]) > 0.01)) return null;
+        a.setAttribute('data-image-frame', frame.join(' '));
+        a.setAttribute('width', frame[2]);
+        a.setAttribute('height', frame[3]);
+      } else if (isPdfNode(node)) {
+        if (fields.some(field => Number(a.getAttribute(field)) !== Number(b.getAttribute(field)))) return null;
+      } else {
+        for (const field of fields) {
+          a.setAttribute(field, Math.max(Number(a.getAttribute(field)), Number(b.getAttribute(field))));
+        }
+      }
       a.append(...b.children);
-      pages[number] = sanitizePdfInk({ [number]: a.outerHTML })?.[number];
+      pages[number] = sanitizeLayerInk({ [number]: a.outerHTML })?.[number];
     }
     return pages;
   }
 
-  function showPdfLayers(reader) {
-    const { node, owner } = reader;
+  function showBodyLayers(node) {
+    if (!hasBodyLayers(node)) return;
+    const owner = node._source || node;
+    const { items, active: activeKey, hidden: hiddenKey } = layerFields(node);
     if (editingNode) closeTiptapEditor({ reflow: false, keepFullScreen: true });
-    if (!node.rolledUp && !isReadingNote(node)) {
-      select(node, { part: 'body' });
-      setPointerAnnotation({ owner: node, page: pdfAnnotationSurface(node), body: true });
+    select(node, { part: 'body' });
+    const editable = !isReadingNote(node);
+    if (editable && node[activeKey] !== activeLayer(node).id) {
+      node[activeKey] = activeLayer(node).id;
+      markMapDirty();
+    }
+    const page = pdfAnnotationSurface(node);
+    const ready = !MindMap.isAttachmentInkNode(node) || page || imageAnnotationSurface(node);
+    if (ready && editable) {
+      setPointerAnnotation({ owner: node, page, body: true });
+    } else if (pointerAnnotation?.owner !== node) {
+      setPointerAnnotation(null);
     }
     const dialog = document.createElement('dialog');
-    dialog.className = 'pdf-layers';
-    dialog.setAttribute('aria-label', 'PDF annotation layers');
+    dialog.className = 'annotation-layers';
+    dialog.setAttribute('aria-label', 'Layers');
     dialog.addEventListener('close', () => dialog.remove(), { once: true });
     dialog.addEventListener('keydown', event => event.stopPropagation());
     const element = (tag, label = '') => Object.assign(document.createElement(tag), { textContent: label });
@@ -19787,53 +20034,67 @@ function guardedObserver(name, callback, maxCalls = 50) {
       wireToolbarButton(control, action);
       return control;
     };
-    const editable = !isReadingNote(node);
     const scope = layer => layer.holder === owner ? 'Document' : 'This shadow';
+    const surface = isPdfNode(node) ? page?.page || node.pdfPreview?.page || 1 : 0;
     const layerState = () => [owner, ...(node === owner ? [] : [node])].map(view => ({
-      view, fields: { pdfInk: view.pdfInk, pdfInkLayers: view.pdfInkLayers, pdfActiveLayer: view.pdfActiveLayer,
-        pdfHiddenLayers: view.pdfHiddenLayers }
+      view, fields: { pdfInk: view.pdfInk, bodyHtml: view.bodyHtml, [items]: view[items],
+        [activeKey]: view[activeKey], [hiddenKey]: view[hiddenKey] }
     }));
     const change = mutate => {
       const before = layerState();
-      mutate();
+      const objects = mutate();
       const after = layerState();
-      const restore = state => {
+      const restore = (state, move) => {
         for (const { view, fields } of state) Object.assign(view, fields);
-        refreshPdfLayers(owner);
+        move?.();
+        refreshLayerViews(owner);
       };
-      pushHistory({ undo: () => restore(before), redo: () => restore(after) });
-      refreshPdfLayers(owner);
+      pushHistory({ undo: () => restore(before, objects?.undo), redo: () => restore(after, objects?.redo) });
+      refreshLayerViews(owner);
       render();
     };
     function render() {
-      dialog.replaceChildren(element('h2', 'Annotation layers'));
-      const entries = pdfLayerEntries(node);
-      const active = activePdfLayer(node, entries);
+      dialog.replaceChildren(element('h2', 'Layers'));
+      const entries = layerEntries(node);
+      const active = activeLayer(node, entries);
       for (const layer of entries.slice().reverse()) {
         const row = element('div');
-        row.className = 'pdf-layer-row';
-        const hidden = node.pdfHiddenLayers?.includes(layer.id);
+        row.className = 'annotation-layer-row';
+        const hidden = node[hiddenKey]?.includes(layer.id);
         const activate = button('', () => {
-          node.pdfActiveLayer = layer.id;
-          node.pdfHiddenLayers = (node.pdfHiddenLayers || []).filter(id => id !== layer.id);
-          refreshPdfLayers(owner);
+          node[activeKey] = layer.id;
+          node[hiddenKey] = (node[hiddenKey] || []).filter(id => id !== layer.id);
+          refreshLayerViews(owner);
           render();
         });
         activate.disabled = !editable;
         activate.setAttribute('aria-label', 'Activate ' + layer.name + ', ' + scope(layer));
         activate.setAttribute('aria-pressed', String(active.id === layer.id));
         const thumbnail = element('span');
-        thumbnail.className = 'pdf-layer-thumb';
+        thumbnail.className = 'annotation-layer-thumb';
         thumbnail.setAttribute('aria-hidden', 'true');
-        const ink = pdfInkSvg(layer.pages?.[reader.page]);
+        const ink = inkSvg(layer.pages?.[surface], true);
         if (ink) thumbnail.append(ink);
+        const objects = bodyLayerObjects(node).filter(object => layerObjectId(object) === layer.id
+          && (!object.attachmentAnchor || object.attachmentAnchor.page === surface));
+        for (const object of objects) {
+          const marker = element('span');
+          marker.className = 'layer-object-preview';
+          const anchor = attachmentLabelAnchor(object);
+          const x = anchor?.x ?? object.x / (node.bodyW || 320);
+          const y = anchor?.y ?? object.y / (node.bodyH || 240);
+          marker.style.left = Math.max(0, Math.min(1, x)) * 100 + '%';
+          marker.style.top = Math.max(0, Math.min(1, y)) * 100 + '%';
+          thumbnail.append(marker);
+        }
         const name = element('span', layer.name);
-        name.append(element('small', scope(layer)));
+        name.append(element('small', objects.length
+          ? `${scope(layer)} · ${objects.length} ${objects.length === 1 ? 'object' : 'objects'}` : scope(layer)));
         activate.append(thumbnail, name);
         const visibility = button(hidden ? 'Show' : 'Hide', () => {
-          node.pdfHiddenLayers = hidden ? node.pdfHiddenLayers.filter(id => id !== layer.id)
-            : [...node.pdfHiddenLayers || [], layer.id];
-          refreshPdfLayers(owner);
+          node[hiddenKey] = hidden ? node[hiddenKey].filter(id => id !== layer.id)
+            : [...node[hiddenKey] || [], layer.id];
+          refreshLayerViews(owner);
           render();
         });
         visibility.setAttribute('aria-label', (hidden ? 'Show ' : 'Hide ') + layer.name);
@@ -19857,43 +20118,63 @@ function guardedObserver(name, callback, maxCalls = 50) {
           event.preventDefault();
           if (!name.value.trim()) return;
           const holder = destination.value === 'local' ? node : owner;
-          if ((holder.pdfInkLayers?.length || 0) >= 64) {
-            announceNoteAction('This PDF has reached its layer limit.');
+          if ((holder[items]?.length || 0) >= 64) {
+            name.setCustomValidity('This note has reached its layer limit.');
+            name.reportValidity();
             return;
           }
           const layer = { id: createJmmId(), name: name.value.trim() };
           change(() => {
-            holder.pdfInkLayers = [...holder.pdfInkLayers || [], layer];
-            node.pdfActiveLayer = layer.id;
+            holder[items] = [...holder[items] || [], layer];
+            node[activeKey] = layer.id;
           });
         };
         dialog.append(create);
       }
       const footer = element('footer');
       if (editable && !active.base) {
+        const members = bodyLayerObjects(active.holder).filter(object =>
+          object.bodyObjectLayer === active.id && layerObjectOrigin(object) === object);
         const target = element('select');
         target.setAttribute('aria-label', 'Merge into');
         const targets = entries.filter(layer => layer.id !== active.id && (layer.holder === owner || layer.holder === active.holder));
         targets.forEach(layer => target.add(new Option(`${layer.name} (${scope(layer)})`, layer.id)));
         function removeLayer() {
-          active.holder.pdfInkLayers = active.holder.pdfInkLayers.filter(layer => layer.id !== active.id);
+          active.holder[items] = active.holder[items].filter(layer => layer.id !== active.id);
+        }
+        const order = active.holder[items];
+        const index = order.findIndex(layer => layer.id === active.id);
+        for (const [label, step] of [['Move up', 1], ['Move down', -1]]) {
+          const to = index + step;
+          const move = button(label, () => change(() => {
+            const reordered = order.slice();
+            [reordered[index], reordered[to]] = [reordered[to], reordered[index]];
+            active.holder[items] = reordered;
+          }));
+          move.disabled = to < 0 || to >= order.length;
+          footer.append(move);
         }
         footer.append(target, button('Merge', () => {
           const destination = targets.find(layer => layer.id === target.value);
           if (!destination) return;
           const [lower, upper] = entries.indexOf(active) > entries.indexOf(destination)
             ? [destination, active] : [active, destination];
-          const pages = joinPdfLayerPages(lower.pages, upper.pages);
-          if (!pages) { alert('These layers use different PDF page sizes.'); return; }
+          const pages = joinLayerPages(lower.pages, upper.pages, node);
+          if (!pages) { alert('These layers use different attachment sizes.'); return; }
           if (!confirm(`Merge “${active.name}” into “${destination.name}” (${scope(destination)})?`)) return;
           change(() => {
-            Object.assign(destination.holder, pdfLayerInkFields(destination, pages));
+            Object.assign(destination.holder, layerInkFields(destination, pages));
             removeLayer();
-            node.pdfActiveLayer = destination.id;
-            node.pdfHiddenLayers = (node.pdfHiddenLayers || []).filter(id => id !== destination.id);
+            node[activeKey] = destination.id;
+            node[hiddenKey] = (node[hiddenKey] || []).filter(id => id !== destination.id);
+            return members.length ? moveLayerObjects(members, destination) : null;
           });
         }), button('Delete layer', () => {
-          if (confirm(`Delete “${active.name}” (${scope(active)})?`)) change(removeLayer);
+          if (!confirm(`Delete “${active.name}” (${scope(active)}) and its contents?`)) return;
+          change(() => {
+            removeLayer();
+            return members.length ? removeLayerObjects(members) : null;
+          });
         }));
       }
       footer.append(button('Done', () => dialog.close()));
@@ -20173,7 +20454,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       page: 1, pages: [], resident: new Set(), visible: false, initializing: true };
     reader.previous = pdfViewButton('Previous PDF page', () => goToPdfPage(reader, reader.page - 1), '‹');
     reader.next = pdfViewButton('Next PDF page', () => goToPdfPage(reader, reader.page + 1), '›');
-    const layers = pdfViewButton('PDF annotation layers', () => showPdfLayers(reader), '');
+    const layers = pdfViewButton('PDF annotation layers', () => showBodyLayers(node), '');
     layers.title = 'Annotation layers';
     layers.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>';
     tools.append(reader.previous, position, reader.next, layers, attachmentMenuButton(node, file, () => closePdfViewer(node)));
@@ -20228,13 +20509,27 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const page = pdfAnnotationSurface(node);
     return page ? pageInk(page) : '';
   };
-  window.MindMap.showActivePdfLayer = node => {
-    const active = activePdfLayer(node);
-    if (!node.pdfHiddenLayers?.includes(active.id)) return;
-    node.pdfHiddenLayers = node.pdfHiddenLayers.filter(id => id !== active.id);
-    refreshPdfLayers(node._source || node);
-  };
-  window.MindMap.commitPdfInk = commitPdfInk;
+  window.MindMap.commitPdfInk = page => commitLayerInk(page.reader.node, page.page, pdfInkDraft(page));
+  Object.assign(MindMap, {
+    hasBodyLayers,
+    showBodyLayers,
+    isBaseBodyLayer: node => !!activeLayer(node).base,
+    readBodyLayerInk: node => activeLayer(node).pages?.[isPdfNode(node) ? pdfAnnotationSurface(node)?.page : 0] || '',
+    bodyLayerSvgs: layerSvgElements,
+    bodyLayerDraft: (node, markup) => ({ layer: activeLayer(node), page: 0, markup }),
+    commitBodyLayerInk: commitLayerInk,
+    layerObjectPlacement,
+    refreshLayerObjects,
+    objectLayerOptions,
+    showActiveBodyLayer(node) {
+      if (!hasBodyLayers(node)) return;
+      const active = activeLayer(node);
+      const { hidden } = layerFields(node);
+      if (!node[hidden]?.includes(active.id)) return;
+      node[hidden] = node[hidden].filter(id => id !== active.id);
+      refreshLayerViews(node._source || node);
+    }
+  });
   window.MindMap.updatePdfAnnotationControls = node => {
     const reader = pdfViews.get(node);
     if (reader?.inkPage && bodyAnnotationNode !== node) {
@@ -20243,12 +20538,12 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   };
 
-  function sanitizePdfInk(raw) {
+  function sanitizeLayerInk(raw, firstPage = 0) {
     if (!isMapRecord(raw)) return undefined;
     const pages = {};
     const template = document.createElement('template');
     for (const [number, markup] of Object.entries(raw)) {
-      if (!/^[1-9]\d{0,8}$/.test(number) || typeof markup !== 'string') continue;
+      if (!/^(0|[1-9]\d{0,8})$/.test(number) || Number(number) < firstPage || typeof markup !== 'string') continue;
       template.innerHTML = markup;
       const svg = template.content.querySelector('svg.body-ink');
       if (!svg) continue;
@@ -20259,6 +20554,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
       if (safe?.childElementCount) pages[number] = safe.outerHTML;
     }
     return Object.keys(pages).length ? pages : undefined;
+  }
+  function sanitizePdfInk(raw) {
+    return sanitizeLayerInk(raw, 1);
   }
 
   function imageNodeInk(node) {
@@ -20303,7 +20601,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     svg.setAttribute('preserveAspectRatio', 'none');
   }
 
-  function imageBodyWithInk(owner, markup) {
+  function bodyHtmlWithInk(owner, markup) {
     const template = document.createElement('template');
     template.innerHTML = owner.bodyHtml || '';
     template.content.querySelectorAll('svg.body-ink').forEach(ink => ink.remove());
@@ -20317,39 +20615,21 @@ function guardedObserver(name, callback, maxCalls = 50) {
   }
 
   function paintImageInk(view) {
-    const ink = imageNodeInk(view.owner);
-    view.frame = imageInkFrame(view.owner, view.image, ink);
+    const active = inkSvg(activeLayer(view.node).pages?.[0]);
+    view.frame = imageInkFrame(view.owner, view.image, active || imageNodeInk(view.owner));
     view.region = imageInkRegion(view.frame, view.crop);
-    view.stage.querySelector(':scope > svg.attachment-ink')?.remove();
-    if (!ink) return;
-    ink.classList.add('attachment-ink');
-    positionImageInk(ink, view.region);
-    view.stage.appendChild(ink);
+    view.stage.querySelectorAll(':scope > svg.attachment-ink').forEach(ink => ink.remove());
+    for (const ink of layerSvgElements(view.node, 0)) {
+      ink.classList.add('attachment-ink');
+      positionImageInk(ink, imageInkRegion(imageInkFrame(view.owner, view.image, ink), view.crop));
+      view.stage.appendChild(ink);
+    }
   }
 
   function imageInkDraft(view) {
     const [, , width, height] = view.frame;
     const markup = inkToSvg(inkOverlay.strokes, width, height);
-    const imageInk = markup.replace('<svg class="body-ink"', `<svg class="body-ink" data-image-frame="${view.frame.join(' ')}"`);
-    return imageBodyWithInk(view.owner, imageInk);
-  }
-
-  function commitImageInk(view) {
-    const before = view.owner.bodyHtml || '';
-    const after = imageInkDraft(view);
-    if (before === after) return;
-    const apply = html => {
-      view.owner.bodyHtml = html;
-      for (const node of nodes) {
-        if (node !== view.owner && node._source !== view.owner) continue;
-        node.bodyHtml = html;
-        const displayed = imageAnnotationSurface(node);
-        if (displayed) paintImageInk(displayed);
-      }
-      markMapDirty();
-    };
-    apply(after);
-    pushHistory({ undo: () => apply(before), redo: () => apply(after) });
+    return markup.replace('<svg class="body-ink"', `<svg class="body-ink" data-image-frame="${view.frame.join(' ')}"`);
   }
 
   function rememberImageScroll(node) {
@@ -20390,7 +20670,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     stage.appendChild(image);
     section.append(tools, stage);
     body.classList.add('image-scroll');
-    const view = { owner, file, body, stage, image, crop: owner.imageCrop, scrollRevision: 0 };
+    const view = { node, owner, file, body, stage, image, crop: owner.imageCrop, scrollRevision: 0 };
     view.ready = image.decode().then(() => {
       if (imageViews.get(node) !== view) return false;
       if (view.crop) {
@@ -20412,7 +20692,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   }
 
   window.MindMap.imageAnnotationSurface = imageAnnotationSurface;
-  window.MindMap.commitImageInk = commitImageInk;
+  window.MindMap.commitImageInk = view => commitLayerInk(view.node, 0, imageInkDraft(view));
   window.MindMap.rememberImageScroll = rememberImageScroll;
   window.MindMap.restoreImageScroll = restoreImageScroll;
   window.MindMap.prepareImagePreview = node => imageViews.get(node)?.ready;
@@ -20483,9 +20763,10 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
   function attachmentLabels(node, owner, page) {
     const displayed = attachmentLabelNodes(node, page);
-    if (node === owner) return displayed;
+    if (node === owner) return displayed.filter(label => visibleLayerObject(node, label));
     const projected = new Set(displayed.map(label => label._source));
-    return [...displayed, ...attachmentLabelNodes(owner, page).filter(label => !projected.has(label))];
+    return [...displayed, ...attachmentLabelNodes(owner, page).filter(label => !projected.has(label))]
+      .filter(label => visibleLayerObject(node, label));
   }
 
   function cloneAttachmentExportNode(node, left, top, { pdfExcerpt = false, detachedPdfs = [], pdfInkImages = [] } = {}) {
@@ -20767,7 +21048,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
   async function paintPdfExportInk(ctx, markups) {
     for (const markup of markups) {
-      const ink = pdfInkSvg(markup);
+      const ink = inkSvg(markup, true);
       if (!ink) continue;
       positionImageInk(ink, { x: 0, y: 0, width: Number(ink.getAttribute('width')), height: Number(ink.getAttribute('height')) });
       await paintExportInk(ctx, ink);
@@ -20799,7 +21080,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const file = attachmentFile(owner.attachment);
     const activePage = bodyAnnotationNode && pdfAnnotationSurface(bodyAnnotationNode);
     const filename = attachmentName(file.filename.replace(/\.pdf$/i, '') + ' (annotated).pdf');
-    if (activePage?.owner !== owner && !pdfLayerEntries(node).some(layer => Object.keys(layer.pages || {}).length)
+    if (activePage?.owner !== owner && !layerEntries(node).some(layer => Object.keys(layer.pages || {}).length)
         && ![node, owner].some(view =>
         view.children.some(child => child.attachmentAnchor?.page))) {
       return { ...file, filename };
@@ -20832,8 +21113,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const original = attachmentImage(owner.attachment);
     await original.decode();
     const region = selectedImagePixels(original, owner.imageCrop);
-    const activeView = bodyAnnotationNode && imageAnnotationSurface(bodyAnnotationNode);
-    const ink = imageNodeInk(activeView?.owner === owner ? { bodyHtml: imageInkDraft(activeView) } : owner);
+    const inks = visibleLayerMarkup(node, 0, currentLayerInkDraft());
     const zoom = Math.min(1, (asPdf ? 1600 : 4096) / Math.max(region.width, region.height));
     const paper = document.createElement('canvas');
     paper.width = Math.max(1, Math.round(region.width * zoom));
@@ -20845,7 +21125,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
       ctx.fillRect(0, 0, paper.width, paper.height);
     }
     ctx.drawImage(original, region.x, region.y, region.width, region.height, 0, 0, paper.width, paper.height);
-    if (ink) {
+    for (const { markup } of inks) {
+      const ink = inkSvg(markup);
+      if (!ink) continue;
       positionImageInk(ink, imageInkRegion(imageInkFrame(owner, original, ink), owner.imageCrop));
       await paintExportInk(ctx, ink);
     }
@@ -20926,14 +21208,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   }
 
   function pdfExportPageInk(node, number) {
-    const active = bodyAnnotationNode && pdfAnnotationSurface(bodyAnnotationNode);
-    const editingLayer = active?.page === number ? activePdfLayer(active.reader.node) : null;
-    return pdfLayerEntries(node).flatMap(layer => {
-      if (node.pdfHiddenLayers?.includes(layer.id)) return [];
-      const markup = editingLayer?.holder === layer.holder && editingLayer.id === layer.id
-        ? pdfInkDraft(active) : layer.pages?.[number];
-      return markup ? [markup] : [];
-    });
+    return visibleLayerMarkup(node, number, currentLayerInkDraft()).map(layer => layer.markup);
   }
 
   async function composePdfExcerptInk({ image, markups }) {
@@ -21001,7 +21276,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
   function* documentBodyNodes(node, embedded = false) {
     yield { node, embedded };
     if (node.folded || (embedded && MindMap.isAttachmentInkNode(node))) return;
-    const children = node.children.filter(child => embedded || !sharesParentCanvas(child, node));
+    const children = node.children.filter(child => (embedded || !sharesParentCanvas(child, node))
+      && (!child.isNestedMapRoot || visibleLayerObject(node, child)));
     children.sort((a, b) => a.y - b.y || a.x - b.x);
     for (const child of children) yield* documentBodyNodes(child, true);
   }
@@ -21030,18 +21306,10 @@ function guardedObserver(name, callback, maxCalls = 50) {
   }
 
   function documentPdfNoteInk(node) {
-    const owner = node._source || node;
-    const active = editorAnnotating && editingField === 'body' && inkOverlay
-      && (editingNode?._source || editingNode) === owner;
-    const markup = active ? inkToSvg(inkOverlay.strokes, inkOverlay.pen.width, inkOverlay.pen.height)
-      : textBodyInkMarkup(owner.bodyHtml || '');
-    if (!markup) return null;
-    const template = document.createElement('template');
-    template.innerHTML = sanitizeNoteHtml(markup);
-    return template.content.querySelector('svg.body-ink');
+    return layerSvgElements(node, 0, currentLayerInkDraft());
   }
 
-  function positionedDocumentPdfNote(node, prose, ink, excerpts, paperWidth) {
+  function positionedDocumentPdfNote(node, prose, inks, excerpts, paperWidth) {
     // Keep the note's coordinate system, but let all of its text flow past the viewport.
     const source = node.el.querySelector(':scope > .body > .body-content');
     const noteWidth = source?.clientWidth || Math.max(1, (node.bodyW || layoutNodeWidth(node) || paperWidth) - 4);
@@ -21053,7 +21321,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
     const layer = source?.parentElement.querySelector(':scope > .body-canvas');
     const originX = Math.max(layer?._documentOriginX || 0, ...excerpts.map(({ child }) => -child.x));
-    let width = Math.max(noteWidth, Number(ink?.getAttribute('width')) || 0);
+    let width = Math.max(noteWidth, ...inks.map(ink => Number(ink.getAttribute('width')) || 0));
     const objects = excerpts.map(({ child, excerpt }) => {
       const left = child.x + originX;
       const top = child.y + (layer?.offsetTop || 0) - (source?.offsetTop || 0);
@@ -21065,9 +21333,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
       note.append(figure);
       return { figure, top };
     });
-    if (ink) note.append(ink);
+    note.append(...inks);
     Object.assign(note.style, { width: width + 'px', zoom: Math.min(1, paperWidth / width) });
-    return { note, prose, ink, objects };
+    return { note, prose, inks, objects };
   }
 
   async function documentPdfSurface(root, width) {
@@ -21122,8 +21390,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
         if (figure.hasChildNodes()) host.append(figure);
       } else {
         const content = document.createElement('section');
-        const ink = documentPdfNoteInk(node);
-        const positionedNote = ink || excerpts.has(node);
+        const inks = documentPdfNoteInk(node);
+        const positionedNote = inks.length || excerpts.has(node);
         if (embedded && !node.titleHidden && node.text) {
           const label = document.createElement('p');
           label.className = 'document-pdf-label';
@@ -21134,7 +21402,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
         template.innerHTML = noteExportBody(node);
         content.append(template.content);
         if (positionedNote) {
-          const layout = positionedDocumentPdfNote(node, content, ink, excerpts.get(node) || [], width);
+          const layout = positionedDocumentPdfNote(node, content, inks, excerpts.get(node) || [], width);
           host.append(layout.note);
           positioned.push(layout);
         } else if (content.hasChildNodes()) {
@@ -21224,17 +21492,19 @@ function guardedObserver(name, callback, maxCalls = 50) {
       for (const view of detachedPdfs) await renderDetachedPdfView(view);
       for (const image of pdfInkImages) await composePdfExcerptInk(image);
       await Promise.all([...surface.querySelectorAll('img')].map(image => image.decode().catch(() => {})));
-      for (const { note, prose, ink, objects } of positioned) {
+      for (const { note, prose, inks, objects } of positioned) {
         const originY = -parseFloat(getComputedStyle(prose).paddingTop);
         const bands = objects.map(({ figure, top }) => [
           Math.max(0, Math.floor(top + originY - 4)), Math.ceil(top + originY + figure.offsetHeight + 6)
         ]).filter(([start, end]) => end > start);
         setDocumentTextFlow(prose, bands);
-        if (ink) {
+        let inkBottom = 0;
+        for (const ink of inks) {
           const bounds = ink.getBBox();
           const stroke = Math.max(0, ...[...ink.querySelectorAll('[stroke-width]')].map(path => Number(path.getAttribute('stroke-width')) || 0));
-          note.style.minHeight = Math.ceil(bounds.y + bounds.height + stroke) + 'px';
+          inkBottom = Math.max(inkBottom, bounds.y + bounds.height + stroke);
         }
+        if (inkBottom) note.style.minHeight = Math.ceil(inkBottom) + 'px';
       }
       const height = Math.max(1, Math.ceil(surface.getBoundingClientRect().height));
       const runs = exportTextRuns(surface).sort((a, b) => a.top - b.top);
@@ -21915,22 +22185,25 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       pillShape: ['rectangle', 'sharp', 'ellipse', 'underline', 'unframed'].includes(raw.pillShape) ? raw.pillShape : 'rectangle'
     };
     if (raw.titlePlaceholder === true) node.titlePlaceholder = true;
+    if (raw.bodyObjectLayer === 'document' || mapDocumentId(raw.bodyObjectLayer)) node.bodyObjectLayer = raw.bodyObjectLayer;
     if (['view', 'pointer', 'draw'].includes(raw.bodyMode)) node.bodyMode = raw.bodyMode;
     if (NOTE_DRAWING_TOOLS.includes(raw.bodyTool)) node.bodyTool = raw.bodyTool;
-    if (raw.pdfActiveLayer === 'document' || mapDocumentId(raw.pdfActiveLayer)) node.pdfActiveLayer = raw.pdfActiveLayer;
-    if (Array.isArray(raw.pdfHiddenLayers)) {
-      node.pdfHiddenLayers = [...new Set(raw.pdfHiddenLayers.filter(id => id === 'document' || mapDocumentId(id)))].slice(0, 129);
-    }
-    if (Array.isArray(raw.pdfInkLayers)) {
+    for (const { items, active, hidden } of [PDF_LAYER_FIELDS, BODY_LAYER_FIELDS]) {
+      if (raw[active] === 'document' || mapDocumentId(raw[active])) node[active] = raw[active];
+      if (Array.isArray(raw[hidden])) {
+        node[hidden] = [...new Set(raw[hidden].filter(id => id === 'document' || mapDocumentId(id)))].slice(0, 129);
+      }
+      if (!Array.isArray(raw[items])) continue;
       const ids = new Set();
       const layers = [];
-      for (const layer of raw.pdfInkLayers.slice(0, 64)) {
+      for (const layer of raw[items].slice(0, 64)) {
         const id = mapDocumentId(layer?.id);
         if (!id || ids.has(id)) continue;
         ids.add(id);
-        layers.push({ id, name: mapString(layer.name).trim().slice(0, 60) || 'Ink layer', pages: sanitizePdfInk(layer.pages) });
+        const pages = items === PDF_LAYER_FIELDS.items ? sanitizePdfInk(layer.pages) : sanitizeLayerInk({ 0: layer.pages?.[0] });
+        layers.push({ id, name: mapString(layer.name).trim().slice(0, 60) || 'Ink layer', pages });
       }
-      if (layers.length) node.pdfInkLayers = layers;
+      if (layers.length) node[items] = layers;
     }
     if (BRANCH_LAYOUTS.has(raw.branchLayout)) node.branchLayout = raw.branchLayout;
     if (BRANCH_EDGE_STYLES.has(raw.branchEdgeStyle)) node.branchEdgeStyle = raw.branchEdgeStyle;
@@ -22801,7 +23074,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       if (!libraryBusy) libraryDialog.close();
       return;
     }
-    const layers = document.querySelector('.pdf-layers[open]');
+    const layers = document.querySelector('.annotation-layers[open]');
     if (layers) { layers.close(); return; }
     const jmmDialog = document.querySelector('.jmm-export-dialog[open]');
     if (jmmDialog) {
