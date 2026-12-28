@@ -68,7 +68,7 @@ class MainActivity : AppCompatActivity() {
         val recoveryLock = Any()
     }
 
-    private enum class ExportDestination { SAVE, SHARE, VIEW, EDIT, PREVIEW }
+    private enum class ExportDestination { SAVE, SHARE, SHARE_JMM, VIEW, EDIT, PREVIEW }
 
     private data class AttachmentEdit(
         val file: File,
@@ -201,7 +201,7 @@ class MainActivity : AppCompatActivity() {
                     } else if (command == "save-jmm") {
                         prepareExport(view, "window.MindMap.prepareNativeJmm()")
                     } else if (command == "share-jmm") {
-                        prepareExport(view, "window.MindMap.prepareNativeSharedJmm()", ExportDestination.SHARE)
+                        prepareExport(view, "window.MindMap.prepareNativeSharedJmm()", ExportDestination.SHARE_JMM)
                     } else if (command == "pick-attachment" || command == "pick-pdf-attachment") {
                         pickAttachment(if (command == "pick-pdf-attachment") "application/pdf" else "*/*")
                     } else if (command == "pick-image-attachment") {
@@ -211,6 +211,7 @@ class MainActivity : AppCompatActivity() {
                         val action = parts[0]
                         val destination = when (action) {
                             "save-attachment", "save-image-export" -> ExportDestination.SAVE
+                            "share-file" -> ExportDestination.SHARE
                             "open-attachment" -> ExportDestination.VIEW
                             "preview-pdf" -> ExportDestination.PREVIEW
                             "edit-attachment" -> ExportDestination.EDIT
@@ -221,13 +222,13 @@ class MainActivity : AppCompatActivity() {
                         val previewRequest = parts.getOrNull(2)?.toLongOrNull()?.takeIf { it > 0 }
                         val validTarget = when (action) {
                             "preview-pdf" -> parts.size == 3 && previewRequest != null
-                            "save-image-export" -> parts.size == 2
+                            "save-image-export", "share-file" -> parts.size == 2
                             else -> parts.size == 2 || (parts.size == 3 && inlineId != null)
                         }
                         if (id != null && destination != null && validTarget) {
                             val prepare = when (action) {
                                 "edit-attachment" -> "prepareNativeAttachmentEdit"
-                                "save-image-export" -> "prepareNativeImageExport"
+                                "save-image-export", "share-file" -> "prepareNativeImageExport"
                                 else -> "prepareNativeAttachment"
                             }
                             val target = if (inlineId == null) "$id" else "$id, ${JSONObject.quote(inlineId)}"
@@ -433,7 +434,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed || page != recoveryPage) return@runOnUiThread
                 val id = if (restored && active != null) JSONObject.quote(active) else "null"
-                view.evaluateJavascript("window.MindMap.enableNativeMapLibrary($id, $sessionArgument, true, true)") {
+                view.evaluateJavascript("window.MindMap.enableNativeMapLibrary($id, $sessionArgument, true, true, true)") {
                     if (isFinishing || isDestroyed || page != recoveryPage) return@evaluateJavascript
                     bundledPageReady = true
                     recoveryAvailable = supported
@@ -892,19 +893,20 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun shareJmm(file: File, filename: String) {
+    private fun shareExport(file: File, filename: String, mimeType: String) {
         try {
             val uri = attachmentUri(file, filename)
             val intent = Intent(Intent.ACTION_SEND).apply {
-                type = JMM_MIME
+                type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
                 clipData = ClipData.newRawUri(filename, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            startActivity(Intent.createChooser(intent, "Share JMM archive"))
+            val title = if (mimeType == JMM_MIME) "Share JMM archive" else "Share $filename"
+            startActivity(Intent.createChooser(intent, title))
         } catch (e: RuntimeException) {
             file.delete()
-            showMapMessage("Could not share the JMM archive. You can still save it.")
+            showMapMessage("Could not share this file. You can still save it.")
         }
     }
 
@@ -1080,7 +1082,10 @@ class MainActivity : AppCompatActivity() {
                 val payload = JSONObject(evaluateBundledJavascript(view, script))
                 val filename = payload.getString("filename")
                 val mimeType = payload.getString("mimeType")
-                if (destination == ExportDestination.SHARE && mimeType != JMM_MIME) throw IOException("The file is not a JMM archive")
+                if (destination == ExportDestination.SHARE_JMM && mimeType != JMM_MIME) throw IOException("The file is not a JMM archive")
+                if (destination == ExportDestination.SHARE && mimeType !in setOf(
+                        "application/pdf", "application/zip", "text/html", "text/plain", "text/markdown", "application/x-tex"
+                    )) throw IOException("Unsupported export type")
                 if (previewRequest != null && mimeType != "application/pdf") throw IOException("The attachment is not a PDF")
                 val size = payload.getLong("size")
                 if (size !in 0L..MAX_JMM_BYTES.toLong()) throw IOException("File exceeds the size limit")
@@ -1106,7 +1111,8 @@ class MainActivity : AppCompatActivity() {
                         }
                         edit != null -> openAttachmentEditor(edit)
                         destination == ExportDestination.VIEW -> openAttachment(file, filename, mimeType)
-                        destination == ExportDestination.SHARE -> shareJmm(file, filename)
+                        destination == ExportDestination.SHARE || destination == ExportDestination.SHARE_JMM ->
+                            shareExport(file, filename, mimeType)
                         else -> launchSaveExport(file, filename, mimeType)
                     }
                 }
@@ -1122,7 +1128,7 @@ class MainActivity : AppCompatActivity() {
                     if (previewRequest != null) sendPdfPreview(view, previewRequest, null)
                     else showMapMessage(when (destination) {
                         ExportDestination.SAVE -> "Could not prepare the file"
-                        ExportDestination.SHARE -> "Could not share the JMM archive"
+                        ExportDestination.SHARE, ExportDestination.SHARE_JMM -> "Could not share this file"
                         else -> "Could not open the attachment"
                     })
                 }

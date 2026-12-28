@@ -2,7 +2,7 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const { readFile } = require('node:fs/promises');
 const path = require('path');
-const { pathToFileURL } = require('url');
+const { fileURLToPath, pathToFileURL } = require('url');
 
 const MAP_URL = pathToFileURL(path.join(__dirname, 'app/src/main/assets/mindmap.html')).href;
 
@@ -25,16 +25,22 @@ async function downloadMapArchive(page) {
   return download;
 }
 
-function pdfFixture(pageSizes) {
-  const inkCommands = '0 0 0 rg 60 520 240 130 re f\n';
+function pdfFixture(pageSizes, sourceText = '', artwork = '0 0 0 rg 60 520 240 130 re f\n') {
+  const inkCommands = artwork +
+    (sourceText ? `BT /F1 16 Tf 45 160 Td (${sourceText}) Tj ET\n` : '');
   const kids = pageSizes.map((_, index) => `${index + 3} 0 R`).join(' ');
   const streamId = pageSizes.length + 3;
+  const font = sourceText ? ` /Resources << /Font << /F1 ${streamId + 1} 0 R >> >>` : '';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     `<< /Type /Pages /Kids [${kids}] /Count ${pageSizes.length} >>`,
-    ...pageSizes.map(size => `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${size.join(' ')}] /Contents ${streamId} 0 R >>`),
+    ...pageSizes.map(([width, height, rotation, crop]) => {
+      const props = (rotation ? ` /Rotate ${rotation}` : '') + (crop ? ` /CropBox [${crop.join(' ')}]` : '');
+      return `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}]${props}${font} /Contents ${streamId} 0 R >>`;
+    }),
     `<< /Length ${inkCommands.length} >>\nstream\n${inkCommands}endstream`
   ];
+  if (sourceText) objects.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
   let text = '%PDF-1.4\n';
   const offsets = ['0000000000 65535 f \n'];
   objects.forEach((object, index) => {
@@ -274,6 +280,75 @@ async function run() {
       assert.equal(await preview.locator('#scrollSpacer').evaluate(el => el.style.minHeight), '');
     } finally {
       await preview.close();
+    }
+  });
+
+  test('a tall body stays scrollable above the keyboard and restores its saved height', async () => {
+    for (const mode of ['visual viewport', 'layout viewport']) {
+      const viewport = { width: 393, height: 740 };
+      const preview = await browser.newPage({ viewport, isMobile: true, hasTouch: true });
+      try {
+        await preview.goto(MAP_URL);
+        await preview.waitForFunction(() => initComplete);
+        await preview.evaluate(() => {
+          loadJsonData({ schemaVersion: 2, nodes: [
+            { id: 8520, titleHtml: 'Tall note', bodyW: 275, bodyH: 510, rolledUp: false, bodyType: 'document',
+              bodyHtml: '<p>More body text</p>'.repeat(44) + '<p>Last line of the note</p>' }
+          ] });
+          select(nodes[0]);
+          restoreJmmViewport({ zoom: 1.15, originX: 0, originY: 0,
+            centerX: nodes[0].x + 130, centerY: nodes[0].y + 290 });
+          openTiptapEditor(nodes[0], 'body');
+        });
+        const editor = preview.locator('.node.editing > .body > .body-content > .ProseMirror');
+        await editor.waitFor();
+        const body = preview.locator('#content > .node > .body.open');
+        const original = await body.evaluate(el => [el.offsetHeight, el.style.height, nodes[0].bodyH]);
+        const keyboard = async open => {
+          const height = open ? 375 : viewport.height;
+          if (mode === 'layout viewport') await preview.setViewportSize({ ...viewport, height });
+          else await preview.evaluate(height => {
+            Object.defineProperty(visualViewport, 'height', { configurable: true, value: height });
+            visualViewport.dispatchEvent(new Event('resize'));
+          }, height);
+        };
+        await keyboard(true);
+        await preview.waitForFunction(() =>
+          editingNode.el.getBoundingClientRect().bottom <= visualViewport.offsetTop + visualViewport.height,
+        null, { timeout: 5000 });
+        assert.ok(await body.evaluate(el => el.offsetHeight) < original[0], mode);
+        assert.deepEqual(await body.evaluate(el => [el.style.height, nodes[0].bodyH]), original.slice(1));
+
+        const lastLine = editor.getByText('Last line of the note', { exact: true });
+        await lastLine.evaluate(line => {
+          const host = line.closest('.body-content');
+          host.scrollTop = host.scrollHeight;
+        });
+        const end = await lastLine.evaluate(line => ({
+          scrollTop: line.closest('.body-content').scrollTop,
+          bottom: line.getBoundingClientRect().bottom,
+          keyboardTop: visualViewport.offsetTop + visualViewport.height
+        }));
+        assert.ok(end.scrollTop > 0 && end.bottom <= end.keyboardTop, JSON.stringify(end));
+        await lastLine.evaluate(line => {
+          const caret = document.createRange();
+          caret.selectNodeContents(line);
+          caret.collapse(false);
+          tiptapEditor.focusSelection(caret);
+        });
+        await preview.keyboard.insertText(' edited');
+
+        await keyboard(false);
+        await preview.waitForFunction(height => editingNode.el.querySelector(':scope > .body').offsetHeight === height, original[0]);
+        await keyboard(true);
+        await preview.waitForFunction(height => editingNode.el.querySelector(':scope > .body').offsetHeight < height, original[0]);
+        await preview.getByRole('button', { name: 'Done', exact: true }).tap();
+        await preview.waitForFunction(height => !editingNode && nodes[0].el.querySelector(':scope > .body').offsetHeight === height, original[0]);
+        assert.equal(await body.getByText('Last line of the note edited', { exact: true }).count(), 1);
+        assert.deepEqual(await body.evaluate(el => [el.offsetHeight, el.style.height, nodes[0].bodyH]), original);
+      } finally {
+        await preview.close();
+      }
     }
   });
 
@@ -592,6 +667,9 @@ async function run() {
       const sample = settings.getByRole('img', { name: 'Highlighter stroke preview' }).locator('path').last();
       const style = () => sample.evaluate(el => ['stroke-width', 'stroke-opacity', 'stroke'].map(key => el.getAttribute(key)));
       await hi.tap();
+      assert.equal(await hi.getAttribute('aria-pressed'), 'true');
+      assert.equal(await settings.isVisible(), false);
+      await hi.tap();
       assert.equal(await settings.getByRole('button', { name: 'Highlighter color #fdd835' }).isVisible(), true);
       assert.equal(await settings.getByRole('button', { name: '#fdd835', exact: true }).getAttribute('aria-pressed'), 'true');
       assert.deepEqual(await style(), ['14', '0.2', '#fdd835']);
@@ -636,9 +714,16 @@ async function run() {
       await hi.tap();
       await draw(85);
       await pen.tap();
-      await preview.getByRole('group', { name: 'Pen settings' }).getByRole('button', { name: '4 px', exact: true }).tap();
+      const penSettings = preview.getByRole('group', { name: 'Pen settings' });
+      assert.equal(await penSettings.isVisible(), false);
+      await pen.tap();
+      await penSettings.getByRole('button', { name: '4 px', exact: true }).tap();
       await pen.tap();
       await draw(115);
+      await hi.tap();
+      assert.equal(await settings.isVisible(), false);
+      assert.deepEqual(await preview.evaluate(() => [annotationWidth('highlighter'), annotationOpacity('highlighter'), annotationColor('highlighter')]),
+        [24, 0.42, '#43a047']);
       await hi.tap();
       assert.equal(await swatch.getAttribute('aria-pressed'), 'true');
       assert.deepEqual(await style(), ['24', '0.42', '#43a047']);
@@ -758,9 +843,17 @@ async function run() {
       });
       await preview.locator('#editAnnotate').tap();
       const shapes = preview.locator('#tbShapes');
-      await shapes.tap();
-      await preview.getByRole('group', { name: 'Drawing shapes' }).getByRole('button', { name: 'Arrow', exact: true }).tap();
+      const picker = preview.getByRole('group', { name: 'Drawing shapes' });
+      const arrow = picker.getByRole('button', { name: 'Arrow', exact: true });
       const settings = preview.getByRole('group', { name: 'Arrow settings' });
+      await shapes.tap();
+      assert.equal(await picker.isVisible(), false);
+      await shapes.tap();
+      await arrow.tap();
+      assert.equal(await settings.isVisible(), false);
+      assert.equal(await picker.isVisible(), false);
+      await shapes.tap();
+      await arrow.tap();
       const width = settings.getByRole('slider', { name: 'Thickness' });
       const opacity = settings.getByRole('slider', { name: 'Opacity' });
       const sample = settings.getByRole('img', { name: 'Arrow stroke preview' });
@@ -793,7 +886,10 @@ async function run() {
         assert.equal(await button.getAttribute('aria-pressed'), 'true');
         assert.notEqual(await snapshot(), before, `${groupName} updates the live preview`);
       }
+      await preview.locator('#tbPen').tap();
       await shapes.tap();
+      assert.equal(await picker.isVisible(), false);
+      assert.equal(await settings.isVisible(), false);
       const bounds = await preview.locator('#inkOverlay').boundingBox();
       await preview.mouse.move(bounds.x + 25, bounds.y + 85);
       await preview.mouse.down();
@@ -1011,12 +1107,13 @@ async function run() {
       await preview.locator('#tbPen').tap();
       await drag(25, 50, 190, 50);
       await preview.locator('#tbHighlighter').tap();
-      await preview.locator('#tbHighlighter').tap();
       await drag(25, 100, 190, 100);
       const original = await alpha();
       assert.ok(original.flat().every(value => value > 0));
       const eraser = preview.locator('#tbEraser');
       const settings = preview.getByRole('group', { name: 'Eraser settings' });
+      await eraser.tap();
+      assert.equal(await settings.isVisible(), false);
       await eraser.tap();
       await settings.getByRole('button', { name: 'Square', exact: true }).tap();
       await settings.getByRole('button', { name: '32 px', exact: true }).tap();
@@ -1254,6 +1351,7 @@ async function run() {
       });
       const final = [];
       const picker = preview.getByRole('group', { name: 'Drawing shapes' });
+      await preview.getByRole('button', { name: 'Shapes', exact: true }).tap();
       for (const [name, shape, x, y] of [
         ['Rectangle', 'rect', 105, 105], ['Ellipse', 'circle', 230, 150], ['Diamond', 'diamond', 135, 190],
         ['Triangle', 'triangle', 200, 110], ['Circle', 'circle', 150, 200]
@@ -1319,12 +1417,12 @@ async function run() {
         await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       };
       await preview.getByRole('button', { name: 'Rectangle Select', exact: true }).tap();
-      await preview.getByRole('button', { name: 'Whole object', exact: true }).tap();
       const { x, y } = at(110, 110);
       await preview.touchscreen.tap(x, y);
       const pen = preview.locator('#tbPen');
       await pen.tap();
       const settings = preview.getByRole('group', { name: 'Pen settings' });
+      await pen.tap();
       await settings.getByRole('button', { name: '#1e88e5', exact: true }).tap();
       await settings.getByRole('button', { name: 'Dashed', exact: true }).tap();
       await settings.getByRole('button', { name: 'Marker', exact: true }).tap();
@@ -1356,18 +1454,17 @@ async function run() {
 
   test('the ink clipboard shares styled ink across tabs and reloads', async () => {
     const context = await browser.newContext({ viewport: { width: 650, height: 780 }, hasTouch: true });
-    const styledInk = '<svg class="body-ink" width="350" height="295">' +
-      '<polyline points="30,110 175,110" stroke="#1e88e5" stroke-width="15.4" stroke-opacity="0.319" ' +
-      'stroke-dasharray="4" data-pen-style="marker" data-pen-width="7" data-pen-opacity="0.58"/></svg>';
-    const openCanvas = async (tab, bodyHtml) => {
+    const styledInk = [{ pts: [[30, 110], [175, 110]], pressures: [0.2, 0.8],
+      color: '#1e88e5', width: 7, dash: '4', penStyle: 'marker', alpha: 0.58, tool: 'pen' }];
+    const openCanvas = async (tab, strokes = []) => {
       await tab.waitForFunction(() => initComplete);
-      await tab.evaluate(markup => {
+      await tab.evaluate(ink => {
         loadJsonData({ schemaVersion: 2, nodes: [{ id: 7766, titleHtml: 'Shared ink clipboard', bodyType: 'canvas',
-          rolledUp: false, bodyW: 350, bodyH: 295, bodyHtml: markup }] });
+          rolledUp: false, bodyW: 350, bodyH: 295, bodyHtml: inkToSvg(ink, 350, 295) }] });
         select(nodes[0]);
         panToNodeInstant(nodes[0]);
         startCanvasAnnotation(nodes[0]);
-      }, bodyHtml);
+      }, strokes);
       const { x, y } = await tab.locator('#inkOverlay').boundingBox();
       const touch = await context.newCDPSession(tab);
       const menu = tab.getByRole('group', { name: 'Ink clipboard' });
@@ -1383,12 +1480,11 @@ async function run() {
       await source.goto(MAP_URL);
       const from = await openCanvas(source, styledInk);
       await source.getByRole('button', { name: 'Rectangle Select', exact: true }).tap();
-      await source.getByRole('button', { name: 'Whole object', exact: true }).tap();
       await source.touchscreen.tap(from.x + 110, from.y + 110);
 
       const target = await context.newPage();
       await target.goto(MAP_URL);
-      const to = await openCanvas(target, '');
+      const to = await openCanvas(target);
       await to.hold(90, 205);
       const paste = to.menu.getByRole('button', { name: 'Paste', exact: true });
       assert.equal(await paste.isDisabled(), true);
@@ -1396,14 +1492,14 @@ async function run() {
       await from.hold(105, 110);
       await from.menu.getByRole('button', { name: 'Copy', exact: true }).tap();
       await paste.tap();
-      const readStyles = () => target.evaluate(() => inkOverlay.strokes.map(({ color, width, dash, penStyle, alpha }) =>
-        [color, width, dash, penStyle, alpha]));
-      const expected = [['#1e88e5', 7, '4', 'marker', 0.58]];
+      const readStyles = () => target.evaluate(() => inkOverlay.strokes.map(({ color, width, dash, penStyle, alpha, pressures }) =>
+        [color, width, dash, penStyle, alpha, pressures]));
+      const expected = [['#1e88e5', 7, '4', 'marker', 0.58, [0.2, 0.8]]];
       assert.deepEqual(await readStyles(), expected);
 
       await source.close();
       await target.reload();
-      const reloaded = await openCanvas(target, '');
+      const reloaded = await openCanvas(target);
       assert.deepEqual(await readStyles(), []);
       await reloaded.hold(90, 205);
       await reloaded.menu.getByRole('button', { name: 'Paste', exact: true }).tap();
@@ -1444,10 +1540,14 @@ async function run() {
         const button = preview.getByRole('button', { name: tool, exact: true });
         await button.tap();
         assert.equal(await button.getAttribute('aria-pressed'), 'true');
+        assert.equal(await settings.isVisible(), false);
+        await button.tap();
         await settings.getByRole('button', { name: mode, exact: true }).tap();
       };
       const lasso = preview.getByRole('button', { name: 'Lasso Select', exact: true });
       assert.equal(await lasso.innerText(), 'Lasso');
+      await lasso.tap();
+      assert.equal(await settings.isVisible(), false);
       await lasso.tap();
       assert.ok(await settings.getByRole('button', { name: 'Ink inside lasso', exact: true }).isVisible());
       await settings.getByRole('button', { name: 'Whole object', exact: true }).tap();
@@ -1532,6 +1632,94 @@ async function run() {
         return [[115, 170], [148, 170], [188, 232], [130, 232]].map(([x, y]) => ctx.getImageData(x, y, 1, 1).data[3] > 0);
       });
       assert.deepEqual(brushPixels, [true, false, true, false]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('stylus pressure changes pen and highlighter width and survives JMM export', async () => {
+    const preview = await browser.newPage({ viewport: { width: 780, height: 750 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7767, titleHtml: 'Pressure test', bodyType: 'canvas', rolledUp: false, bodyW: 350, bodyH: 290 }
+        ] });
+        select(nodes[0]); panToNodeInstant(nodes[0]); startCanvasAnnotation(nodes[0]);
+        MindMap.setWidth(12, 'pen');
+        MindMap.setWidth(12, 'highlighter');
+      });
+      const overlay = await preview.locator('#inkOverlay').boundingBox();
+      const input = await preview.context().newCDPSession(preview);
+      const pen = (type, x, y, force) => input.send('Input.dispatchMouseEvent', { type, pointerType: 'pen',
+        x: overlay.x + x, y: overlay.y + y, button: type === 'mouseMoved' ? 'none' : 'left',
+        buttons: type === 'mouseReleased' ? 0 : 1, force });
+      const draw = async y => {
+        await pen('mousePressed', 35, y, 0.1);
+        for (const [x, force] of [[65, 0.1], [90, 0.1], [145, 0.9], [174, 0.9], [205, 0.9]]) {
+          await pen('mouseMoved', x, y, force);
+        }
+        await pen('mouseReleased', 205, y, 0);
+      };
+      await draw(80);
+      await preview.locator('#tbHighlighter').click();
+      await draw(130);
+      await preview.locator('#tbPen').click();
+      await preview.mouse.move(overlay.x + 35, overlay.y + 180);
+      await preview.mouse.down();
+      await preview.mouse.move(overlay.x + 205, overlay.y + 180, { steps: 5 });
+      await preview.mouse.up();
+      const live = await preview.evaluate(() => {
+        const thickness = (ctx, y) => [65, 174].map(x => {
+          const sample = ctx.getImageData(x, y - 15, 1, 30);
+          return sample.data.filter((value, i) => i % 4 === 3 && value > 0).length;
+        });
+        return {
+          pen: thickness(inkOverlay.penCtx, 80),
+          highlighter: thickness(inkOverlay.hiCtx, 130),
+          mouse: thickness(inkOverlay.penCtx, 180),
+          pressures: inkOverlay.strokes.map(s => s.pressures?.map(value => Math.round(value * 10) / 10) || null)
+        };
+      });
+      assert.ok(live.pen[0] > 0 && live.pen[1] > 2 * live.pen[0], JSON.stringify(live.pen));
+      assert.ok(live.highlighter[0] > 0 && live.highlighter[1] > 2 * live.highlighter[0], JSON.stringify(live.highlighter));
+      assert.ok(live.mouse[0] > 0);
+      assert.equal(live.mouse[0], live.mouse[1]);
+      assert.equal(live.pressures[2], null);
+      for (const pressure of live.pressures.slice(0, 2)) {
+        assert.equal(pressure[0], 0.1);
+        assert.equal(pressure.at(-1), 0.9);
+      }
+      const saved = await preview.evaluate(async () => {
+        setEditorAnnotate(false);
+        MindMap.prepareNativeJmm();
+        const archive = MindMap.readNativeExportChunk(0);
+        MindMap.clearNativeExport();
+        MindMap.beginNativeJmm();
+        MindMap.appendNativeJmmChunk(archive);
+        MindMap.stageNativeJmm('Pressure test.jmm');
+        if (!MindMap.openNativeJmm(null).opened) throw new Error('JMM did not reopen');
+        const markup = document.createElement('template');
+        markup.innerHTML = nodes[0].bodyHtml;
+        const svg = markup.content.querySelector('svg.body-ink');
+        svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        const image = new Image();
+        image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg.outerHTML);
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = 350;
+        canvas.height = 290;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0);
+        const thickness = y => [65, 174].map(x => {
+          const sample = ctx.getImageData(x, y - 15, 1, 30);
+          return sample.data.filter((value, i) => i % 4 === 3 && value > 0).length;
+        });
+        return { pen: thickness(80), highlighter: thickness(130),
+          pressures: loadInk(nodes[0], nodes[0].bodyHtml).map(s => s.pressures?.map(value => Math.round(value * 10) / 10) || null) };
+      });
+      assert.deepEqual(saved, { pen: live.pen, highlighter: live.highlighter, pressures: live.pressures });
     } finally {
       await preview.close();
     }
@@ -4370,7 +4558,7 @@ async function run() {
       assert.deepEqual(await note.locator('table td').allTextContents(), ['Coffee', '4.50']);
       await attachment.getByRole('button', { name: 'Attachment actions' }).click();
       const savingFile = preview.waitForEvent('download');
-      await preview.locator('#attachmentMenu').getByRole('button', { name: 'Save attachment' }).click();
+      await preview.locator('#attachmentMenu').getByRole('button', { name: 'Save attachment', exact: true }).click();
       const savedFile = await savingFile;
       assert.equal(savedFile.suggestedFilename(), 'Meeting notes.txt');
       assert.deepEqual(await readFile(await savedFile.path()), documentBytes);
@@ -4935,6 +5123,146 @@ async function run() {
     }
   });
 
+  test('document text flows around an embedded PDF moved by its titleless body frame', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 850 }, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(content => {
+        loadJsonData({ schemaVersion: 2, name: 'Flow around reference', nodes: [
+          { id: 7780, titleHtml: 'Document', bodyType: 'document', bodyW: 410, bodyH: 540,
+            bodyHtml: '<p>Start of the document. </p>', rolledUp: false },
+          { id: 7781, parentId: 7780, titleHtml: 'PDF', titleHidden: true, bodyType: 'attachment',
+            x: 45, y: 87, bodyW: 255, bodyH: 150, inBody: true, isNestedMapRoot: true, rolledUp: false,
+            attachment: { name: 'Reference.pdf', mimeType: 'application/pdf', content } }
+        ] });
+        selectAndPan(nodes[0]);
+      }, pdfFixture([[400, 550]]).toString('base64'));
+      await preview.getByRole('button', { name: 'View PDF', exact: true }).click();
+      await preview.locator('.pdf-page').getByRole('img').waitFor();
+      await preview.evaluate(() => {
+        select(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      const editable = preview.locator('#content > .node > .body > .body-content > .ProseMirror[contenteditable="true"]');
+      await editable.waitFor();
+      const readFlow = () => preview.evaluate(() => {
+        const pdf = nodes[1];
+        const bounds = pdf.el.getBoundingClientRect();
+        const note = nodes[0].el.querySelector(':scope > .body > .body-content');
+        const range = document.createRange();
+        range.selectNodeContents(note.querySelector('.ProseMirror p'));
+        const lines = [...new Map([...range.getClientRects()].filter(rect => rect.width > 0)
+          .map(rect => [rect.top, rect])).values()];
+        return {
+          y: pdf.y,
+          height: pdf.bodyH,
+          above: lines.filter(rect => rect.bottom <= bounds.top).length,
+          below: lines.filter(rect => rect.top >= bounds.bottom).length,
+          overlaps: lines.some(rect => rect.bottom > bounds.top && rect.top < bounds.bottom)
+        };
+      });
+      const original = await readFlow();
+      await editable.locator('p').first().evaluate(paragraph => {
+        const caret = document.createRange();
+        caret.selectNodeContents(paragraph);
+        caret.collapse(false);
+        tiptapEditor.focusSelection(caret);
+      });
+      await preview.keyboard.insertText(' ' + 'Text keeps flowing in the document. '.repeat(24).trimEnd());
+      assert.equal(await editable.locator('p').filter({ hasText: /\S/ }).count(), 1);
+      const typed = await readFlow();
+      assert.equal(typed.y, original.y);
+      assert.ok(typed.above > 0 && typed.below > 0 && !typed.overlaps, JSON.stringify(typed));
+      await preview.locator('#tbDone').click();
+      const committed = await readFlow();
+      assert.equal(committed.y, typed.y);
+      assert.ok(committed.above > 0 && committed.below > 0 && !committed.overlaps, JSON.stringify(committed));
+
+      const body = preview.locator('#content > .node > .body > .body-canvas > .node.title-hidden > .body.open');
+      const frame = await body.boundingBox();
+      const x = frame.x + 5, y = frame.y + 38;
+      assert.equal(await body.evaluate((element, point) => document.elementFromPoint(point.x, point.y)
+        === element.querySelector(':scope > .body-frame-grip'), { x, y }), true);
+      const touch = await preview.context().newCDPSession(preview);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + 25 }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + 64 }] });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const moved = await readFlow();
+      assert.equal(moved.y, committed.y + 64);
+      assert.equal(moved.height, committed.height);
+      assert.ok(moved.above > committed.above && moved.below < committed.below && !moved.overlaps, JSON.stringify(moved));
+
+      const grip = await body.locator(':scope > .resize').boundingBox();
+      await preview.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+      await preview.mouse.down();
+      await preview.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 + 24, { steps: 5 });
+      await preview.mouse.up();
+      const resized = await readFlow();
+      assert.equal(resized.y, moved.y);
+      assert.equal(resized.height, moved.height + 24);
+      assert.equal(resized.overlaps, false);
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.equal(await preview.evaluate(() => nodes.find(node => node.id === 7781).y), moved.y);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('editing a containing note keeps its embedded PDF visible at the same reading position', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1040, height: 800 } });
+    preview.setDefaultTimeout(8000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(content => {
+        loadJsonData({ schemaVersion: 2, name: 'Embedded reading position', nodes: [
+          { id: 7790, titleHtml: 'Notes', bodyType: 'document', bodyW: 400, bodyH: 400,
+            bodyHtml: '<p>Notes above the PDF</p>', rolledUp: false },
+          { id: 7791, parentId: 7790, titleHtml: 'Reference', x: 50, y: 76, bodyW: 285, bodyH: 210,
+            inBody: true, isNestedMapRoot: true, rolledUp: false,
+            attachment: { name: 'Reference.pdf', mimeType: 'application/pdf', content } }
+        ] });
+        selectAndPan(nodes[0]);
+      }, pdfFixture(Array.from({ length: 4 }, () => [480, 720])).toString('base64'));
+      await preview.getByRole('button', { name: 'View PDF', exact: true }).click();
+      const pdf = preview.locator('.body-canvas > .node > .body > .pdf-scroll');
+      await pdf.getByRole('img', { name: 'Page 1 of 4 in Reference.pdf' }).waitFor();
+      const next = pdf.getByRole('button', { name: 'Next PDF page' });
+      await next.click();
+      await next.click();
+      const pageThree = pdf.getByRole('img', { name: 'Page 3 of 4 in Reference.pdf' });
+      await pageThree.waitFor();
+      await pdf.evaluate(host => { host.scrollTop += 58; });
+      await preview.waitForFunction(() => nodes[1].pdfPreview.page === 3 && nodes[1].pdfPreview.offset > 0.1);
+      const state = async () => pdf.evaluate(host => ({
+        top: host.scrollTop,
+        position: nodes[1].pdfPreview,
+        visible: host.querySelector('[aria-label="Page 3 of 4 in Reference.pdf"]')?.getClientRects().length > 0
+      }));
+      const before = await state();
+      assert.equal(before.visible, true);
+
+      const note = preview.locator('#content > .node > .body > .body-content');
+      await preview.evaluate(() => {
+        select(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      await note.locator('.ProseMirror[contenteditable="true"]').waitFor();
+      await preview.waitForFunction(() => document.activeElement === tiptapEditor?.view.dom);
+      await preview.keyboard.insertText('Updated ');
+      assert.deepEqual(await state(), before);
+      await preview.locator('#tbDone').click();
+      await note.locator('.live-preview').waitFor();
+      assert.match(await note.innerText(), /Updated/);
+      assert.deepEqual(await state(), before);
+      await pageThree.waitFor();
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('a reparent drag stays visible beyond the source body and leaves drop targets reachable', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 720 }, hasTouch: true });
     preview.setDefaultTimeout(10000);
@@ -5158,6 +5486,180 @@ async function run() {
     }
   });
 
+  test('touch panning beside an embedded PDF stays on the surrounding body in map view', async () => {
+    const preview = await browser.newPage({ viewport: { width: 950, height: 720 }, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const touch = await preview.context().newCDPSession(preview);
+      const swipeUp = async (x, y) => {
+        const send = (type, touchPoints) => touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+        await send('touchStart', [{ x, y }]);
+        for (const distance of [16, 32, 48, 64]) await send('touchMove', [{ x, y: y - distance }]);
+        await send('touchEnd', []);
+      };
+      const pdf = preview.locator('.body-canvas > .node.title-hidden > .body');
+      const content = pdf.locator(':scope > .pdf-scroll');
+      for (const bodyType of ['richtext', 'canvas']) {
+        await preview.evaluate(({ bodyType, bytes }) => {
+          loadJsonData({ schemaVersion: 2, name: 'Nested panning', nodes: [
+            { id: 7760, titleHtml: 'Outer note', bodyType, bodyHtml: '<p>Outer note text</p>',
+              bodyW: 385, bodyH: 235, rolledUp: false },
+            { id: 7761, parentId: 7760, titleHtml: 'PDF', titleHidden: true, bodyType: 'attachment',
+              bodyW: 280, bodyH: 325, inBody: true, isNestedMapRoot: true, x: 45, y: 48,
+              rolledUp: false, pdfPreview: { page: 1, offset: 0, open: true },
+              attachment: { name: 'Fixture.pdf', mimeType: 'application/pdf', content: bytes } }
+          ] });
+          selectAndPan(nodes[0]);
+        }, { bodyType, bytes: pdfFixture([[480, 720], [480, 720]]).toString('base64') });
+        await content.locator('.pdf-page').first().getByRole('img').waitFor();
+        const frame = await pdf.boundingBox();
+        const x = Math.round(frame.x - 4), y = Math.round(frame.y + 34);
+        assert.equal(await preview.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.node') === nodes[0].el, { x, y }), true);
+        const state = () => preview.evaluate(() => ({
+          top: nodes[0].el.querySelector(':scope > .body > .body-content').scrollTop,
+          pan: nodes[0].innerPanY || 0,
+          pdfTop: nodes[1].el.querySelector('.pdf-scroll').scrollTop,
+          position: [nodes[1].x, nodes[1].y]
+        }));
+        const initial = await state();
+        await swipeUp(x, y);
+        const outside = await state();
+        assert.ok(bodyType === 'canvas' ? outside.pan < initial.pan - 10 : outside.top > initial.top + 10, JSON.stringify(outside));
+        assert.equal(outside.pdfTop, initial.pdfTop);
+        assert.deepEqual(outside.position, initial.position);
+
+        const page = await content.locator('.pdf-page').first().boundingBox();
+        await swipeUp(Math.round(page.x + 85), Math.round(page.y + 92));
+        await preview.waitForFunction(top => nodes[1].el.querySelector('.pdf-scroll').scrollTop > top + 10, outside.pdfTop);
+        const inside = await state();
+        assert.equal(inside.top, outside.top);
+        assert.equal(inside.pan, outside.pan);
+        assert.deepEqual(inside.position, outside.position);
+      }
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('an embedded PDF shadow displays source text labels at their own page anchors', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 850 } });
+    preview.setDefaultTimeout(10000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(content => {
+        loadJsonData({ schemaVersion: 2, name: 'PDF label projections', nodes: [
+          { id: 7800, titleHtml: 'Map' },
+          { id: 7801, parentId: 7800, titleHtml: 'Source PDF', bodyW: 320, bodyH: 260, rolledUp: false,
+            attachment: { name: 'Projected.pdf', mimeType: 'application/pdf', content },
+            pdfPreview: { open: true, page: 1, offset: 0 } },
+          { id: 7802, parentId: 7800, titleHtml: 'Reading note', bodyType: 'document', bodyW: 440, bodyH: 385,
+            bodyHtml: '<p>Reference below.</p>', rolledUp: false },
+          { id: 7803, parentId: 7802, titleHtml: 'PDF shadow', shadowSourceId: 7801,
+            inBody: true, isNestedMapRoot: true, x: 40, y: 60, bodyW: 290, bodyH: 245, rolledUp: false,
+            pdfPreview: { open: true, page: 2, offset: 0.1 } },
+          { id: 7804, parentId: 7801, titleHidden: true, bodyHtml: '<p>Page one label</p>', bodyW: 160, bodyH: 70,
+            inBody: true, isNestedMapRoot: true, rolledUp: false, attachmentAnchor: { page: 1, x: 0.2, y: 0.3 } },
+          { id: 7805, parentId: 7801, titleHidden: true, bodyHtml: '<p>Page two label</p>', bodyW: 165, bodyH: 86,
+            inBody: true, isNestedMapRoot: true, rolledUp: false, attachmentAnchor: { page: 2, x: 0.15, y: 0.27 } },
+          { id: 7806, parentId: 7803, shadowSourceId: 7804, titleHidden: true, bodyHtml: '<p>Page one label</p>',
+            inBody: true, isNestedMapRoot: true, rolledUp: true },
+          { id: 7807, parentId: 7805, titleHidden: true, bodyHtml: '<p>Inside the page two label</p>',
+            x: 16, y: 38, bodyW: 150, bodyH: 72, inBody: true, isNestedMapRoot: true, rolledUp: false },
+          { id: 7808, parentId: 7803, shadowSourceId: 7805, titleHidden: true, bodyHtml: '<p>Page two label</p>',
+            bodyW: 165, bodyH: 86, inBody: true, isNestedMapRoot: true, rolledUp: false,
+            attachmentAnchor: { page: 2, x: 0.15, y: 0.27 } },
+          { id: 7809, parentId: 7807, titleHtml: 'Third-level object', x: 16, y: 34, inBody: true, isNestedMapRoot: true },
+          { id: 7810, parentId: 7804, titleHtml: 'Existing nested object', bodyHtml: '<p>Existing nested content</p>',
+            x: 14, y: 27, inBody: true, isNestedMapRoot: true, rolledUp: false },
+          { id: 7811, parentId: 7806, shadowSourceId: 7810, titleHtml: 'Existing nested object',
+            x: -190, y: -63, inBody: true, isNestedMapRoot: true, rolledUp: true }
+        ] });
+        selectAndPan(nodes.find(node => node.id === 7802));
+      }, pdfFixture([[612, 792], [612, 792]]).toString('base64'));
+      const shadow = preview.locator('.body-canvas > .node.shadow').filter({ has: preview.getByText('PDF shadow', { exact: true }) }).first();
+      await shadow.getByRole('img', { name: 'Page 2 of 2 in Projected.pdf' }).waitFor();
+      const inspect = () => preview.evaluate(() => {
+        const source = nodes.find(node => node.id === 7801);
+        const shadow = nodes.find(node => node.id === 7803);
+        const label = shadow.children.find(child => child._source?.id === 7805);
+        const stage = shadow.el.querySelector('.pdf-page[data-pdf-page="2"]')?.getBoundingClientRect();
+        const bounds = label?.el.getBoundingClientRect();
+        const hit = bounds && document.elementFromPoint(bounds.left + 14, bounds.top + 15);
+        return {
+          pages: [source.pdfPreview.page, shadow.pdfPreview.page],
+          labels: shadow.children.filter(child => child.attachmentAnchor).map(child => [child._source.id, child.attachmentAnchor.page]),
+          position: bounds && [(bounds.left - stage.left) / stage.width, (bounds.top - stage.top) / stage.height],
+          visible: !!label && label.el.contains(hit),
+          nested: label?.children.map(child => child.text)
+        };
+      });
+      const state = await inspect();
+      assert.deepEqual(state.pages, [1, 2]);
+      assert.deepEqual(state.labels, [[7804, 1], [7805, 2]]);
+      assert.ok(state.visible && Math.abs(state.position[0] - 0.15) < 0.01
+        && Math.abs(state.position[1] - 0.27) < 0.01, JSON.stringify(state));
+      assert.equal(state.nested.length, 1);
+      const nested = await preview.evaluate(() => {
+        const outer = nodes.find(node => node.id === 7808);
+        const inner = outer.children.find(child => child._source?.id === 7807);
+        const innerBounds = inner.el.getBoundingClientRect();
+        const clip = outer.el.querySelector(':scope > .body > .body-content').getBoundingClientRect();
+        const x = innerBounds.left + 18;
+        const outside = clip.bottom + 4;
+        return {
+          inOuterBody: inner.el.parentElement === outer.el.querySelector(':scope > .body > .body-canvas'),
+          visible: inner.el.contains(document.elementFromPoint(x, innerBounds.top + 12)),
+          clipped: outside < innerBounds.bottom && !inner.el.contains(document.elementFromPoint(x, outside)),
+          thirdLevel: inner.children.map(child => [child.text, child.el.parentElement === inner.el.querySelector(':scope > .body > .body-canvas')])
+        };
+      });
+      assert.deepEqual(nested, {
+        inOuterBody: true, visible: true, clipped: true, thirdLevel: [['Third-level object', true]]
+      });
+      assert.deepEqual(await preview.evaluate(() => {
+        const repaired = nodes.find(node => node.id === 7811);
+        return [repaired.el.parentElement === repaired.parent.el.querySelector(':scope > .body > .body-canvas'),
+          repaired.x, repaired.y, repaired.rolledUp];
+      }), [true, 14, 27, false]);
+
+      await preview.evaluate(() => {
+        const owner = nodes.find(node => node.id === 7805);
+        const label = createFloatingAt({ owner, root: nodes[0], x: 12, y: 110 }, 'label');
+        openTiptapEditor(label, 'body');
+      });
+      await preview.waitForFunction(() => document.activeElement === tiptapEditor?.view.dom);
+      await preview.keyboard.insertText('New inner label');
+      await preview.evaluate(() => closeTiptapEditor());
+      const innerLabel = shadow.locator(':scope > .body > .body-canvas > .node > .body > .body-canvas > .node > .body > .body-content')
+        .getByText('New inner label', { exact: true });
+      assert.equal(await innerLabel.count(), 1);
+
+      await preview.evaluate(() => {
+        const source = nodes.find(node => node.id === 7801);
+        createFloatingAt({ owner: source, root: nodes[0], x: 50, y: 160,
+          attachmentAnchor: { page: 2, x: 0.25, y: 0.49 } }, 'label');
+      });
+      await preview.waitForFunction(() => document.activeElement === tiptapEditor?.view.dom);
+      await preview.keyboard.insertText('New source label');
+      await preview.evaluate(() => closeTiptapEditor());
+      const newLabel = shadow.locator(':scope > .body > .body-canvas > .node > .body > .body-content')
+        .getByText('New source label', { exact: true });
+      await newLabel.waitFor();
+      await preview.evaluate(() => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        selectAndPan(nodes.find(node => node.id === 7802));
+      });
+      await shadow.getByRole('img', { name: 'Page 2 of 2 in Projected.pdf' }).waitFor();
+      assert.equal(await newLabel.count(), 1);
+      assert.equal(await innerLabel.count(), 1);
+      assert.equal((await inspect()).labels.length, 3);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('full-screen title accepts a nested attachment drop as a branch child', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 650 } });
     preview.setDefaultTimeout(8000);
@@ -5298,11 +5800,10 @@ async function run() {
     const preview = await browser.newPage({ viewport: { width: 800, height: 600 }, hasTouch: true });
     try {
       await preview.route(MAP_URL, async route => {
-        const response = await route.fetch();
-        const html = (await response.text())
+        const html = (await readFile(fileURLToPath(MAP_URL), 'utf8'))
           .replace("location.protocol === 'file:' && location.pathname === ANDROID_ASSET", 'true')
           .replace('location.href = `mindnote:save-image-export/${owner.id}`;', 'window.cropExportId = owner.id;');
-        await route.fulfill({ response, body: html });
+        await route.fulfill({ body: html, contentType: 'text/html' });
       });
       await preview.goto(MAP_URL);
       await preview.waitForFunction(() => initComplete);
@@ -5339,10 +5840,9 @@ async function run() {
     const preview = await browser.newPage({ viewport: { width: 393, height: 760 }, isMobile: true, hasTouch: true });
     try {
       await preview.route(MAP_URL, async route => {
-        const response = await route.fetch();
-        const html = (await response.text())
+        const html = (await readFile(fileURLToPath(MAP_URL), 'utf8'))
           .replace("location.protocol === 'file:' && location.pathname === ANDROID_ASSET", 'true');
-        await route.fulfill({ response, body: html });
+        await route.fulfill({ body: html, contentType: 'text/html' });
       });
       await preview.goto(MAP_URL);
       await preview.waitForFunction(() => initComplete);
@@ -5387,7 +5887,7 @@ async function run() {
       await reader.getByRole('button', { name: 'Attachment actions' }).tap();
       for (const name of ['Open attachment', 'Edit attachment', 'Save attachment']) {
         assert.equal(await reader.getByRole('button', { name }).count(), 0);
-        await menu.getByRole('button', { name }).waitFor();
+        await menu.getByRole('button', { name, exact: true }).waitFor();
       }
       await menu.getByRole('button', { name: 'Close PDF view' }).tap();
       await reader.waitFor({ state: 'detached' });
@@ -5424,6 +5924,7 @@ async function run() {
       await pen.getByRole('slider', { name: 'Opacity' }).fill('85');
       await preview.locator('#tbHighlighter').click();
       const highlighter = preview.getByRole('group', { name: 'Highlighter settings' });
+      await preview.locator('#tbHighlighter').click();
       await highlighter.getByRole('button', { name: '#43a047', exact: true }).click();
       await highlighter.getByRole('slider', { name: 'Thickness' }).fill('24');
       await highlighter.getByRole('slider', { name: 'Opacity' }).fill('42');
@@ -5478,19 +5979,24 @@ async function run() {
         assert.equal(await preview.locator('#annPen').isVisible(), false);
         await press(preview.locator('#tbPen'));
         await overlay.waitFor();
+        assert.equal(await preview.getByRole('group', { name: 'Pen settings' }).isVisible(), false);
         assert.equal(await preview.locator('#editBar').isVisible(), false);
         assert.equal(await preview.locator('#annText').isVisible(), false);
         assert.equal(await preview.locator('#imageInkDone').isVisible(), true);
 
+        const input = await preview.context().newCDPSession(preview);
         const draw = async (height, count) => {
           const box = await overlay.boundingBox();
           const x = box.x + box.width * 0.5;
           const y = box.y + box.height * height;
           assert.equal(await preview.evaluate(({ x, y }) => document.elementFromPoint(x, y).id, { x, y }), 'inkOverlay');
-          await preview.mouse.move(x, y);
-          await preview.mouse.down();
-          await preview.mouse.move(box.x + box.width * 0.75, y + 12, { steps: 5 });
-          await preview.mouse.up();
+          const pen = (type, dx, dy, force) => input.send('Input.dispatchMouseEvent', { type, pointerType: 'pen',
+            x: x + dx, y: y + dy, button: type === 'mouseMoved' ? 'none' : 'left',
+            buttons: type === 'mouseReleased' ? 0 : 1, force });
+          await pen('mousePressed', 0, 0, 0.2);
+          await pen('mouseMoved', box.width * 0.12, 5, 0.2);
+          await pen('mouseMoved', box.width * 0.25, 12, 0.8);
+          await pen('mouseReleased', box.width * 0.25, 12, 0);
           await preview.waitForFunction(expected => inkOverlay.strokes.length === expected, count);
         };
         await draw(0.45, 1);
@@ -5611,11 +6117,14 @@ async function run() {
         await overlay.waitFor({ state: 'hidden' });
         assert.equal(await preview.evaluate(() => selected.el.querySelector(':scope > .body > .body-canvas').inert), false);
         if (pdf) assert.deepEqual(await preview.evaluate(() => Object.keys(selected.pdfInk)), ['1', '2']);
-        const reopenedAnchor = await preview.evaluate(id => {
+        const reopened = await preview.evaluate(({ id, pdf }) => {
           loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
-          return nodes.find(node => node.id === id).attachmentAnchor;
-        }, id);
-        assert.deepEqual(reopenedAnchor, moved.anchor);
+          const owner = nodes.find(node => node.id === 2481);
+          const strokes = loadInk(owner, pdf ? owner.pdfInk[1] : owner.bodyHtml);
+          return { anchor: nodes.find(node => node.id === id).attachmentAnchor,
+            pressure: [strokes[0].pressures[0], strokes[0].pressures.at(-1)].map(value => Math.round(value * 10) / 10) };
+        }, { id, pdf });
+        assert.deepEqual(reopened, { anchor: moved.anchor, pressure: [0.2, 0.8] });
       } finally {
         await preview.close();
       }
@@ -5739,12 +6248,14 @@ async function run() {
         }
         const stage = preview.locator(pdf ? '.pdf-page[data-pdf-page="2"]' : '.image-page');
         const scroller = preview.locator(pdf ? '.pdf-scroll' : '.image-scroll');
-        const press = await stage.evaluate(stage => {
+        const { press, expectedAnchor } = await stage.evaluate(stage => {
           const view = stage.closest('.body-content');
           view.scrollTop += stage.getBoundingClientRect().top - view.getBoundingClientRect().top + 12;
           const stageRect = stage.getBoundingClientRect();
           const tools = view.querySelector('.pdf-view-tools')?.getBoundingClientRect();
-          return { x: stageRect.left + 50, y: Math.max(stageRect.top, tools?.bottom ?? view.getBoundingClientRect().top) + 84 };
+          const press = { x: stageRect.left + 50, y: Math.max(stageRect.top, tools?.bottom ?? view.getBoundingClientRect().top) + 84 };
+          return { press, expectedAnchor: { x: (press.x - stageRect.left) / stageRect.width,
+            y: (press.y - stageRect.top) / stageRect.height } };
         });
         const touch = await preview.context().newCDPSession(preview);
         await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [press] });
@@ -5774,7 +6285,14 @@ async function run() {
         assert.equal(placed.title, '');
         assert.equal(placed.parent, 2540);
         assert.equal(placed.anchor.page, pdf ? 2 : 0);
-        assert.ok(Math.abs(placed.x - press.x) < 3 && Math.abs(placed.y - press.y) < 3, JSON.stringify({ press, placed }));
+        assert.ok(Math.abs(placed.anchor.x - expectedAnchor.x) < 0.01 && Math.abs(placed.anchor.y - expectedAnchor.y) < 0.01,
+          JSON.stringify({ expectedAnchor, placed }));
+        const projected = await stage.evaluate((element, anchor) => {
+          const rect = element.getBoundingClientRect();
+          return { x: rect.left + rect.width * anchor.x, y: rect.top + rect.height * anchor.y };
+        }, placed.anchor);
+        assert.ok(Math.abs(placed.x - projected.x) < 3 && Math.abs(placed.y - projected.y) < 3,
+          JSON.stringify({ projected, placed }));
         const scrolled = await scroller.evaluate((el, pdf) => {
           const before = el.scrollTop;
           el.scrollTop += pdf ? -35 : 35;
@@ -6084,6 +6602,490 @@ async function run() {
     }
   });
 
+  test('annotated PDF saves, previews, and packages all pages with their attachment', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 740 }, acceptDownloads: true });
+    preview.setDefaultTimeout(15000);
+    const original = pdfFixture([[612, 792], [470, 610, 90, [20, 30, 450, 590]], [300, 520]], 'Original searchable text');
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(content => {
+        const ink = (w, h, color) => `<svg class="body-ink" width="${w}" height="${h}">
+          <polyline points="40,75 135,75" fill="none" stroke="${color}" stroke-width="12"/></svg>`;
+        loadJsonData({ schemaVersion: 2, name: 'Multi-page export', nodes: [
+          { id: 7580, titleHtml: 'Page Alignment Targets', rolledUp: false, bodyW: 370, bodyH: 260,
+            attachment: { name: 'Targets.pdf', mimeType: 'application/pdf', content },
+            pdfInk: { 1: ink(612, 792, '#ed1414'), 2: ink(560, 430, '#144fea') }, pdfOverlayReferenceWidth: 340 },
+          { id: 7581, parentId: 7580, titleHtml: 'New map', titleHidden: true, pillShape: 'unframed',
+            bodyHtml: '<p><span style="font-family: Courier New, monospace; font-size: 22px; color: #bd1338">Rotated label</span></p>',
+            bodyW: 220, bodyH: 108, rolledUp: false, inBody: true, isNestedMapRoot: true,
+            background: { type: 'both', color: '#fff4a3', pattern: 'repeating-linear-gradient(0deg, transparent 0px, transparent 8px, #008000 8px, #008000 10px)' },
+            attachmentAnchor: { page: 2, x: 0.30, y: 0.43 } },
+          { id: 7582, parentId: 7581, titleHidden: true, pillShape: 'unframed',
+            bodyHtml: '<svg class="body-ink" width="135" height="100"><rect x="20" y="28" width="60" height="66" fill="#b5179e"/></svg><p>Nested text label</p>',
+            inBody: true, isNestedMapRoot: true, x: 36, y: 52, bodyW: 135, bodyH: 100, rolledUp: false,
+            background: { type: 'color', color: '#aad8ff' } },
+          { id: 7583, parentId: 7580, titleHidden: true, pillShape: 'unframed', bodyHtml: '<p>✓ Check</p>',
+            rolledUp: false, inBody: true, isNestedMapRoot: true, attachmentAnchor: { page: 1, x: 0.62, y: 0.32 } },
+          { id: 7584, parentId: 7581, titleHidden: true, bodyHtml: '<p>Outside the label frame</p>',
+            inBody: true, isNestedMapRoot: true, x: 36, y: 125, rolledUp: false,
+            background: { type: 'color', color: '#b5179e' } },
+          { id: 7585, parentId: 7580, titleHtml: 'Review notes', bodyHtml: '<p>Ordinary note beside the PDF.</p>' }
+        ] });
+        select(nodes[0]); panToNodeInstant(nodes[0]);
+      }, original.toString('base64'));
+      const download = async button => {
+        const [result] = await Promise.all([preview.waitForEvent('download'), button.click()]);
+        return { name: result.suggestedFilename(), bytes: await readFile(await result.path()) };
+      };
+      const attachmentAction = async name => {
+        await preview.getByRole('button', { name: 'Attachment actions', exact: true }).click();
+        return preview.locator('#attachmentMenu').getByRole('button', { name, exact: true });
+      };
+      assert.deepEqual((await download(await attachmentAction('Save attachment'))).bytes, original);
+      const annotated = await download(await attachmentAction('Save attachment with annotations'));
+      assert.match(annotated.name, /annotated.*\.pdf$/);
+      assert.notDeepEqual(annotated.bytes, original);
+      const shareAction = async name => {
+        await preview.locator('.node.selected > .titlebar > .dots').click();
+        await preview.locator('#menu').getByRole('button', { name: 'Share', exact: true }).click();
+        return preview.locator('#shareMenu').getByRole('button', { name, exact: true });
+      };
+      const shared = await download(await shareAction('PDF'));
+      assert.deepEqual(shared.bytes, annotated.bytes);
+      assert.equal(preview.context().pages().length, 1);
+      const pdf = await preview.evaluate(async base64 => {
+        const files = fflate.unzipSync(Uint8Array.from(atob(document.getElementById('pdfRendererBundle').textContent), c => c.charCodeAt(0)));
+        const url = path => URL.createObjectURL(new Blob([files[path]], { type: 'text/javascript' }));
+        const apiUrl = url('legacy/build/pdf.min.mjs');
+        const workerUrl = url('legacy/build/pdf.worker.min.mjs');
+        const api = await import(apiUrl);
+        api.GlobalWorkerOptions.workerSrc = workerUrl;
+        const task = api.getDocument({ data: Uint8Array.from(atob(base64), c => c.charCodeAt(0)) });
+        try {
+          const document = await task.promise;
+          const report = [];
+          for (let number = 1; number <= document.numPages; number++) {
+            const page = await document.getPage(number);
+            const viewport = page.getViewport({ scale: 1 });
+            const { width, height } = viewport;
+            const items = (await page.getTextContent()).items;
+            const text = items.map(item => item.str).join(' ');
+            const labels = items.filter(item => /Rotated label|Nested text label/.test(item.str)).map(item => ({
+              position: viewport.convertToViewportPoint(item.transform[4], item.transform[5]), width: item.width
+            }));
+            report.push({ number, width, height, text, labels });
+          }
+          return report;
+        } finally {
+          await task.destroy();
+          URL.revokeObjectURL(apiUrl);
+          URL.revokeObjectURL(workerUrl);
+        }
+      }, shared.bytes.toString('base64'));
+      assert.deepEqual(pdf.map(({ width, height }) => [width, height]), [[612, 792], [560, 430], [300, 520]]);
+      assert.ok(pdf.every(page => page.text.includes('Original searchable text')));
+      assert.deepEqual(pdf.map(page => page.labels.length), [0, 2, 0]);
+      assert.match(pdf[1].text, /Rotated label\s+Nested text label/);
+      assert.doesNotMatch(pdf[1].text, /Outside the label frame/);
+      const [styled, nested] = pdf[1].labels;
+      assert.ok(styled.position[0] > 168 && styled.position[0] < 205 && styled.position[1] < 255,
+        JSON.stringify(styled));
+      assert.ok(styled.width > 265 && styled.width < 300, JSON.stringify(styled));
+      assert.ok(nested.position[0] > 220 && nested.position[1] > 265, JSON.stringify(nested));
+
+      await (await shareAction('HTML Document')).click();
+      const dialog = preview.getByRole('dialog', { name: 'HTML Document preview' });
+      await dialog.getByRole('heading', { name: 'Page Alignment Targets', exact: true }).waitFor();
+      assert.equal(await dialog.getByRole('heading', { name: 'New map', exact: true }).count(), 0);
+      await dialog.getByText('Ordinary note beside the PDF.', { exact: true }).waitFor();
+      assert.doesNotMatch(await dialog.textContent(), /Rotated label|Nested text label|Outside the label frame|✓ Check/);
+      const pixel = (pageNumber, width, height) => dialog.getByRole('img', { name: new RegExp('page ' + pageNumber + ' of 3$') })
+        .evaluate((canvas, [w, h]) => Array.from(canvas.getContext('2d')
+          .getImageData(Math.round(75 * canvas.width / w), Math.round(75 * canvas.height / h), 1, 1).data), [width, height]);
+      const red = await pixel(1, 612, 792);
+      assert.ok(red[0] > 200 && red[1] < 55 && red[2] < 55, red.join(','));
+      const rasterLabel = await dialog.getByRole('img', { name: /page 1 of 3$/ }).evaluate(canvas => {
+        const { width, height } = canvas;
+        const pixels = canvas.getContext('2d').getImageData(
+          Math.round(width * 0.62), Math.round(height * 0.32), Math.round(width * 0.2), Math.round(height * 0.08));
+        return pixels.data.some((channel, i) => i % 4 === 0 && channel < 100 && pixels.data[i + 3] > 0);
+      });
+      assert.ok(rasterLabel, 'Label with an unsupported PDF font character should remain visible');
+      await dialog.getByRole('button', { name: 'Next page' }).click();
+      const blue = await pixel(2, 560, 430);
+      assert.ok(blue[2] > 180 && blue[0] < 55 && blue[1] < 110, blue.join(','));
+      const backgrounds = await dialog.getByRole('img', { name: /page 2 of 3$/ }).evaluate(canvas => {
+        const x = Math.floor(canvas.width * 0.30), y = Math.floor(canvas.height * 0.43);
+        const width = canvas.width - x;
+        const pixels = canvas.getContext('2d').getImageData(x, y, width, canvas.height - y).data;
+        let yellow = 0, green = 0, lightBlue = 0, styledText = 0, nestedInk = 0, clippedInk = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const [r, g, b] = pixels.subarray(i, i + 3);
+          const pageY = (y + Math.floor(i / 4 / width)) / canvas.height;
+          if (r > 230 && g > 220 && b > 140 && b < 190) yellow++;
+          if (r < 40 && g > 90 && g < 160 && b < 40) green++;
+          if (r > 140 && r < 195 && g > 190 && g < 240 && b > 235) lightBlue++;
+          if (r > 165 && r < 220 && g < 60 && b > 35 && b < 100) styledText++;
+          if (r > 155 && r < 210 && g < 55 && b > 130 && b < 185) {
+            if (pageY > 0.86) clippedInk++;
+            else nestedInk++;
+          }
+        }
+        return { yellow, green, lightBlue, styledText, nestedInk, clippedInk };
+      });
+      assert.ok(backgrounds.yellow > 100 && backgrounds.green > 100 && backgrounds.lightBlue > 100
+        && backgrounds.styledText > 100 && backgrounds.nestedInk > 100 && backgrounds.clippedInk === 0,
+        JSON.stringify(backgrounds));
+      await dialog.getByRole('button', { name: 'Next page' }).click();
+      await dialog.getByRole('img', { name: /page 3 of 3$/ }).waitFor();
+      assert.equal(await dialog.getByRole('button', { name: 'Next page' }).isDisabled(), true);
+      const document = await download(dialog.getByRole('button', { name: 'Save HTML Document', exact: true }));
+      await preview.evaluate(() => document.getElementById('tbBack').click());
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(preview.url(), MAP_URL);
+      const markdown = await download(await shareAction('Markdown'));
+      const latex = await download(await shareAction('LaTeX'));
+      const tree = await download(await shareAction('Tree'));
+      assert.equal(tree.name, 'mindmap-tree.txt');
+      assert.match(tree.bytes.toString(), /Ordinary note beside the PDF\./);
+      assert.doesNotMatch(tree.bytes.toString(), /Rotated label|Nested text label|Outside the label frame|✓ Check/);
+      for (const [result, entry] of [[document, 'document.html'], [markdown, 'mindmap.md'], [latex, 'mindmap.tex']]) {
+        assert.match(result.name, /\.zip$/);
+        const archive = await preview.evaluate(({ encoded, entry }) => {
+          const files = fflate.unzipSync(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)));
+          const pdfPath = Object.keys(files).find(file => file.startsWith('attachments/') && file.endsWith('.pdf'));
+          return { contents: fflate.strFromU8(files[entry]), pdfPath, pdf: Array.from(files[pdfPath]) };
+        }, { encoded: result.bytes.toString('base64'), entry });
+        assert.ok(archive.pdfPath && archive.contents.includes(archive.pdfPath));
+        assert.ok(archive.contents.includes('Ordinary note beside the PDF.'));
+        assert.doesNotMatch(archive.contents, /Rotated label|Nested text label|Outside the label frame|✓ Check/);
+        assert.deepEqual(Buffer.from(archive.pdf), shared.bytes);
+        if (entry === 'mindmap.tex') assert.ok(archive.contents.includes(`\\includepdf[pages=-]{${archive.pdfPath}}`));
+      }
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('HTML Document exports a regular note with its inline PDF', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 740 }, acceptDownloads: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const pdf = pdfFixture([[612, 792], [792, 612]], 'Inline PDF reference');
+      await preview.evaluate(content => {
+        const id = 'db785bfd-f430-4b61-916b-8466d67ae612';
+        loadJsonData({ schemaVersion: 2, name: 'Reading notes', nodes: [
+          { id: 7590, titleHtml: 'Reading notes', bodyType: 'richtext', rolledUp: false,
+            bodyHtml: `<p>Before the PDF: <span data-attachment-id="${id}">Reference.pdf</span>.</p><p>After the PDF.</p>`,
+            inlineAttachments: [{ id, name: 'Reference.pdf', mimeType: 'application/pdf', content }] }
+        ] });
+        selectAndPan(nodes[0]);
+      }, pdf.toString('base64'));
+
+      await preview.waitForFunction(() => selected && !selected._justSelected);
+      await preview.locator('.node.selected > .titlebar > .dots').click();
+      await preview.locator('#menu').getByRole('button', { name: 'Share', exact: true }).click();
+      await preview.locator('#shareMenu').getByRole('button', { name: 'HTML Document', exact: true }).click();
+      const dialog = preview.getByRole('dialog', { name: 'HTML Document preview' });
+      await dialog.getByRole('heading', { name: 'Reading notes' }).waitFor();
+      await dialog.getByText('After the PDF.', { exact: true }).waitFor();
+      const link = dialog.getByRole('link', { name: 'Reference.pdf', exact: true });
+      assert.equal(await link.getAttribute('href'), '#document-attachment-1-1');
+      await link.click();
+      assert.equal(preview.url(), MAP_URL);
+      await dialog.getByRole('img', { name: 'Reference.pdf, page 1 of 2' }).waitFor();
+      await dialog.getByRole('button', { name: 'Next page', exact: true }).click();
+      await dialog.getByRole('img', { name: 'Reference.pdf, page 2 of 2' }).waitFor();
+
+      const [saved] = await Promise.all([preview.waitForEvent('download'),
+        dialog.getByRole('button', { name: 'Save HTML Document', exact: true }).click()]);
+      assert.match(saved.suggestedFilename(), /\.zip$/);
+      const archive = await preview.evaluate(encoded => {
+        const files = fflate.unzipSync(Uint8Array.from(atob(encoded), c => c.charCodeAt(0)));
+        const doc = new DOMParser().parseFromString(fflate.strFromU8(files['document.html']), 'text/html');
+        const link = doc.querySelector('p a');
+        const figure = doc.querySelector(link.getAttribute('href'));
+        const path = figure.querySelector('object[type="application/pdf"]').getAttribute('data');
+        return { title: doc.title, paragraphs: Array.from(doc.querySelectorAll('p'), p => p.textContent),
+          link: link.textContent, path, fileLink: figure.querySelector('figcaption a').getAttribute('href'),
+          bytes: Array.from(files[path]) };
+      }, (await readFile(await saved.path())).toString('base64'));
+      assert.equal(archive.title, 'Reading notes');
+      assert.deepEqual(archive.paragraphs, ['Before the PDF: Reference.pdf.', 'After the PDF.']);
+      assert.equal(archive.link, 'Reference.pdf');
+      assert.equal(archive.fileLink, archive.path);
+      assert.deepEqual(Buffer.from(archive.bytes), pdf);
+      await preview.evaluate(() => document.getElementById('tbBack').click());
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await preview.evaluate(() => selected.text), 'Reading notes');
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('document PDF preserves embedded PDF views and bookmarks full child documents', async () => {
+    const preview = await browser.newPage({ viewport: { width: 940, height: 740 }, acceptDownloads: true });
+    preview.setDefaultTimeout(15000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const reference = pdfFixture([[612, 792], [792, 612]], 'Reference page text',
+        '1 0 0 rg 0 396 792 396 re f\n0 1 0 rg 0 0 792 396 re f\n');
+      await preview.evaluate(content => {
+        const attachment = { name: 'Reference.pdf', mimeType: 'application/pdf', content };
+        const ink = '<svg class="body-ink" xmlns="http://www.w3.org/2000/svg" width="612" height="792">'
+          + '<polyline points="20,70 360,70" stroke="#0000ff" stroke-width="22" fill="none"/>'
+          + '<polyline points="20,550 360,550" stroke="#ff00ff" stroke-width="22" fill="none"/></svg>';
+        loadJsonData({ schemaVersion: 2, name: 'Document branch', nodes: [
+          { id: 7580, titleHtml: 'Review document', bodyType: 'document', bodyW: 590, bodyH: 250, rolledUp: false,
+            bodyHtml: '<svg class="body-ink" width="586" height="250"><polyline points="30,15 170,15"'
+              + ' stroke="#09abca" stroke-width="8" fill="none"/></svg>'
+              + '<h2>Overview</h2><p>Review text before the references.</p><h3>Check placements</h3>'
+              + '<p>More notes from the review.</p>'.repeat(6) + '<p>Next steps after the references.</p>' },
+          { id: 7581, parentId: 7580, titleHtml: 'Embedded top', inBody: true, isNestedMapRoot: true,
+            attachment, pdfInk: { 1: ink }, bodyW: 268, bodyH: 110, rolledUp: false, x: 20, y: 98,
+            pdfPreview: { open: true, page: 1, offset: 0 } },
+          { id: 7582, parentId: 7580, titleHtml: 'Embedded shadow', titleHidden: true, shadowSourceId: 7581,
+            inBody: true, isNestedMapRoot: true, bodyW: 268, bodyH: 110, rolledUp: false, x: 140, y: 265,
+            pdfPreview: { open: true, page: 1, offset: 0.61 } },
+          { id: 7583, parentId: 7580, titleHtml: 'Complete reference', attachment },
+          { id: 7584, parentId: 7583, titleHtml: 'Follow-up', bodyHtml: '<p>Follow-up text.</p>' }
+        ] });
+        selectAndPan(nodes[0]);
+      }, reference.toString('base64'));
+      await preview.waitForFunction(() => selected && !selected._justSelected
+        && selected.el.querySelector('.body-content').scrollHeight > selected.el.querySelector('.body-content').clientHeight);
+      const scroll = () => preview.evaluate(() => nodes[0].el.querySelector('.body-content').scrollTop);
+      const before = await scroll();
+
+      await preview.locator('.node.selected > .titlebar > .dots').click();
+      await preview.locator('#menu').getByRole('button', { name: 'Share', exact: true }).click();
+      await preview.locator('#shareMenu').getByRole('button', { name: 'PDF', exact: true }).click();
+      const options = preview.getByRole('dialog', { name: 'Export PDF' });
+      assert.equal(await options.getByRole('checkbox', { name: 'Include table of contents' }).isChecked(), true);
+      const [download] = await Promise.all([preview.waitForEvent('download'),
+        options.getByRole('button', { name: 'Save PDF', exact: true }).click()]);
+      assert.equal(download.suggestedFilename(), 'Review document.pdf');
+      assert.equal(await scroll(), before);
+      assert.equal(preview.url(), MAP_URL);
+      const report = await preview.evaluate(async encoded => {
+        const files = fflate.unzipSync(Uint8Array.from(atob(document.getElementById('pdfRendererBundle').textContent), c => c.charCodeAt(0)));
+        const url = path => URL.createObjectURL(new Blob([files[path]], { type: 'text/javascript' }));
+        const apiUrl = url('legacy/build/pdf.min.mjs');
+        const workerUrl = url('legacy/build/pdf.worker.min.mjs');
+        const api = await import(apiUrl);
+        api.GlobalWorkerOptions.workerSrc = workerUrl;
+        const task = api.getDocument({ data: Uint8Array.from(atob(encoded), c => c.charCodeAt(0)) });
+        try {
+          const pdf = await task.promise;
+          const bookmarks = async items => Promise.all(items.map(async item => ({
+            title: item.title, page: (await pdf.getPageIndex(item.dest[0])) + 1, children: await bookmarks(item.items)
+          })));
+          const contents = await pdf.getPage(1);
+          const entries = (await contents.getTextContent()).items.filter(item => item.str.trim())
+            .map(item => ({ title: item.str, x: item.transform[4] }));
+          const links = await Promise.all((await contents.getAnnotations()).filter(item => item.subtype === 'Link')
+            .map(async item => ({ page: (await pdf.getPageIndex(item.dest[0])) + 1,
+              x: item.rect[0], mode: item.dest[1].name, position: item.dest[2] })));
+          const pages = [];
+          for (let number = 1; number <= pdf.numPages; number++) {
+            const page = await pdf.getPage(number);
+            const viewport = page.getViewport({ scale: 1 });
+            const runs = (await page.getTextContent()).items;
+            const colors = {};
+            const textY = {};
+            if (number === 2) {
+              const canvas = document.createElement('canvas');
+              canvas.width = viewport.width;
+              canvas.height = viewport.height;
+              await page.render({ canvas, viewport }).promise;
+              for (const run of runs.filter(item => item.str.trim())) {
+                textY[run.str] = viewport.convertToViewportPoint(run.transform[4], run.transform[5])[1];
+              }
+              const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+              for (let i = 0; i < pixels.length; i += 4) {
+                const [red, green, blue] = pixels.subarray(i, i + 3);
+                let color;
+                if (red > 225 && green < 30 && blue < 30) color = 'red';
+                if (red < 30 && green > 225 && blue < 30) color = 'green';
+                if (red < 30 && green < 30 && blue > 225) color = 'blue';
+                if (red > 225 && green < 30 && blue > 225) color = 'magenta';
+                if (red === 9 && green === 171 && blue === 202) color = 'noteInk';
+                if (color) {
+                  const x = i / 4 % canvas.width, y = Math.floor(i / 4 / canvas.width);
+                  const area = colors[color] ??= { count: 0, left: x, top: y, bottom: y };
+                  area.count++;
+                  area.left = Math.min(area.left, x);
+                  area.bottom = y;
+                }
+              }
+            }
+            pages.push({ size: [viewport.width, viewport.height], text: runs.map(run => run.str).join(' '), colors, textY });
+          }
+          return { pages, entries, links, outline: await bookmarks(await pdf.getOutline()) };
+        } finally {
+          await task.destroy();
+          URL.revokeObjectURL(apiUrl);
+          URL.revokeObjectURL(workerUrl);
+        }
+      }, (await readFile(await download.path())).toString('base64'));
+      assert.deepEqual(report.outline, [{ title: 'Review document', page: 2, children: [
+        { title: 'Overview', page: 2, children: [{ title: 'Check placements', page: 2, children: [] }] },
+        { title: 'Complete reference', page: 3, children: [{ title: 'Follow-up', page: 5, children: [] }] }
+      ] }]);
+      assert.deepEqual(report.entries.map(entry => entry.title),
+        ['Contents', 'Review document', '2', 'Overview', '2', 'Check placements', '2', 'Complete reference', '3', 'Follow-up', '5']);
+      assert.deepEqual(report.links.map(link => link.page), [2, 2, 2, 3, 5]);
+      assert.deepEqual(report.links.map(link => link.mode), ['Fit', 'FitH', 'FitH', 'Fit', 'Fit']);
+      const [root, overview, subheading, child, grandchild] = report.links;
+      assert.ok(root.x < overview.x && overview.x === child.x && child.x < grandchild.x && grandchild.x === subheading.x);
+      assert.ok(overview.position > subheading.position);
+      assert.match(report.pages[1].text, /^Review document\s+Overview\s+Review text before the references/);
+      assert.match(report.pages[1].text, /Embedded top/);
+      assert.doesNotMatch(report.pages[1].text, /Reference page text|Embedded shadow|Reference\.pdf/);
+      assert.deepEqual(report.pages.slice(2, 4).map(page => page.size), [[612, 792], [792, 612]]);
+      assert.ok(report.pages.slice(2, 4).every(page => page.text.includes('Reference page text')));
+      assert.match(report.pages[4].text, /Follow-up text/);
+      const { textY, colors: { red, green, blue, magenta, noteInk } } = report.pages[1];
+      assert.ok([red, green, blue, magenta, noteInk].every(color => color?.count > 150),
+        JSON.stringify(report.pages[1].colors));
+      assert.ok(noteInk.bottom < red.top && red.bottom < green.top);
+      assert.ok(blue.top >= red.top && blue.bottom <= red.bottom);
+      assert.ok(magenta.top >= green.top && magenta.bottom <= green.bottom);
+      assert.ok(Math.abs(green.left - red.left - 90) < 2, JSON.stringify({ red, green }));
+      assert.ok(textY['Review text before the references.'] < red.top
+        && textY['Next steps after the references.'] > green.bottom, JSON.stringify(report.pages[1]));
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('PDF contents are optional and remember the last export setting', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 740 }, acceptDownloads: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const openPdfExport = async () => {
+        await preview.waitForFunction(() => selected && !selected._justSelected);
+        await preview.locator('.node.selected > .titlebar > .dots').click();
+        await preview.locator('#menu').getByRole('button', { name: 'Share', exact: true }).click();
+        return preview.locator('#shareMenu').getByRole('button', { name: 'PDF', exact: true });
+      };
+      const load = bodyHtml => preview.evaluate(bodyHtml => {
+        loadJsonData({ schemaVersion: 2, nodes: [{
+          id: 7590, titleHtml: 'Project notes', bodyType: 'document', bodyHtml, rolledUp: false
+        }] });
+        selectAndPan(nodes[0]);
+      }, bodyHtml);
+      const save = async button => {
+        const [download] = await Promise.all([preview.waitForEvent('download'), button.click()]);
+        return preview.evaluate(async base64 => {
+          const { PDFDocument, PDFName } = window.PDFLib;
+          const pdf = await PDFDocument.load(Uint8Array.from(atob(base64), c => c.charCodeAt(0)));
+          return { pages: pdf.getPageCount(), links: pdf.getPage(0).node.Annots()?.size() || 0,
+            bookmarks: pdf.catalog.has(PDFName.of('Outlines')) };
+        }, (await readFile(await download.path())).toString('base64'));
+      };
+      await load('<p>One unstructured note.</p>');
+      assert.deepEqual(await save(await openPdfExport()), { pages: 1, links: 0, bookmarks: false });
+      await load('<h2>Background</h2><p>Project details.</p><h3>Dates</h3><p>Planned milestones.</p>');
+      const options = preview.getByRole('dialog', { name: 'Export PDF' });
+      await (await openPdfExport()).click();
+      const checkbox = options.getByRole('checkbox', { name: 'Include table of contents' });
+      assert.equal(await checkbox.isChecked(), true);
+      await checkbox.uncheck();
+      await options.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await options.waitFor({ state: 'hidden' });
+      await (await openPdfExport()).click();
+      assert.equal(await checkbox.isChecked(), true);
+      await checkbox.uncheck();
+      assert.deepEqual(await save(options.getByRole('button', { name: 'Save PDF' })),
+        { pages: 1, links: 0, bookmarks: true });
+
+      await preview.reload();
+      await preview.waitForFunction(() => initComplete);
+      await load('<h2>Another document</h2><p>More details.</p><h3>References</h3>');
+      await (await openPdfExport()).click();
+      assert.equal(await checkbox.isChecked(), false);
+      await checkbox.check();
+      assert.deepEqual(await save(options.getByRole('button', { name: 'Save PDF' })),
+        { pages: 2, links: 3, bookmarks: true });
+
+      await preview.reload();
+      await preview.waitForFunction(() => initComplete);
+      await load('<h2>Next document</h2><p>More notes.</p>');
+      await (await openPdfExport()).click();
+      assert.equal(await checkbox.isChecked(), true);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Android stages the annotated PDF and document PDF for file sharing', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 720 } });
+    try {
+      await preview.route(MAP_URL, async route => {
+        const html = (await readFile(fileURLToPath(MAP_URL), 'utf8'))
+          .replace("location.protocol === 'file:' && location.pathname === ANDROID_ASSET", 'true')
+          .replace('location.href = `mindnote:save-image-export/${owner.id}`;', "window.exportCommand = ['save', owner.id];")
+          .replace('location.href = `mindnote:share-file/${owner.id}`;', "window.exportCommand = ['share', owner.id];");
+        await route.fulfill({ body: html, contentType: 'text/html' });
+      });
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(content => {
+        MindMap.enableNativeMapLibrary(null, null, true, true, true);
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7580, titleHtml: 'Android PDF export', rolledUp: false, bodyW: 360, bodyH: 250,
+            attachment: { name: 'Targets.pdf', mimeType: 'application/pdf', content },
+            pdfInk: { 1: '<svg class="body-ink" width="612" height="792"><line x1="40" y1="75" x2="125" y2="75" stroke="red" stroke-width="7"/></svg>' } }
+        ] });
+        select(nodes[0]); panToNodeInstant(nodes[0]);
+      }, pdfFixture([[612, 792]]).toString('base64'));
+      const read = async action => {
+        await preview.waitForFunction(expected => window.exportCommand?.[0] === expected, action);
+        return preview.evaluate(() => {
+          const metadata = MindMap.prepareNativeImageExport(window.exportCommand[1]);
+          const content = MindMap.readNativeExportChunk(0);
+          MindMap.clearNativeExport();
+          return { metadata, content };
+        });
+      };
+      await preview.getByRole('button', { name: 'Attachment actions', exact: true }).click();
+      await preview.locator('#attachmentMenu').getByRole('button', { name: 'Save attachment with annotations', exact: true }).click();
+      const saved = await read('save');
+      assert.equal(saved.metadata.mimeType, 'application/pdf');
+      assert.equal(Buffer.from(saved.content, 'base64').subarray(0, 4).toString(), '%PDF');
+      await preview.locator('.node.selected > .titlebar > .dots').click();
+      await preview.locator('#menu').getByRole('button', { name: 'Share', exact: true }).click();
+      await preview.locator('#shareMenu').getByRole('button', { name: 'PDF', exact: true }).click();
+      assert.deepEqual(await read('share'), saved);
+      assert.equal(preview.url(), MAP_URL);
+
+      await preview.evaluate(() => {
+        window.exportCommand = null;
+        loadJsonData({ schemaVersion: 2, nodes: [{
+          id: 7590, titleHtml: 'Review note', bodyType: 'document', bodyHtml: '<h2>Native PDF share</h2>', rolledUp: false
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      await preview.waitForFunction(() => selected && !selected._justSelected);
+      await preview.locator('.node.selected > .titlebar > .dots').click();
+      await preview.locator('#menu').getByRole('button', { name: 'Share', exact: true }).click();
+      await preview.locator('#shareMenu').getByRole('button', { name: 'PDF', exact: true }).click();
+      await preview.getByRole('dialog', { name: 'Export PDF' }).getByRole('button', { name: 'Share PDF', exact: true }).click();
+      const document = await read('share');
+      assert.equal(document.metadata.mimeType, 'application/pdf');
+      assert.equal(document.metadata.filename, 'Review note.pdf');
+      assert.equal(Buffer.from(document.content, 'base64').subarray(0, 4).toString(), '%PDF');
+      assert.equal(preview.url(), MAP_URL);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('annotated image node exports a composed PDF and keeps the original image intact', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 620 }, acceptDownloads: true });
     preview.setDefaultTimeout(8000);
@@ -6092,15 +7094,20 @@ async function run() {
       await preview.waitForFunction(() => initComplete);
       const original = await preview.evaluate(() => {
         const img = document.createElement('canvas');
-        img.width = 200;
-        img.height = 120;
+        img.width = 400;
+        img.height = 240;
         const ctx = img.getContext('2d');
         ctx.fillStyle = '#1b66ac';
-        ctx.fillRect(0, 0, 200, 120);
+        ctx.fillRect(0, 0, img.width, img.height);
         const bytes = img.toDataURL().split(',')[1];
         loadJsonData({ schemaVersion: 2, name: 'Image with ink', nodes: [
           { id: 7581, titleHtml: 'Diagram', rolledUp: false, bodyW: 380, bodyH: 230,
-            attachment: { name: 'Diagram.png', mimeType: 'image/png', content: bytes } }
+            attachment: { name: 'Diagram.png', mimeType: 'image/png', content: bytes } },
+          { id: 7582, parentId: 7581, titleHidden: true, pillShape: 'unframed',
+            bodyHtml: '<p><span style="color: #bd1338; font-size: 20px; font-family: serif">Image label</span></p>',
+            bodyW: 132, bodyH: 58, rolledUp: false, inBody: true, isNestedMapRoot: true,
+            background: { type: 'both', color: '#fff4a3', pattern: 'repeating-linear-gradient(0deg, transparent 0px, transparent 8px, #008000 8px, #008000 10px)' },
+            attachmentAnchor: { page: 0, x: 0.56, y: 0.6 } }
         ] });
         select(nodes[0]);
         panToNodeInstant(nodes[0]);
@@ -6135,9 +7142,9 @@ async function run() {
       const jpegStart = pdf.indexOf(Buffer.from([255, 216, 255]));
       const jpegEnd = pdf.indexOf(Buffer.from([255, 217]), jpegStart);
       assert.ok(jpegStart > 0 && jpegEnd > jpegStart, 'PDF should contain a JPEG of the image and ink');
-      const colors = await preview.evaluate(async encoded => {
+      const inkColors = (format, bytes) => preview.evaluate(async ({ format, encoded }) => {
         const image = new Image();
-        image.src = 'data:image/jpeg;base64,' + encoded;
+        image.src = 'data:image/' + format + ';base64,' + encoded;
         await image.decode();
         const canvas = document.createElement('canvas');
         canvas.width = image.naturalWidth;
@@ -6145,14 +7152,30 @@ async function run() {
         const ctx = canvas.getContext('2d');
         ctx.drawImage(image, 0, 0);
         const bytes = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-        let red = 0, blue = 0;
+        let red = 0, blue = 0, label = 0, yellow = 0, green = 0;
         for (let i = 0; i < bytes.length; i += 4) {
           if (bytes[i] > 180 && bytes[i + 1] < 75 && bytes[i + 2] < 75) red++;
           if (bytes[i + 2] > 120 && bytes[i] < 90) blue++;
+          const x = (i / 4) % canvas.width, y = Math.floor(i / 4 / canvas.width);
+          if (x > canvas.width * 0.56 && y > canvas.height * 0.6) {
+            const [r, g, b] = bytes.subarray(i, i + 3);
+            if (r > 155 && r < 230 && g < 75 && b > 28 && b < 110) label++;
+            if (r > 220 && g > 200 && b > 110 && b < 200) yellow++;
+            if (r < 185 && g > 75 && g < 190 && b < 140) green++;
+          }
         }
-        return { red, blue };
-      }, pdf.subarray(jpegStart, jpegEnd + 2).toString('base64'));
-      assert.ok(colors.red > 30 && colors.blue > 1000, JSON.stringify(colors));
+        return { red, blue, label, yellow, green };
+      }, { format, encoded: bytes.toString('base64') });
+      const colors = await inkColors('jpeg', pdf.subarray(jpegStart, jpegEnd + 2));
+      assert.ok(colors.red > 30 && colors.blue > 1000 && colors.label > 5, JSON.stringify(colors));
+      assert.ok(colors.yellow > 30 && colors.green > 10, JSON.stringify(colors));
+      await preview.getByRole('button', { name: 'Attachment actions', exact: true }).click();
+      const [annotated] = await Promise.all([preview.waitForEvent('download'),
+        preview.locator('#attachmentMenu').getByRole('button', { name: 'Save attachment with annotations', exact: true }).click()]);
+      assert.equal(annotated.suggestedFilename(), 'Diagram (annotated).png');
+      const png = await inkColors('png', await readFile(await annotated.path()));
+      assert.ok(png.red > 30 && png.blue > 1000 && png.label > 5, JSON.stringify(png));
+      assert.ok(png.yellow > 30 && png.green > 10, JSON.stringify(png));
     } finally {
       await preview.close();
     }
@@ -6651,6 +7674,61 @@ async function run() {
     }
   });
 
+  test('switching from Pen to Pointer keeps a full-screen body open and saves the ink', async () => {
+    const preview = await browser.newPage({ viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(8000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Full-screen note', nodes: [{
+          id: 7320, titleHtml: 'Full-screen note', bodyHtml: '<p>Existing note text</p>',
+          rolledUp: false, bodyW: 310, bodyH: 190
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      await preview.locator('#tbMax').tap();
+      const body = preview.locator('#maxOverlay.open > .node.maximized > .body > .body-content');
+      await body.dblclick();
+      await body.locator('.ProseMirror[contenteditable="true"]').waitFor();
+      await preview.locator('#editAnnotate').tap();
+      await preview.locator('#tbHighlighter').tap();
+      await preview.locator('#tbPen').tap();
+      const ink = preview.locator('#inkOverlay');
+      await ink.waitFor();
+      const area = await ink.boundingBox();
+      await preview.mouse.move(area.x + 60, area.y + 110);
+      await preview.mouse.down();
+      await preview.mouse.move(area.x + 160, area.y + 135, { steps: 6 });
+      await preview.mouse.up();
+      assert.equal(await preview.evaluate(() => inkOverlay.strokes.length), 1);
+
+      const pointer = preview.locator('#tbPointer');
+      await pointer.tap();
+      assert.deepEqual(await preview.evaluate(() => ({
+        fullScreen: editorSaved?.node.id ?? null,
+        pointerOwner: pointerAnnotation?.owner?.id,
+        drawing: editorAnnotating
+      })), { fullScreen: 7320, pointerOwner: 7320, drawing: false });
+      assert.equal(await pointer.getAttribute('aria-pressed'), 'true');
+      assert.equal(await ink.isVisible(), false);
+      await body.getByText('Existing note text', { exact: true }).waitFor();
+      await body.locator('svg.body-ink polyline').waitFor({ state: 'attached' });
+
+      await preview.locator('#tbPen').tap();
+      await ink.waitFor();
+      assert.deepEqual(await preview.evaluate(() => [editorSaved?.node.id, inkOverlay.strokes.length]), [7320, 1]);
+      await pointer.tap();
+      await preview.locator('#imageInkDone').tap();
+      assert.equal(await body.isVisible(), true);
+      await preview.locator('#tbBack').tap();
+      await preview.locator('#maxOverlay').waitFor({ state: 'hidden' });
+      assert.equal(await preview.evaluate(() => nodes[0].el.querySelectorAll('svg.body-ink polyline').length), 1);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('long press and annotation belong to the nested full-screen node', async () => {
     const preview = await browser.newPage({ viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true });
     preview.setDefaultTimeout(6500);
@@ -6931,6 +8009,50 @@ async function run() {
         const node = nodes.find(n => n.id === id);
         return getComputedStyle(node.el.querySelector('.canvas-viewport')).backgroundColor;
       }, id), 'rgb(227, 242, 253)');
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('selected bodies show a temporary thick frame without changing the body size', async () => {
+    const preview = await browser.newPage({ viewport: { width: 940, height: 700 }, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7918, titleHtml: 'Framed note', bodyHtml: '<p>Framed body</p>',
+            x: 275, y: 200, bodyW: 245, bodyH: 120, rolledUp: false },
+          { id: 7919, titleHidden: true, pillShape: 'unframed', bodyHtml: '<p>Borderless body</p>',
+            x: 550, y: 225, bodyW: 245, bodyH: 120, rolledUp: false }
+        ] });
+        select(null);
+        panToNodeInstant(nodes[0]);
+      });
+      const bodies = preview.locator('#content > .node > .body.open');
+      const framed = bodies.filter({ hasText: 'Framed body' });
+      const borderless = bodies.filter({ hasText: 'Borderless body' });
+      const ring = body => body.evaluate(el => {
+        const style = getComputedStyle(el, '::after');
+        return [style.content, style.borderLeftWidth, style.pointerEvents];
+      });
+      const size = body => body.evaluate(el => [el.clientWidth, el.clientHeight]);
+      const normalSize = await size(framed);
+      const borderlessSize = await size(borderless);
+      assert.equal((await ring(framed))[0], 'none');
+      assert.equal((await ring(borderless))[0], 'none');
+      await framed.getByText('Framed body', { exact: true }).tap();
+      assert.deepEqual(await ring(framed), ['""', '4px', 'none']);
+      assert.deepEqual(await size(framed), normalSize);
+      await borderless.getByText('Borderless body', { exact: true }).tap();
+      assert.equal((await ring(framed))[0], 'none');
+      assert.deepEqual(await ring(borderless), ['""', '4px', 'none']);
+      assert.deepEqual(await size(borderless), borderlessSize);
+      assert.equal(await borderless.evaluate(el => getComputedStyle(el).borderLeftColor), 'rgba(0, 0, 0, 0)');
+      await preview.locator('#content > .node > .titlebar').getByText('Framed note', { exact: true }).dblclick();
+      await preview.locator('.node.editing[data-field="title"]').waitFor();
+      assert.equal((await ring(framed))[0], 'none');
+      assert.equal((await ring(borderless))[0], 'none');
     } finally {
       await preview.close();
     }
@@ -7240,7 +8362,7 @@ async function run() {
       await bodyNode.locator(':scope > .titlebar > .dots').click();
       await preview.locator('#menu button[title="Attachment actions"]').click();
       const bodyDownload = preview.waitForEvent('download');
-      await preview.locator('#attachmentMenu').getByRole('button', { name: 'Save attachment' }).click();
+      await preview.locator('#attachmentMenu').getByRole('button', { name: 'Save attachment', exact: true }).click();
       assert.deepEqual(await readFile(await (await bodyDownload).path()), bodyBytes);
       const native = await preview.evaluate(id => {
         const metadata = MindMap.prepareNativeAttachmentEdit(id);
@@ -8071,6 +9193,7 @@ async function run() {
     });
     if (!html.includes('Root Title')) throw new Error('missing title');
     if (!html.includes('<h1>')) throw new Error('missing h1');
+    await page.getByRole('dialog', { name: 'HTML Document preview' }).getByRole('button', { name: 'Close', exact: true }).click();
   });
   test('export includes children', async () => {
     const html = await page.evaluate(() => {
@@ -8080,6 +9203,7 @@ async function run() {
     });
     if (!html.includes('Child Title')) throw new Error('missing child');
     if (!html.includes('<h2>')) throw new Error('missing h2');
+    await page.getByRole('dialog', { name: 'HTML Document preview' }).getByRole('button', { name: 'Close', exact: true }).click();
   });
   test('export skips folded', async () => {
     const html = await page.evaluate(() => {
@@ -8088,6 +9212,7 @@ async function run() {
       return expandToDocument(nodes[0]);
     });
     if (html.includes('Hidden')) throw new Error('folded not skipped');
+    await page.getByRole('dialog', { name: 'HTML Document preview' }).getByRole('button', { name: 'Close', exact: true }).click();
   });
 
   // === LaTeX Export ===

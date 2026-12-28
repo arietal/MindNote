@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.mindmap"
         minSdk = 24
         targetSdk = 34
-        versionCode = 36
-        versionName = "1.0.35"
+        versionCode = 52
+        versionName = "1.0.51"
     }
 
     buildTypes {
