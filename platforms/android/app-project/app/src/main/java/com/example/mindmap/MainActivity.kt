@@ -198,6 +198,8 @@ class MainActivity : AppCompatActivity() {
                         handleMapLibraryRequest(view)
                     } else if (command == "paste-text") {
                         readClipboardText(view)
+                    } else if (command == "paste-content") {
+                        pasteClipboardContent(view)
                     } else if (command == "save-jmm") {
                         prepareExport(view, "window.MindMap.prepareNativeJmm()")
                     } else if (command == "share-jmm") {
@@ -434,7 +436,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed || page != recoveryPage) return@runOnUiThread
                 val id = if (restored && active != null) JSONObject.quote(active) else "null"
-                view.evaluateJavascript("window.MindMap.enableNativeMapLibrary($id, $sessionArgument, true, true, true)") {
+                view.evaluateJavascript("window.MindMap.enableNativeMapLibrary($id, $sessionArgument, true, true, true, true)") {
                     if (isFinishing || isDestroyed || page != recoveryPage) return@evaluateJavascript
                     bundledPageReady = true
                     recoveryAvailable = supported
@@ -454,6 +456,26 @@ class MainActivity : AppCompatActivity() {
         }.getOrNull() else null
         val payload = text?.let(JSONObject::quote) ?: "null"
         view.evaluateJavascript("window.MindMap.finishNativeClipboardRead($payload)", null)
+    }
+
+    private fun pasteClipboardContent(view: WebView) {
+        if (importingAttachment) return
+        if (preparingExport || attachmentEdit != null || pickingJmm || importingJmm || fileCallback != null) {
+            finishAttachmentImport("Wait for the current file operation to finish")
+            return
+        }
+        val item = if (view.hasWindowFocus()) runCatching {
+            getSystemService(ClipboardManager::class.java)?.primaryClip
+                ?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+        }.getOrNull() else null
+        val uri = item?.uri?.takeIf { it.scheme == "content" }
+        if (uri != null) {
+            importingAttachment = true
+            importAttachment(uri)
+        } else {
+            val payload = item?.text?.toString()?.let(JSONObject::quote) ?: "null"
+            view.evaluateJavascript("window.MindMap.finishNativeObjectPaste($payload)", null)
+        }
     }
 
     private fun scheduleMapCheckpoint(delay: Long = RECOVERY_INTERVAL_MS) {

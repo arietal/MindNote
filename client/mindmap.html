@@ -3098,6 +3098,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #edgeStyle button { min-height: 32px; padding-inline: 12px; }
   .node.selected { z-index: 5; --node-frame-color: #fff; }
   .node.selected > .titlebar { box-shadow: 0 0 0 4px #333, 0 2px 8px rgba(0,0,0,.4); }
+  .node.selected[data-focus-part="title"] > .titlebar { outline: 2px solid #1976d2; outline-offset: -4px; }
   .node.has-bg .body.open { background-size: cover; background-position: center; }
   .node.bg-transparent .body.open { background: transparent; }
   .node.has-body > .titlebar { border-bottom-width: 8px; }
@@ -3347,15 +3348,16 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     transition: opacity 0.2s ease, border-color 0.2s ease, max-height 0.3s ease 0.1s;
   }
   /* Paint the selection frame over the body without moving the content or scrollbars. */
-  .node:is(.selected, [data-field="body"], [data-annotating]):not([data-field="title"]) > .body.open::after {
+  .node.selected > .body.open::after {
     content: '';
     position: absolute;
     inset: 0;
-    border: 4px solid #1976d2;
+    border: 4px solid #333;
     border-radius: inherit;
     z-index: 5;
     pointer-events: none;
   }
+  .node.selected[data-focus-part="body"] > .body.open::after { box-shadow: inset 0 0 0 2px #1976d2; }
   /* Board frame follows pill shape */
   .node.shape-sharp .body.open { border-radius: 0 0 4px 4px; }
   .node.shape-ellipse .body.open { border-radius: 0 0 16px 16px; }
@@ -3502,13 +3504,27 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .pdf-view-open > :not(.pdf-view) { display: none !important; }
   .node > .body.open > .body-content.pdf-scroll { overflow: auto; touch-action: pan-x pan-y; overflow-anchor: none; }
   .pdf-pages { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding-block: 4px; }
-  .pdf-view-tools { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: min(30px, 22%) minmax(0, 1fr) min(30px, 22%) min(30px, 22%); gap: 3px; align-items: center; padding: 3px 0; background: #fff; }
+  .pdf-view-tools { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: min(30px, 20%) minmax(0, 1fr) repeat(3, min(30px, 20%)); gap: 3px; align-items: center; padding: 3px 0; background: #fff; }
   .pdf-view-tools button { min-height: 30px; min-width: 0; padding: 0; }
   .pdf-view-tools span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
   .pdf-view-status:empty { display: none; }
   .pdf-page { position: relative; isolation: isolate; overflow: hidden; width: calc(min(100%, 900px) * var(--attachment-zoom, 1)); margin: 0 auto; background: #fff; }
   .pdf-page-image, .pdf-page > .body-ink { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .pdf-page.pdf-inking > .body-ink { display: none !important; }
+  .pdf-page.pdf-inking > .body-ink[data-active-ink-layer] { display: none !important; }
+  .pdf-layers { width: min(360px, calc(100vw - 32px)); max-height: 85vh; overflow: auto; border: 1px solid #bcc4cd;
+    border-radius: 10px; padding: 16px; color: #23282f; background: #f6f8fa; }
+  .pdf-layers h2 { margin: 0 0 12px; font-size: 18px; }
+  .pdf-layer-row { display: grid; grid-template-columns: 1fr auto; margin-block: 4px; gap: 4px; }
+  .pdf-layers button, .pdf-layers input, .pdf-layers select { min-height: 36px; box-sizing: border-box; font: inherit; }
+  .pdf-layers button { border: 1px solid #b8c1cb; border-radius: 5px; background: white; color: inherit; }
+  .pdf-layer-row button:first-child { display: flex; gap: 8px; align-items: center; text-align: left; padding: 5px; }
+  .pdf-layer-row button[aria-pressed="true"]:first-child { border-color: #1976d2; background: #e8f2ff; }
+  .pdf-layer-row small { display: block; color: #4a5767; }
+  .pdf-layer-thumb { flex: none; width: 36px; height: 36px; overflow: hidden; display: grid; place-items: center;
+    background: white; border: 1px solid #c9d1da; }
+  .pdf-layer-thumb svg { position: static !important; width: 100%; height: 100%; }
+  .pdf-layers form, .pdf-layers footer { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .pdf-layers input, .pdf-layers select { max-width: 100%; }
   .image-page > img { display: block; width: 100%; height: auto; }
   .image-page, .pdf-page { -webkit-touch-callout: none; user-select: none; }
   .body-canvas > .node[data-attachment-positioned] { transition-property: opacity, width; }
@@ -3717,6 +3733,13 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
 
   .main-bar { position: fixed; top: 0; left: 0; right: 0; height: 40px; display: flex; align-items: center; gap: 2px; padding: 0 8px; background: #fff; border-bottom: 1px solid #ddd; z-index: 1001; overflow-x: auto; }
   .main-bar button { width: 32px; height: 32px; border: none; background: transparent; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .main-bar button[hidden] { display: none; }
+  .menu-action .menu-shortcut { margin-inline-start: auto; opacity: .75; font-size: .85em; }
+  .menu-action .submenu-arrow { width: 12px; height: 12px; margin-inline-start: auto; flex-shrink: 0; }
+  #noteActionStatus { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    max-width: calc(100vw - 48px); padding: 8px 12px; color: #fff; background: #333;
+    border-radius: 6px; z-index: 1100; pointer-events: none; font-size: 13px; }
+  #noteActionStatus:empty { display: none; }
   .main-bar button:hover { background: #eee; }
   .main-bar button.active { background: #4CAF50; }
   .main-bar button.active svg { stroke: #fff; }
@@ -3746,6 +3769,14 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   }
   .ann-bar .ink-select-tool svg { width: 18px; height: 18px; }
   .ann-bar .ink-select-tool.active { background: #1766c2; color: #fff; }
+  :is(.ann-bar, .edit-bar, .main-bar) button.toolbar-disclosure { position: relative; }
+  .toolbar-disclosure::after {
+    content: ''; position: absolute; right: 3px; bottom: 3px; width: 4px; height: 4px;
+    border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: rotate(45deg);
+    pointer-events: none;
+  }
+  #penContainer .seg[aria-label="Style"] { flex-wrap: wrap; }
+  #penContainer .seg[aria-label="Style"] button { width: auto; padding-inline: 6px; gap: 4px; }
   #breadcrumbBar { position: fixed; top: 77px; left: 0; right: 0; min-height: 28px; background: #fff; border-bottom: 1px solid #ddd; display: none; align-items: center; padding: 0 8px; gap: 4px; z-index: 190; font-size: 13px; overflow-x: auto; }
   #breadcrumbBar button { flex-shrink: 0; background: none; border: none; cursor: pointer; color: #1976d2; padding: 2px 4px; font-size: 13px; white-space: nowrap; }
   .sep { width: 1px; height: 20px; background: #ccc; margin: 0 6px; flex-shrink: 0; }
@@ -3827,6 +3858,9 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   <button id="tbBack" title="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
   <span id="tbDocName" class="doc-name">Demo</span>
   <div style="flex:1"></div>
+  <button id="tbBodyEdit" title="Edit body" aria-label="Edit body" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM13 7l4 4"/></svg></button>
+  <button id="tbBodyMenu" title="Body actions" aria-label="Body actions" aria-haspopup="true" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h1m7 0h1m7 0h1" stroke-width="3" stroke-linecap="round"/></svg></button>
+  <button id="tbBodyView" title="Read-only view" aria-label="Read-only view" aria-pressed="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/></svg></button>
   <button id="tbDone" title="Done" style="display:none"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></button>
   <button id="tbMax" title="Maximize" style="display:none"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9V4h5M4 4l6 6M20 9V4h-5M20 4l-6 6M4 15v5h5M4 20l6-6M20 15v5h-5M20 20l-6-6"/></svg></button>
   <button id="tbUndo" title="Undo"><svg viewBox="0 0 24 24"><path d="M9 7H5v4M5 11a7 7 0 1 0 2-5L5 8"/></svg></button>
@@ -3834,6 +3868,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   <button id="tbMinimap" title="Minimap"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2" fill="none"/><circle cx="7" cy="10" r="2" fill="currentColor"/><circle cx="14" cy="8" r="1.5" fill="currentColor"/><circle cx="17" cy="14" r="1.5" fill="currentColor"/><path d="M9 10l4-1.5M15.5 9l1 4" stroke-width="1"/></svg></button>
   <button id="tbCanvasBg" title="Canvas background"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg></button>
 </div>
+<div id="noteActionStatus" role="status"></div>
 <div id="annBar" class="ann-bar">
   <button id="annText" title="Text"><svg viewBox="0 0 24 24" width="18" height="18"><text x="6" y="18" font-size="16" font-weight="600" fill="currentColor" stroke="none">T</text></svg></button>
   <button id="annPen" class="active" title="Annotate"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4z"/></svg></button>
@@ -3843,8 +3878,6 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   <button id="tbHighlighter" title="Highlighter"><svg viewBox="0 0 24 24"><path d="M9 11l-6 6v3h9l3-3"/><path d="M22 12l-4.6 4.6a2 2 0 01-2.8 0l-5.2-5.2a2 2 0 010-2.8L14 4"/></svg></button>
   <button id="tbEraser" title="Eraser"><svg viewBox="0 0 24 24"><path d="M20 20H7L3 16l9-9 8 8-4 4z"/><path d="M6.5 13.5l4 4"/></svg></button>
   <button id="tbSelect" class="ink-select-tool" title="Rectangle Select" aria-label="Rectangle Select" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5H4v5m11-5h5v5m0 4v5h-5m-6 0H4v-5" stroke-linejoin="round"/><path d="M11 5h2m7 6v2m-7 6h-2m-7-6v-2" stroke-linecap="round"/></svg><span>Rectangle</span></button>
-  <button id="tbLasso" class="ink-select-tool" title="Lasso Select" aria-label="Lasso Select" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 15c-4 0-6-3-4-7 2-4 9-7 14-3 4 3 3 8-1 10-3 2-7 2-9 0zm0 0c-4 0-5 5-1 5 2 0 3-2 5-2" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Lasso</span></button>
-  <button id="tbBrushSelect" class="ink-select-tool" title="Brush Select" aria-label="Brush Select" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17l3-3m0 0 8-10 3 3-10 8zM3 21c0-2 1-4 3-4s3 2 1 3c-1 1-3 1-4 1z" stroke-linejoin="round"/></svg><span>Brush</span></button>
   <button id="tbInkActions" title="Selected ink" aria-label="Selected ink" hidden><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="white"/><circle cx="16" cy="12" r="2" fill="white"/><circle cx="10" cy="17" r="2" fill="white"/></svg></button>
   <div class="sep"></div>
   <button id="tbShapes" title="Shapes" aria-label="Shapes" aria-haspopup="true"><svg viewBox="0 0 24 24"><path d="M7 2l5 8H2zM3 14h8v8H3z"/><circle cx="17.5" cy="16.5" r="4"/></svg></button>
@@ -5034,12 +5067,19 @@ let jmmLayoutTimer = null;
 const JMM_LAYOUT_PREFIX = 'mindnote-layout-v1:';
 const jmmLayoutCache = new Map();
 const JMM_LAYOUT_KEYS = ['x', 'y', 'side', 'folded', 'rolledUp', 'boardW', 'boardH', 'bodyW',
-  'bodyH', 'pillW', 'layoutMode', 'currentPage', '_manualSize', 'innerPanX', 'innerPanY', 'innerZoom', 'pdfPreview', 'imageScroll'];
+  'bodyH', 'pillW', 'layoutMode', 'currentPage', '_manualSize', 'innerPanX', 'innerPanY', 'innerZoom', 'pdfPreview', 'imageScroll',
+  'noteScroll', 'bodyMode', 'bodyTool'];
+const NOTE_DRAWING_TOOLS = ['pen', 'highlighter', 'eraser', 'select', 'lasso', 'brush-select', 'fill',
+  'rect', 'circle', 'ellipse', 'triangle', 'diamond', 'line', 'arrow'];
 let multi = new Set();
 function syncMulti() {
   selectedCloud = null;
-  nodes.forEach(nd => nd.el.classList.toggle('selected', multi.has(nd)));
-  selected = multi.size ? [...multi][multi.size - 1] : null;
+  const active = multi.size ? [...multi][multi.size - 1] : null;
+  for (const node of nodes) {
+    node.el.classList.toggle('selected', multi.has(node));
+    if (node !== active) delete node.el.dataset.focusPart;
+  }
+  selected = active;
   updateCloudSelection();
   applyDepthColors();
   updateNodeButtons();
@@ -5341,7 +5381,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   }, event => !pinch && !resizing && !event.touches?.length);
   dots.onclick = (e) => {
     e.stopPropagation();
-    if (selected !== n || n._justSelected) { select(n); return; }
+    if (selected !== n) select(n);
     showNodeMenu(n, dots);
   };
   chk.onclick = (e) => {
@@ -5361,52 +5401,17 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     drawEdges();
     setTimeout(() => drawEdges(), 300);
   };
-  title.ondblclick = (e) => {
-    e.stopPropagation();
-    openTiptapEditor(n, 'title');
-  };
-  titlebar.ondblclick = (e) => {
-    if (e.target.classList.contains('rollup') || e.target.classList.contains('dots') || e.target.classList.contains('chk')) return;
-    e.stopPropagation();
-    openTiptapEditor(n, 'title');
-  };
-  body.addEventListener('dblclick', (e) => {
-    window._dblDebug = { target: e.target.className, node: n.text };
-    if (n.bodyType === 'canvas' || e.target.classList.contains('resize') || e.target.closest('.note-attachment-chip')) return;
-    // If double-click landed on an existing nested map node, edit that node instead of creating another
-    const nested = e.target.closest('.node');
-    if (nested && nested !== n.el && nested.closest('.body-canvas')) {
-      // The label's body or compact preview handles its own double-click.
-      if (nested.classList.contains('text-label')) return;
-      const nestedNode = nodes.find(nd => nd.el === nested);
-      if (nestedNode) {
-        e.stopPropagation();
-        e.preventDefault();
-        select(nestedNode);
-        openTiptapEditor(nestedNode, 'title');
-        return;
-      }
-    }
-    if (MindMap.isAttachmentInkNode(n)) {
-      if (e.target.closest('button, a, .pdf-view-tools, .image-view-tools')) return;
-      e.stopPropagation();
-      e.preventDefault();
-      openAttachmentAnnotation(n);
-      return;
-    }
+  el.addEventListener('dblclick', e => {
+    if (e.target.closest('.node') !== el || e.target.closest(NOTE_GESTURE_CONTROLS)) return;
+    const field = titlebar.contains(e.target) ? 'title' : 'body';
+    if (editingNode === n && editingField === field && tiptapEditor) return;
     e.stopPropagation();
     e.preventDefault();
-    // First double-click: enter Edit mode
-    if (editingNode !== n || editingField !== 'body') {
-      if (n.rolledUp) setRolled(false);
-      openTiptapEditor(n, 'body');
-      return;
-    }
-    // Double-click only enters edit mode or edits an existing nested node.
-    // Adding a nested map is done from the edit toolbar plus menu.
-  }, true);
+    editNotePart(n, field);
+  });
   function startResize(e) {
     if (e.button !== 0 || resizing || pinch || ptrs.size > 1 || el.classList.contains('maximized')) return;
+    if (isReadingNote(n)) return;
     const handle = e.currentTarget;
     const pillOnly = handle === pillResize;
     e.stopPropagation();
@@ -5599,6 +5604,8 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     if (ptrs.size > 1 || gesture === 'pinch' || resizing) return;
     e.stopPropagation();
     e.preventDefault();
+    const part = titlebar.contains(e.target) ? 'title' : 'body';
+    const canMove = !isReadingNote(n);
     const startX = e.clientX, startY = e.clientY;
     const stopWaiting = () => {
       clearTimeout(timer);
@@ -5608,7 +5615,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     };
     const timer = setTimeout(() => {
       stopWaiting();
-      if (editingNode || resizing || ptrs.size > 1 || gesture !== 'idle') return;
+      if (!canMove || editingNode || resizing || ptrs.size > 1 || gesture !== 'idle') return;
       const reparent = n !== nodes[0];
       if (reparent) el.style.outline = '2px dashed #FFEB3B';
       gesture = 'nodeDrag';
@@ -5622,15 +5629,17 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       if (ev.pointerId !== e.pointerId) return;
       if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 12) {
         stopWaiting();
-        gesture = 'nodeDrag';
-        startDrag(n, e, false, ev);
+        if (canMove) {
+          gesture = 'nodeDrag';
+          startDrag(n, e, false, ev);
+        }
       }
     };
     const onUp = (ev) => {
       if (ev.pointerId !== e.pointerId) return;
       stopWaiting();
       if (multi.size > 1) toggleMulti(n);
-      else select(n);
+      else tapNotePart(n, part, e, ev);
     };
     const onCancel = (ev) => { if (ev.pointerId === e.pointerId) stopWaiting(); };
     document.addEventListener('pointermove', onMove);
@@ -5642,11 +5651,6 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   const bodyFrameGrip = body.querySelector(':scope > .body-frame-grip');
   bodyFrameGrip.onpointerdown = pressNodeFrame;
   bodyFrameGrip.onclick = e => e.stopPropagation();
-  compactNote.ondblclick = (event) => {
-    event.stopPropagation();
-    n.setRolled(false, { animate: false });
-    openTiptapEditor(n, 'body');
-  };
   let redirectedTouch = null;
   const pressNodeBody = (e, target, redirectTouch = false) => {
     if (crossEdgeSource) return;
@@ -5683,10 +5687,8 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       document.removeEventListener('pointerup', finish);
       document.removeEventListener('pointercancel', finish);
       if (!moved && ev.type === 'pointerup') {
-        clearAllFocus();
-        setFocus(n, true);
         if (multi.size > 1) toggleMulti(n);
-        else select(n);
+        else tapNotePart(n, 'body', e, ev, target);
       }
     };
     document.addEventListener('pointermove', onMove);
@@ -5703,6 +5705,14 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   body.addEventListener('touchstart', e => {
     if (redirectedTouch !== null && e.touches.length === 1) e.preventDefault();
   }, { capture: true, passive: false });
+  body.addEventListener('scroll', event => {
+    const scroller = event.target;
+    if (!hasTextBody(n) || n.rolledUp
+        || (scroller !== bodyContent && scroller !== bodyContent.querySelector(':scope > .live-preview'))) return;
+    if (scroller.scrollHeight <= scroller.clientHeight && scroller.scrollWidth <= scroller.clientWidth) return;
+    n.noteScroll = [scroller.scrollLeft, scroller.scrollTop];
+    queueJmmLayoutSave();
+  }, { capture: true, passive: true });
   n.el = el;
   content.appendChild(el);
   n.updatePillWidth(false);
@@ -5724,6 +5734,7 @@ function updateNodeAppearance(n) {
   n.el.classList.toggle('title-hidden', !!n.titleHidden);
   n.el.classList.toggle('text-label', !!n.titleHidden && hasTextBody(n));
   n.el.classList.toggle('frame-shadow', !!n.frameShadow);
+  n.el.toggleAttribute('data-read-only', n.bodyMode === 'view');
   if (n.titleHidden && n.rolledUp) {
     const preview = n.el.querySelector(':scope > .compact-note > span');
     preview.textContent = noteText(n.bodyHtml).replace(/\s+/g, ' ').trim() || n.text || 'Empty note';
@@ -5919,6 +5930,76 @@ function clearAllFocus() {
     }
   });
 }
+const NOTE_GESTURE_CONTROLS = 'button, a, input, select, textarea, .rollup, .dots, .chk, .fold, .resize, .note-attachment-chip, .pdf-view-tools, .image-view-tools, .content-element, [data-edge-key]';
+let lastNoteTouchTap = null;
+
+function isReadingNote(node) {
+  for (let view = node; view; view = view._inBody ? layoutRootFor(view)?.parent : null) {
+    if (view.bodyMode === 'view') return true;
+  }
+  return false;
+}
+
+function rememberBodyTool(node, mode, tool) {
+  if (!node || isReadingNote(node)) return;
+  node.bodyMode = mode;
+  if (tool) node.bodyTool = tool;
+  markMapDirty();
+}
+
+function tapNotePart(node, part, down, up, target = down.target) {
+  select(node, { part });
+  if (down.pointerType !== 'touch' || target.closest(NOTE_GESTURE_CONTROLS)) return;
+  const previous = lastNoteTouchTap;
+  lastNoteTouchTap = null;
+  if (up.timeStamp - down.timeStamp > 320) return;
+  if (previous?.node === node && previous.part === part && up.timeStamp - previous.time < 350
+      && Math.hypot(up.clientX - previous.x, up.clientY - previous.y) < 24) {
+    editNotePart(node, part);
+    return;
+  }
+  lastNoteTouchTap = { node, part, time: up.timeStamp, x: up.clientX, y: up.clientY };
+}
+
+async function editNotePart(node, part) {
+  if (isReadingNote(node)) return;
+  if (editingNode === node && editingField === part && (tiptapEditor || bodyAnnotationNode)) return;
+  if (part === 'title') {
+    openTiptapEditor(node, part);
+    return;
+  }
+  if (node.rolledUp) node.setRolled(false, { animate: false });
+  select(node, { part });
+  if (MindMap.isAttachmentInkNode(node)) {
+    await openAttachmentAnnotation(node);
+  } else if (node.bodyType === 'canvas' || (hasTextBody(node) && node.bodyMode === 'draw')) {
+    if (editingNode) closeTiptapEditor({ reflow: false, keepFullScreen: true });
+    if (pointerAnnotation?.owner !== node) setPointerAnnotation({ owner: node, body: true });
+  } else {
+    openTiptapEditor(node, part);
+  }
+  if (pointerAnnotation?.owner === node && node.bodyMode === 'draw') {
+    MindMap.selectDrawingTool(node.bodyTool || 'pen');
+  }
+}
+
+wireToolbarButton(document.getElementById('tbBodyEdit'), () => {
+  if (selected) editNotePart(selected, 'body');
+});
+wireToolbarButton(document.getElementById('tbBodyMenu'), event => {
+  if (selected) showBodyActions(selected, event.currentTarget);
+});
+wireToolbarButton(document.getElementById('tbBodyView'), () => {
+  const node = selected;
+  if (!node) return;
+  if (editingNode) closeTiptapEditor({ reflow: false, keepFullScreen: true });
+  if (pointerAnnotation) setPointerAnnotation(null);
+  node.bodyMode = node.bodyMode === 'view' ? 'pointer' : 'view';
+  updateNodeAppearance(node);
+  markMapDirty();
+  MindMap.saveLibraryEdit?.();
+  updateAdaptiveToolbar();
+});
 function handleBoardClick(n, e) {
   if (e.target.closest('.content-element')) return;
   if (e.target.closest('.titlebar')) return;
@@ -5937,12 +6018,20 @@ function handleBoardDblClick(n, e) {
   select(n);
   if (typeof openTiptapEditor === 'function') openTiptapEditor(n, 'body');
 }
-function select(n, { cloud = null } = {}) {
+function select(n, { cloud = null, part = null } = {}) {
   const prev = selected;
   multi.clear();
   if (n) multi.add(n);
-  if (selected && selected.el) selected.el.classList.remove('selected');
+  if (prev && prev !== n) {
+    prev.el.classList.remove('selected');
+    delete prev.el.dataset.focusPart;
+    setFocus(prev, false);
+  }
   selected = n;
+  if (n) {
+    n.el.dataset.focusPart = part || n.el.dataset.focusPart || (n.titleHidden && !n.rolledUp ? 'body' : 'title');
+    setFocus(n, n.el.dataset.focusPart === 'body');
+  }
   selectedCloud = cloud;
   nodes.forEach(nd => { if (nd.el) nd.el.classList.toggle('selected', multi.has(nd)); });
   updateCloudSelection();
@@ -6191,7 +6280,7 @@ function showTypeMenu(anchor, onPick, floating = false, actions = []) {
   closeTypeMenu();
   typeMenu = document.createElement('div');
   typeMenu.className = 'type-menu action-menu';
-  typeMenu.style.cssText = 'position:fixed;background:#2A2A2A;border:1px solid #555;border-radius:8px;padding:6px;z-index:1010;display:flex;flex-direction:column;gap:4px;overflow:auto;box-sizing:border-box;';
+  typeMenu.style.cssText = 'position:fixed;background:#2A2A2A;border:1px solid #555;border-radius:8px;padding:6px;z-index:1030;display:flex;flex-direction:column;gap:4px;overflow:auto;box-sizing:border-box;';
   const nodeTypes = onPick ? [
     { t: 'normal', label: 'Node', icon: MENU_ICONS.node },
     { t: 'canvas', label: 'Canvas', icon: MENU_ICONS.canvas },
@@ -6226,17 +6315,22 @@ function showTypeMenu(anchor, onPick, floating = false, actions = []) {
     typeMenu.style.top = Math.max(minTop, Math.min(maxTop, parseFloat(typeMenu.style.top))) + 'px';
   }
 }
+function createBranchNote(node, placement, type) {
+  if (type === 'attachment' || type === 'image') {
+    MindMap.pickAttachment(node, type === 'image' ? 'image/*' : '', { placement });
+  } else if (placement === 'sibling') {
+    addSiblingOfType(type, node);
+  } else {
+    addChildOfType(type, node);
+  }
+}
 ['btnAddChild', 'btnAddSibling'].forEach(id => {
   const btn = document.getElementById(id);
   let timer = null, menuShown = false;
   const openTypeMenu = () => {
     const node = selected;
     const placement = id === 'btnAddSibling' ? 'sibling' : 'child';
-    showTypeMenu(btn, type => {
-      if (type === 'attachment' || type === 'image') MindMap.pickAttachment(node, type === 'image' ? 'image/*' : '', { placement });
-      else if (placement === 'sibling') addSiblingOfType(type, node);
-      else addChildOfType(type, node);
-    });
+    showTypeMenu(btn, type => createBranchNote(node, placement, type));
   };
   btn.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
@@ -6268,7 +6362,7 @@ function isMapSurface(target) {
   return target === canvas || target === content || target === edgesSvg || target.matches('#clouds > path[data-cloud-node]');
 }
 function floatingCreationTarget(event) {
-  if (mode !== 'select' || editorAnnotating || resizing || linkPick || crossEdgeSource) return null;
+  if (mode !== 'select' || editorAnnotating || resizing || crossEdgeSource) return null;
   const point = { x: event.clientX, y: event.clientY };
   if (isMapSurface(event.target)) {
     if (editorMaximized || !nodes[0]) return null;
@@ -6277,14 +6371,15 @@ function floatingCreationTarget(event) {
   }
   const frame = event.target.closest('.canvas-viewport');
   const node = frame && nodes.find(n => n.el === frame.parentElement);
-  if (node && !node.rolledUp && event.target.closest('.node') === node.el && !event.target.closest('.resize, button, a, [data-edge-key]')) {
+  if (node && !node.rolledUp && !isReadingNote(node) && event.target.closest('.node') === node.el
+      && !event.target.closest('.resize, button, a, [data-edge-key]')) {
     return spotInBody(node, point);
   }
   if (event.target.closest('button, a, .resize, .content-element, .note-attachment-chip, td, th, [data-edge-key]')) return null;
   const host = event.target.closest('.body-content');
   const item = event.target.closest('.node');
   const media = host?.parentElement?.parentElement === item && nodes.find(n => n.el === item);
-  if (media && !media.rolledUp && MindMap.isAttachmentInkNode(media)
+  if (media && !media.rolledUp && !isReadingNote(media) && MindMap.isAttachmentInkNode(media)
       && !event.target.closest('.pdf-view-tools, .image-view-tools')) {
     return spotInBody(media, point);
   }
@@ -6292,7 +6387,7 @@ function floatingCreationTarget(event) {
   const editor = tiptapEditor;
   const inEditor = editingNode && editingField === 'body' && editor?.element.contains(event.target);
   const owner = inEditor ? editingNode : editorSaved?.node;
-  if (!inEditor && (editor || !hasTextBody(owner) || event.target.closest('.node') !== owner.el)) return null;
+  if (!inEditor && (editor || !hasTextBody(owner) || isReadingNote(owner) || event.target.closest('.node') !== owner.el)) return null;
   const body = owner.el.querySelector(':scope > .body');
   if (!body.contains(event.target)) return null;
   const textHost = body.querySelector(':scope > .body-content');
@@ -6384,10 +6479,17 @@ function editorMenuRange(editor, { x, y }, selectWord) {
 }
 
 function pressMenuTarget(event, selectWord = false) {
-  const spot = floatingCreationTarget(event);
+  let spot = floatingCreationTarget(event);
   const editor = mode === 'select' && !editorAnnotating && !resizing &&
     !event.target.closest('button, .row-grip, .col-grip, .resize, .note-attachment-chip') &&
     tiptapEditor?.element.contains(event.target) ? tiptapEditor : null;
+  if (!spot && !editor && !editorAnnotating && MindMap.readCopiedReference() && !event.target.closest(NOTE_GESTURE_CONTROLS)) {
+    const element = event.target.closest('.node');
+    const note = nodes.find(node => node.el === element);
+    if (note && !note.rolledUp && !isReadingNote(note) && event.target.closest('.body')?.parentElement === element) {
+      spot = spotInBody(note, { x: event.clientX, y: event.clientY });
+    }
+  }
   if (!spot && !editor) return null;
   const point = { x: event.clientX, y: event.clientY };
   return { point, spot, editor, range: editor && editorMenuRange(editor, point, selectWord) };
@@ -6419,18 +6521,26 @@ async function pasteEditorText(editor, range) {
   }
 }
 
-function showPressMenu(target) {
+function showPressMenu(target, popupAnchor = null) {
   const { point, spot, editor, range } = target;
   const previous = typeMenu?.pressTarget;
   if (previous && previous.spot?.owner === spot?.owner && previous.editor === editor &&
     previous.range?.collapsed === range?.collapsed &&
     Math.hypot(previous.point.x - point.x, previous.point.y - point.y) < 8) return;
   if (panStart) endPanMode();
-  const anchor = { getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0) };
+  const anchor = popupAnchor || { getBoundingClientRect: () => new DOMRect(point.x, point.y, 0, 0) };
   const actions = [];
   if (spot && !spot.owner) actions.push({ label: 'Center map', icon: MENU_ICONS.centerMap, action: centerMap });
   if (spot?.attachmentAnchor && pointerAnnotation?.owner === spot.owner && readInkClipboard()) {
     actions.push({ label: 'Paste ink', icon: MENU_ICONS.paste, action: () => pasteInkWhilePointing(spot) });
+  }
+  const bodyTarget = spot?.owner || (editor && editingField === 'body' ? editingNode : null);
+  if (bodyTarget) {
+    actions.push(...referencePasteActions(bodyTarget, spot?.point || point).map(({ label, run }) => ({
+      label, icon: MENU_ICONS.paste, action: run
+    })));
+    if (!editor) actions.push({ label: 'Paste from clipboard', icon: MENU_ICONS.paste,
+      action: () => MindMap.pasteContent(bodyTarget, spot) });
   }
   if (editor) {
     if (!range.collapsed) editor.focusSelection(range);
@@ -6446,6 +6556,16 @@ function showPressMenu(target) {
     else createFloatingAt(spot, type);
   } : null, true, actions);
   typeMenu.pressTarget = target;
+}
+
+function visibleBodySpot(node) {
+  const rect = node.el.querySelector(':scope > .body > .body-content').getBoundingClientRect();
+  return spotInBody(node, { x: rect.left + rect.width * .2, y: rect.top + rect.height * .6 });
+}
+
+function showBodyActions(node, anchor) {
+  const spot = visibleBodySpot(node);
+  showPressMenu({ point: spot.point, spot, editor: null }, anchor);
 }
 
 let creationHold = null;
@@ -6487,7 +6607,7 @@ document.addEventListener('contextmenu', event => {
     return;
   }
   if (event.button !== 2 || event.pointerType === 'touch' || mode !== 'select'
-      || editorAnnotating || resizing || linkPick || crossEdgeSource) return;
+      || editorAnnotating || resizing || crossEdgeSource) return;
   const label = event.target.closest('.node');
   if (!label?.matches('.text-label:not(.editing)')) return;
   const node = nodes.find(item => item.el === label);
@@ -6579,6 +6699,19 @@ function menuAction(label, icon, active = false) {
   button.appendChild(caption);
   return button;
 }
+function nodeSubmenuButton(label, icon, shortcut) {
+  const button = menuAction(label, icon);
+  if (shortcut) {
+    const hint = document.createElement('kbd');
+    hint.className = 'menu-shortcut';
+    hint.textContent = shortcut;
+    button.append(hint);
+    button.setAttribute('aria-keyshortcuts', shortcut);
+  }
+  button.insertAdjacentHTML('beforeend', '<svg class="submenu-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>');
+  button.setAttribute('aria-haspopup', 'true');
+  return button;
+}
 function iconBtn(svg, title, on) {
   const b = document.createElement('button');
   b.innerHTML = svg;
@@ -6668,10 +6801,42 @@ function showNodeMenu(n, anchor) {
   menu.classList.add('action-menu');
   const gearBtn = menuAction('Node properties', MENU_ICONS.settings);
   gearBtn.onclick = () => { hideMenu(); showNodeSettings(n); };
-  if (n.titleHidden) {
+  if (n.titleHidden && !isReadingNote(n)) {
     const rename = menuAction('Edit title', MENU_ICONS.title);
     rename.onclick = () => { hideMenu(); openTiptapEditor(n, 'title'); };
     menu.appendChild(rename);
+  }
+  const create = nodeSubmenuButton('Create', '<path d="M12 4v16M4 12h16"/>');
+  create.onclick = () => showNodeCreationMenu(n, create);
+  menu.append(create);
+  const copy = nodeSubmenuButton('Copy reference', MENU_ICONS.copyLink);
+  copy.onclick = () => {
+    const submenu = document.createElement('div');
+    submenu.className = 'menu open action-menu';
+    const kinds = n._isShadow ? ['link'] : ['link', 'shadow'];
+    for (const kind of kinds) {
+      const choice = menuAction(kind === 'shadow' ? 'Copy shadow reference' : 'Copy node link',
+        kind === 'shadow' ? MENU_ICONS.shadow : MENU_ICONS.crossRef);
+      choice.onclick = () => {
+        MindMap.copyNodeReference(n, kind);
+        hideMenu();
+        announceNoteAction(kind === 'shadow' ? 'Shadow reference copied. Choose Paste at the destination.'
+          : 'Node link copied. Choose Paste at the destination.');
+      };
+      submenu.append(choice);
+    }
+    showNodeSubmenu(submenu, copy);
+  };
+  menu.append(copy);
+  for (const { label, run } of referencePasteActions(n)) {
+    const paste = menuAction(label, MENU_ICONS.paste);
+    paste.onclick = () => { hideMenu(); run(); };
+    menu.append(paste);
+  }
+  if (!isReadingNote(n)) {
+    const pasteContent = menuAction('Paste from clipboard', MENU_ICONS.paste);
+    pasteContent.onclick = () => { hideMenu(); MindMap.pasteContent(n); };
+    menu.append(pasteContent);
   }
   // Add content element button
   const addCeBtn = menuAction('Add content block', MENU_ICONS.block);
@@ -6784,6 +6949,29 @@ function showNodeMenu(n, anchor) {
   }
   placeMenu(menu, anchor);
 }
+function showNodeCreationMenu(node, anchor) {
+  const menu = document.createElement('div');
+  menu.className = 'menu open action-menu';
+  const choices = [
+    ['child', 'Create child', '<path d="M12 4v16M4 12h16"/>', 'Tab'],
+    ['sibling', 'Create sibling', '<path d="M12 3v18M4 7l16 10M4 17 20 7"/>', 'Enter']
+  ];
+  for (const [placement, label, icon, shortcut] of choices) {
+    if (placement === 'sibling' && (!node.parent || node.isNestedMapRoot || (node._isShadow && !node.parent._isShadow))) continue;
+    const choice = nodeSubmenuButton(label, icon, shortcut);
+    choice.onclick = () => showTypeMenu(choice, type => {
+      hideMenu();
+      createBranchNote(node, placement, type);
+    });
+    menu.append(choice);
+  }
+  if (!node.rolledUp && !isReadingNote(node)) {
+    const floating = nodeSubmenuButton('Add floating note', MENU_ICONS.floating);
+    floating.onclick = () => showBodyActions(node, floating);
+    menu.append(floating);
+  }
+  showNodeSubmenu(menu, anchor);
+}
 function showShareMenu(n, anchor) {
   let sub = document.getElementById('shareMenu');
   if (sub) { sub.remove(); return; }
@@ -6798,9 +6986,7 @@ function showShareMenu(n, anchor) {
     { icon: MENU_ICONS.markdown, label: 'Markdown', fn: () => expandToMarkdown(n) },
     { icon: MENU_ICONS.latex, label: 'LaTeX', fn: () => expandToLatex(n) },
     { icon: MENU_ICONS.tree, label: 'Tree', fn: () => expandToTree(n) },
-    { icon: MENU_ICONS.shadow, label: 'Link as shadow', fn: () => startLinkPick(n, 'shadow') },
-    { icon: MENU_ICONS.crossRef, label: 'Link as cross-ref', fn: () => startLinkPick(n, 'cross') },
-    { icon: MENU_ICONS.copyLink, label: 'Copy link', fn: () => { const url = encodeJmmUrl(n); navigator.clipboard.writeText(url).catch(()=>{}); } }
+    { icon: MENU_ICONS.copyLink, label: 'Copy map URL', fn: () => { const url = encodeJmmUrl(n); navigator.clipboard.writeText(url).catch(()=>{}); } }
   ];
   items.forEach(it => {
     const row = menuAction(it.label, it.icon);
@@ -7605,8 +7791,8 @@ function setLayoutMode(n, mode) {
 function getToolbarContext() {
   if (mode === 'annotate' || editorAnnotating) return 'annotation';
   if (pointerAnnotation) return tiptapEditor ? 'text' : 'annotation';
-  if (selected?.el?.classList.contains('editing')) return 'text';
-  if (editorMaximized || (selected && (selected.focused || !selected.rolledUp))) return 'board';
+  if (tiptapEditor) return 'text';
+  if (selected?.el.dataset.focusPart === 'body' && (!selected.rolledUp || selected === editorSaved?.node)) return 'body';
   return selected ? 'node' : 'none';
 }
 function updateAdaptiveToolbar() {
@@ -7617,6 +7803,18 @@ function updateAdaptiveToolbar() {
   const ctx = getToolbarContext();
   const editBar = document.getElementById('editBar');
   const annBar = document.getElementById('annBar');
+  const bodyEdit = document.getElementById('tbBodyEdit');
+  const reading = isReadingNote(selected);
+  bodyEdit.hidden = ctx !== 'body' || reading;
+  document.getElementById('tbBodyMenu').hidden = ctx !== 'body' || reading;
+  const view = document.getElementById('tbBodyView');
+  view.hidden = !selected || selected.rolledUp || selected.el.dataset.focusPart !== 'body';
+  view.classList.toggle('active', reading);
+  view.setAttribute('aria-pressed', String(reading));
+  view.disabled = reading && selected?.bodyMode !== 'view';
+  const editLabel = selected?.bodyType === 'canvas' || MindMap.isAttachmentInkNode(selected) ? 'Annotate body' : 'Edit body';
+  bodyEdit.title = editLabel;
+  bodyEdit.setAttribute('aria-label', editLabel);
   // Hide all by default
   if (editBar) editBar.style.display = 'none';
   if (annBar) annBar.style.display = 'none';
@@ -7625,8 +7823,6 @@ function updateAdaptiveToolbar() {
     editBar.style.display = 'flex';
   } else if (ctx === 'annotation' && annBar) {
     annBar.style.display = 'flex';
-  } else if (ctx === 'board' && editBar && !MindMap.isAttachmentInkNode(selected)) {
-    editBar.style.display = 'flex';
   }
   updateAnnotationSwitchers();
   // Store context for debugging
@@ -9026,7 +9222,7 @@ document.addEventListener('pointerdown', (e) => {
   if (panStart && ptrs.size > 1) endPanMode();
   const blank = isMapSurface(e.target);
   if (!blank || e.button !== 0 || ptrs.size !== 1 || gesture !== 'idle' || mode !== 'select'
-      || editorMaximized || isEditing() || linkPick || crossEdgeSource) return;
+      || editorMaximized || isEditing() || crossEdgeSource) return;
   panStart = {
     pointerId: e.pointerId, pointerType: e.pointerType, threshold: canvasDragThreshold(e),
     x: e.clientX, y: e.clientY, left: canvas.scrollLeft, top: canvas.scrollTop,
@@ -9500,7 +9696,7 @@ function finishDropLayout(node, { reflow = true } = {}) {
 
 function applyDropAction(action, source, target) {
   if (!nodes.includes(source) || !nodes.includes(target.parent)
-      || dependencyReaches(source, target.parent)) return;
+      || isReadingNote(target.parent) || dependencyReaches(source, target.parent)) return;
   const original = dropNodePlacement(source);
   let node = source;
   if (action === 'copy') node = copyDroppedBranch(source);
@@ -9532,6 +9728,7 @@ function applyDropAction(action, source, target) {
     finishDropLayout(node, layoutOptions);
   };
   pushHistory({ undo, redo });
+  return node;
 }
 
 function showDropActions(event, source, destination) {
@@ -10490,16 +10687,18 @@ function titleEditRange(editor, node) {
 }
 
 function openTiptapEditor(n, field, draft = null) {
+  if (isReadingNote(n)) return;
   if ((n.bodyType === 'canvas' || n.attachment || n._source?.attachment) && field === 'body') return;
   if (editingNode && (editingNode !== n || editingField !== field)) {
     const annotation = editingNode === n ? pausedAttachmentAnnotation : null;
-    closeTiptapEditor({ reflow: false });
+    closeTiptapEditor({ reflow: false, keepFullScreen: !!editorSaved?.element.contains(n.el) });
     pausedAttachmentAnnotation = annotation;
   }
   clearNoteImageControls();
   if (typeof updateNamedNodes === 'function') updateNamedNodes();
   editingNode = n;
   editingField = field || 'title';
+  select(n, { part: editingField });
   editingTableSchema = field === 'body' && n.tableSchema ? n.tableSchema.slice() : null;
   // Reveal the title before measuring it. Apply body editing styles after measuring preview tables.
   if (editingField === 'title') n.el.dataset.field = editingField;
@@ -10521,6 +10720,8 @@ function openTiptapEditor(n, field, draft = null) {
   const tbDone = document.getElementById('tbDone');
   updateMaximizeButton();
   if (tbDone) tbDone.style.display = 'inline-flex';
+  document.getElementById('tbBodyEdit').hidden = true;
+  document.getElementById('tbBodyMenu').hidden = true;
   setTimeout(fitEditingNode, 300);
   const host = field === 'body' ? n.el.querySelector('.body-content') : n.el.querySelector('.title');
   if (!host) return;
@@ -11307,7 +11508,6 @@ function closeTiptapEditor({ reflow = true, keepFullScreen = false } = {}) {
   pausedAttachmentAnnotation = null;
   clearKeyboardBodyFit();
   document.getElementById('scrollSpacer').style.minHeight = '';
-  const endingAttachmentInk = MindMap.isAttachmentInkNode(bodyAnnotationNode);
   if (bodyAnnotationNode) {
     const annotationNode = bodyAnnotationNode;
     setEditorAnnotate(false);
@@ -11336,7 +11536,7 @@ function closeTiptapEditor({ reflow = true, keepFullScreen = false } = {}) {
     if (popup) hidePopupToolbar(popup);
   }
     if (pointerAnnotation) ensureImageInkDone();
-    if (pointerAnnotation || endingAttachmentInk || (MindMap.isAttachmentInkNode(selected) && !selected.rolledUp)) updateAdaptiveToolbar();
+    updateAdaptiveToolbar();
     return;
   }
   const node = editingNode;
@@ -11505,7 +11705,7 @@ function closeTiptapEditor({ reflow = true, keepFullScreen = false } = {}) {
     pushHistory({ undo: () => restore(prev), redo: () => restore(next) });
     MindMap.saveLibraryEdit?.();
   }
-  if (pointerAnnotation) updateAdaptiveToolbar();
+  updateAdaptiveToolbar();
 }
 
 
@@ -11635,9 +11835,7 @@ function setMaximized(on, target = editingNode || selected) {
     el.classList.add('maximized');
     if (body) body.classList.add('open');
     pushWorld(target);
-    const editBar = document.getElementById('editBar');
-    if (editBar && !editorAnnotating) editBar.style.display = 'flex';
-    select(target);
+    select(target, { part: target === editingNode && tiptapEditor ? editingField : 'body' });
     fitMaximized();
     MindMap.restoreImageScroll(target);
     animateFullScreenView(overlay, inlineRect, overlay.getBoundingClientRect(), true);
@@ -11715,7 +11913,6 @@ function restoreEditorSize(node) {
 wireToolbarButton(document.getElementById('tbMax'), () => {
   const target = maximizeTarget();
   if (!target) return;
-  if (!tiptapEditor && !editorAnnotating) editingNode = target.bodyType === 'canvas' ? null : target;
   setMaximized(true, target);
 });
 wireToolbarButton(document.getElementById('tbDone'), finishTiptapEditor);
@@ -11724,7 +11921,10 @@ document.addEventListener('pointerdown', (e) => {
   if (!editingNode) return;
   if (e.pointerType === 'touch' && (e.isPrimary === false || (window._touchCount || 0) > 1)) return;
   if (e.composedPath().some(element => popupMenus.has(element))) return;
-  if (e.target.closest('.node.editing')) return;
+  if (e.target.closest('.node.editing') === editingNode.el && e.target.closest('.node') === editingNode.el) {
+    const part = e.target.closest('.titlebar') ? 'title' : 'body';
+    if (part === editingField) return;
+  }
   if (e.target.closest('#noteImageControls')) return;
   if (e.target.closest('.pdf-view') && MindMap.isPdfNode(bodyAnnotationNode)) return;
   if (e.target.closest('.resize, .pill-resize')) return;
@@ -11735,7 +11935,7 @@ document.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#btnAddChild, #btnAddSibling')) return;
   const page = e.target.closest('.pdf-page, .image-page');
   if (page && pausedAttachmentAnnotation?.owner.el.contains(page)) finishTiptapEditor();
-  else closeTiptapEditor();
+  else closeTiptapEditor({ keepFullScreen: !!editorSaved?.element.contains(e.target) });
 }, true);
 document.addEventListener('touchstart', () => { window._touchCount = (window._touchCount || 0) + 1; }, { capture: true, passive: true });
 document.addEventListener('touchend', () => { window._touchCount = Math.max(0, (window._touchCount || 1) - 1); }, { capture: true, passive: true });
@@ -11968,6 +12168,7 @@ function startAnnotationPointer() {
     body: !!bodyAnnotationNode, text: !!tiptapEditor, field: editingField,
     boardMode: mode === 'annotate'
   };
+  if (session.body || session.field === 'body') rememberBodyTool(session.owner, 'pointer');
   if (bodyAnnotationNode) setEditorAnnotate(false);
   else {
     if (editorAnnotating && !tiptapEditor) setEditorAnnotate(false);
@@ -12015,6 +12216,7 @@ function setAttachmentPlacement(type) {
 }
 wireToolbarButton(document.getElementById('attachmentPlacementCancel'), cancelAttachmentPlacement);
 function beginBodyAnnotation(node) {
+  select(node, { part: 'body' });
   editingNode = bodyAnnotationNode = node;
   editingField = 'body';
   const overlay = ensureInkOverlay();
@@ -12025,12 +12227,14 @@ function beginBodyAnnotation(node) {
   selectionBounds = null;
 }
 function startCanvasAnnotation(node) {
+  if (isReadingNote(node)) return;
   beginBodyAnnotation(node);
   setEditorAnnotate(true);
 }
 async function openAttachmentAnnotation(node) {
+  if (isReadingNote(node)) return;
   if (bodyAnnotationNode === node || pointerAnnotation?.owner === node) return;
-  if (editingNode) closeTiptapEditor({ reflow: false });
+  if (editingNode) closeTiptapEditor({ reflow: false, keepFullScreen: !!editorSaved?.element.contains(node.el) });
   let ready;
   if (MindMap.isPdfNode(node)) {
     ready = await MindMap.openPdfViewer(node);
@@ -12040,13 +12244,16 @@ async function openAttachmentAnnotation(node) {
     ready = await MindMap.prepareImagePreview(node);
   }
   if (!ready || !node.el.isConnected || node.rolledUp || selected !== node || editingNode) return;
+  select(node, { part: 'body' });
   setPointerAnnotation({ owner: node, page: MindMap.pdfAnnotationSurface(node), body: true });
 }
 function startPdfAnnotation(node, page = MindMap.pdfAnnotationSurface(node)) {
+  if (isReadingNote(node)) return;
   if (!page || page.reader.inkPage === page) return;
   if (tiptapEditor || bodyAnnotationNode) closeTiptapEditor({ reflow: false });
   select(node);
   page.reader.inkPage = page;
+  MindMap.showActivePdfLayer(node);
   page.stage.classList.add('pdf-inking');
   beginAttachmentAnnotation(node);
 }
@@ -12056,7 +12263,7 @@ function beginAttachmentAnnotation(node) {
   setEditorAnnotate(true);
 }
 function resumeAttachmentAnnotation({ owner, page }) {
-  if (!owner.el.isConnected || owner.rolledUp || !nodes.includes(owner)) return;
+  if (!owner.el.isConnected || owner.rolledUp || !nodes.includes(owner) || isReadingNote(owner)) return;
   if (page?.stage.isConnected) {
     startPdfAnnotation(owner, page);
   } else if (MindMap.imageAnnotationSurface(owner)) {
@@ -14020,8 +14227,9 @@ function onOverlayDown(e) {
   });
 }
 function setEditorAnnotate(on) {
+  const target = editingNode || selected || editorSaved?.node;
+  if (on && isReadingNote(target)) return;
   if (on && pointerAnnotation && !attachmentPlacement) setPointerAnnotation(null);
-  const target = editorSaved?.node || editingNode || selected;
   if (on && !tiptapEditor && !bodyAnnotationNode && MindMap.isAttachmentInkNode(target)) {
     openAttachmentAnnotation(target);
     return;
@@ -14080,7 +14288,7 @@ function setEditorAnnotate(on) {
     else if (!noteBodyInk || !editorMaximized) editBar.style.display = 'none';
   }
   syncInkOverlay();
-  updateAnnotationSwitchers();
+  updateAdaptiveToolbar();
   MindMap.updatePdfAnnotationControls(endingBodyInk || bodyAnnotationNode);
   updateMaximizeButton();
   if (editorMaximized && maxOverlay) {
@@ -14699,7 +14907,7 @@ function nodeContainer(node) {
 }
 function createFloatingAt(spot, type, attachment = null) {
   const { owner, root } = spot;
-  if (!nodes.includes(root) || (owner && !nodes.includes(owner))) return;
+  if (!nodes.includes(root) || (owner && (!nodes.includes(owner) || isReadingNote(owner)))) return;
   const body = owner?.el.querySelector(':scope > .body');
   const typed = NEW_NODE_LABELS[type];
   const label = attachment ? escapeHtml(attachment.name) : type === 'label' ? '' : typed || 'New note';
@@ -17768,6 +17976,19 @@ function showCachedPreview(node) {
   }
   renderTextBodyInk(host, inkSvg);
   live.addEventListener('scroll', () => positionTextBodyInk(host, live), { passive: true });
+  restoreNoteScroll(node);
+}
+
+function restoreNoteScroll(node) {
+  if (!node.noteScroll || !hasTextBody(node)) return;
+  const [left, top] = node.noteScroll;
+  requestAnimationFrame(() => {
+    const host = node.el.querySelector(':scope > .body > .body-content');
+    if (!host?.clientHeight || node.rolledUp) return;
+    const preview = host.querySelector(':scope > .live-preview');
+    const scroller = preview && getComputedStyle(preview).overflowY !== 'visible' ? preview : host;
+    scroller.scrollTo(left, top);
+  });
 }
 
 // ---- Error monitoring ----
@@ -18285,6 +18506,10 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const pillW = mapNumber(raw.pillW);
     if (pillW > 0) layout.pillW = Math.max(MIN_PILL, Math.round(pillW));
     if (Number.isFinite(raw.imageScroll)) layout.imageScroll = Math.max(0, Math.min(1, raw.imageScroll));
+    if (Array.isArray(raw.noteScroll) && raw.noteScroll.length === 2
+        && raw.noteScroll.every(value => Number.isFinite(value) && value >= 0)) layout.noteScroll = raw.noteScroll;
+    if (['view', 'pointer', 'draw'].includes(raw.bodyMode)) layout.bodyMode = raw.bodyMode;
+    if (NOTE_DRAWING_TOOLS.includes(raw.bodyTool)) layout.bodyTool = raw.bodyTool;
     for (const key of ['folded', 'rolledUp', '_manualSize']) {
       if (typeof raw[key] === 'boolean') layout[key] = raw[key];
     }
@@ -18387,6 +18612,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (finishEditing && editingNode && (tiptapEditor || bodyAnnotationNode)) closeTiptapEditor({ reflow: false });
     const records = [];
     const pdfPage = pdfAnnotationSurface(bodyAnnotationNode);
+    const pdfLayer = pdfPage && activePdfLayer(pdfPage.reader.node);
     const image = imageAnnotationSurface(bodyAnnotationNode);
     const pending = nodes.filter(n => !n.parent).reverse();
     const seen = new Set();
@@ -18396,7 +18622,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
       seen.add(node.id);
       const record = sanitizeMapNode({
         ...node,
-        ...(pdfPage?.owner === node ? { pdfInk: pdfInkByPage(pdfPage, pdfInkDraft(pdfPage)) } : {}),
+        ...(pdfLayer?.holder === node
+          ? pdfLayerInkFields(pdfLayer, pdfInkByPage(pdfLayer.pages, pdfPage.page, pdfInkDraft(pdfPage))) : {}),
         ...(image?.owner === node ? { bodyHtml: imageInkDraft(image) } : {}),
         parent: node.parent?.id ?? null,
         inBody: !!node._inBody,
@@ -18453,6 +18680,23 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (raw.kind === 'formula' && typeof raw.name === 'string' && /^\w{1,160}$/.test(raw.name)) reference.name = raw.name;
     return reference;
   }
+
+  const NODE_REFERENCE_CLIPBOARD = 'mindnote-node-reference-v1';
+  let copiedReference = null;
+  MindMap.copyNodeReference = (node, kind) => {
+    const source = node._source || node;
+    activeJmmId ??= createJmmId();
+    copiedReference = sanitizeExternalReference({
+      kind, documentId: activeJmmId, targetId: source.id, mapName: currentMapName, title: source.text
+    });
+    try { localStorage.setItem(NODE_REFERENCE_CLIPBOARD, JSON.stringify(copiedReference)); } catch {}
+  };
+  MindMap.readCopiedReference = () => {
+    let raw = copiedReference;
+    try { raw = JSON.parse(localStorage.getItem(NODE_REFERENCE_CLIPBOARD)) || raw; } catch {}
+    const reference = sanitizeExternalReference(raw);
+    return reference?.documentId && ['link', 'shadow'].includes(reference.kind) ? reference : null;
+  };
 
   function mapJmmNoteMarkup(record, transform) {
     record.titleHtml = transform(record.titleHtml, true);
@@ -19014,7 +19258,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   window.MindMap.renderAttachment = renderAttachment;
   window.MindMap.showNodeAttachmentActions = (node, anchor) => {
     const owner = node._source?.attachment ? node._source : node;
-    if (owner.attachment) showAttachmentActions(anchor, owner, owner.attachment);
+    if (owner.attachment) showAttachmentActions(anchor, node, owner.attachment);
   };
   let nativeAttachment = null;
   window.MindMap.appendNativeAttachmentChunk = encoded => appendNativeFileChunk(nativeAttachment, encoded, MAX_ASSET_BYTES);
@@ -19104,7 +19348,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const actions = document.createElement('div');
     actions.className = 'menu open action-menu';
     const inlineId = attachment.id;
-    const target = inlineId ? `${node.id}/${inlineId}` : String(node.id);
+    const owner = !inlineId && node._source?.attachment ? node._source : node;
+    const target = inlineId ? `${owner.id}/${inlineId}` : String(owner.id);
     const add = (label, icon, action) => {
       const button = menuAction(label, icon);
       wireToolbarButton(button, () => {
@@ -19147,13 +19392,13 @@ function guardedObserver(name, callback, maxCalls = 50) {
     return actions;
   }
 
-  function attachmentMenuButton(owner, file, closePreview) {
+  function attachmentMenuButton(node, file, closePreview) {
     const button = iconBtn('⋯', 'Attachment actions');
     button.type = 'button';
     button.className = 'attachment-more';
     button.setAttribute('aria-label', 'Attachment actions');
     button.setAttribute('aria-haspopup', 'true');
-    wireToolbarButton(button, event => showAttachmentActions(button, owner, file,
+    wireToolbarButton(button, event => showAttachmentActions(button, node, file,
       event.detail === 0 && event.type === 'click', closePreview));
     return button;
   }
@@ -19436,46 +19681,227 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const page = reader?.inkPage || reader?.pages[reader.page - 1];
     return page?.width && page.stage.isConnected ? page : null;
   }
-  function pageInk(page) {
-    return page.owner.pdfInk?.[page.page] || '';
+  function pdfLayerEntries(node) {
+    const owner = node._source || node;
+    const entries = [{ id: 'document', name: 'Document ink', holder: owner, pages: owner.pdfInk, base: true }];
+    for (const holder of owner === node ? [owner] : [owner, node]) {
+      for (const layer of holder.pdfInkLayers || []) entries.push({ ...layer, holder });
+    }
+    return entries;
   }
-  function renderPdfInk(page) {
-    page.stage.querySelector(':scope > svg.body-ink')?.remove();
-    const markup = pageInk(page);
-    if (!markup) return;
+  function activePdfLayer(node, entries = pdfLayerEntries(node)) {
+    return entries.find(layer => layer.id === node.pdfActiveLayer) || entries[0];
+  }
+  function pageInk(page) {
+    return activePdfLayer(page.reader.node).pages?.[page.page] || '';
+  }
+  function pdfInkSvg(markup) {
+    if (!markup) return null;
     const template = document.createElement('template');
     template.innerHTML = markup;
     const svg = template.content.querySelector('svg.body-ink');
-    if (!svg) return;
+    if (!svg) return null;
     const width = Number(svg.getAttribute('width'));
     const height = Number(svg.getAttribute('height'));
     svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
     svg.setAttribute('preserveAspectRatio', 'none');
-    page.stage.appendChild(svg);
+    return svg;
   }
-  function pdfInkByPage(page, markup) {
-    const pages = { ...page.owner.pdfInk };
-    if (markup) pages[page.page] = markup;
-    else delete pages[page.page];
+  function renderPdfInk(page) {
+    page.stage.querySelectorAll(':scope > svg.body-ink').forEach(ink => ink.remove());
+    const { node } = page.reader;
+    const entries = pdfLayerEntries(node);
+    const active = activePdfLayer(node, entries);
+    for (const layer of entries) {
+      if (node.pdfHiddenLayers?.includes(layer.id)) continue;
+      const svg = pdfInkSvg(layer.pages?.[page.page]);
+      if (!svg) continue;
+      svg.toggleAttribute('data-active-ink-layer', layer.id === active.id);
+      page.stage.appendChild(svg);
+    }
+  }
+  function pdfInkByPage(existing, number, markup) {
+    const pages = { ...existing };
+    if (markup) pages[number] = markup;
+    else delete pages[number];
     return Object.keys(pages).length ? pages : undefined;
+  }
+  function pdfLayerInkFields(layer, pages) {
+    if (layer.base) return { pdfInk: pages };
+    return { pdfInkLayers: layer.holder.pdfInkLayers.map(entry => entry.id === layer.id ? { ...entry, pages } : entry) };
+  }
+  function refreshPdfLayers(owner) {
+    for (const reader of pdfViews.values()) {
+      if (reader.owner === owner) reader.pages.forEach(renderPdfInk);
+    }
+    markMapDirty();
+    MindMap.saveLibraryEdit?.();
   }
   function pdfInkDraft(page) {
     return inkToSvg(inkOverlay.strokes, page.width, page.height, 'body-ink');
   }
   function commitPdfInk(page) {
-    const before = pageInk(page);
+    const layer = activePdfLayer(page.reader.node);
+    const before = layer.pages?.[page.page] || '';
     const after = sanitizePdfInk({ [page.page]: pdfInkDraft(page) })?.[page.page] || '';
     if (before === after) return;
     const apply = markup => {
-      page.owner.pdfInk = pdfInkByPage(page, markup);
-      for (const reader of pdfViews.values()) {
-        const displayed = reader.owner === page.owner && reader.pages[page.page - 1];
-        if (displayed) renderPdfInk(displayed);
-      }
-      markMapDirty();
+      const current = pdfLayerEntries(page.reader.node).find(entry => entry.id === layer.id);
+      if (!current) return;
+      Object.assign(current.holder, pdfLayerInkFields(current, pdfInkByPage(current.pages, page.page, markup)));
+      refreshPdfLayers(page.owner);
     };
     apply(after);
     pushHistory({ undo: () => apply(before), redo: () => apply(after) });
+  }
+
+  function joinPdfLayerPages(lower, upper) {
+    const pages = { ...lower };
+    for (const [number, markup] of Object.entries(upper || {})) {
+      if (!pages[number]) { pages[number] = markup; continue; }
+      const a = pdfInkSvg(pages[number]);
+      const b = pdfInkSvg(markup);
+      if (!a || !b || a.getAttribute('viewBox') !== b.getAttribute('viewBox')) return null;
+      a.append(...b.children);
+      pages[number] = sanitizePdfInk({ [number]: a.outerHTML })?.[number];
+    }
+    return pages;
+  }
+
+  function showPdfLayers(reader) {
+    const { node, owner } = reader;
+    if (editingNode) closeTiptapEditor({ reflow: false, keepFullScreen: true });
+    if (!node.rolledUp && !isReadingNote(node)) {
+      select(node, { part: 'body' });
+      setPointerAnnotation({ owner: node, page: pdfAnnotationSurface(node), body: true });
+    }
+    const dialog = document.createElement('dialog');
+    dialog.className = 'pdf-layers';
+    dialog.setAttribute('aria-label', 'PDF annotation layers');
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    dialog.addEventListener('keydown', event => event.stopPropagation());
+    const element = (tag, label = '') => Object.assign(document.createElement(tag), { textContent: label });
+    const button = (label, action) => {
+      const control = element('button', label);
+      control.type = 'button';
+      wireToolbarButton(control, action);
+      return control;
+    };
+    const editable = !isReadingNote(node);
+    const scope = layer => layer.holder === owner ? 'Document' : 'This shadow';
+    const layerState = () => [owner, ...(node === owner ? [] : [node])].map(view => ({
+      view, fields: { pdfInk: view.pdfInk, pdfInkLayers: view.pdfInkLayers, pdfActiveLayer: view.pdfActiveLayer,
+        pdfHiddenLayers: view.pdfHiddenLayers }
+    }));
+    const change = mutate => {
+      const before = layerState();
+      mutate();
+      const after = layerState();
+      const restore = state => {
+        for (const { view, fields } of state) Object.assign(view, fields);
+        refreshPdfLayers(owner);
+      };
+      pushHistory({ undo: () => restore(before), redo: () => restore(after) });
+      refreshPdfLayers(owner);
+      render();
+    };
+    function render() {
+      dialog.replaceChildren(element('h2', 'Annotation layers'));
+      const entries = pdfLayerEntries(node);
+      const active = activePdfLayer(node, entries);
+      for (const layer of entries.slice().reverse()) {
+        const row = element('div');
+        row.className = 'pdf-layer-row';
+        const hidden = node.pdfHiddenLayers?.includes(layer.id);
+        const activate = button('', () => {
+          node.pdfActiveLayer = layer.id;
+          node.pdfHiddenLayers = (node.pdfHiddenLayers || []).filter(id => id !== layer.id);
+          refreshPdfLayers(owner);
+          render();
+        });
+        activate.disabled = !editable;
+        activate.setAttribute('aria-label', 'Activate ' + layer.name + ', ' + scope(layer));
+        activate.setAttribute('aria-pressed', String(active.id === layer.id));
+        const thumbnail = element('span');
+        thumbnail.className = 'pdf-layer-thumb';
+        thumbnail.setAttribute('aria-hidden', 'true');
+        const ink = pdfInkSvg(layer.pages?.[reader.page]);
+        if (ink) thumbnail.append(ink);
+        const name = element('span', layer.name);
+        name.append(element('small', scope(layer)));
+        activate.append(thumbnail, name);
+        const visibility = button(hidden ? 'Show' : 'Hide', () => {
+          node.pdfHiddenLayers = hidden ? node.pdfHiddenLayers.filter(id => id !== layer.id)
+            : [...node.pdfHiddenLayers || [], layer.id];
+          refreshPdfLayers(owner);
+          render();
+        });
+        visibility.setAttribute('aria-label', (hidden ? 'Show ' : 'Hide ') + layer.name);
+        row.append(activate, visibility);
+        dialog.append(row);
+      }
+      if (editable) {
+        const create = element('form');
+        const name = element('input');
+        name.placeholder = 'Layer name';
+        name.setAttribute('aria-label', 'Layer name');
+        name.maxLength = 60;
+        name.required = true;
+        const destination = element('select');
+        destination.setAttribute('aria-label', 'Layer scope');
+        if (node !== owner) destination.add(new Option('This shadow', 'local'));
+        destination.add(new Option('Document', 'document'));
+        const add = element('button', 'Add layer');
+        create.append(name, destination, add);
+        create.onsubmit = event => {
+          event.preventDefault();
+          if (!name.value.trim()) return;
+          const holder = destination.value === 'local' ? node : owner;
+          if ((holder.pdfInkLayers?.length || 0) >= 64) {
+            announceNoteAction('This PDF has reached its layer limit.');
+            return;
+          }
+          const layer = { id: createJmmId(), name: name.value.trim() };
+          change(() => {
+            holder.pdfInkLayers = [...holder.pdfInkLayers || [], layer];
+            node.pdfActiveLayer = layer.id;
+          });
+        };
+        dialog.append(create);
+      }
+      const footer = element('footer');
+      if (editable && !active.base) {
+        const target = element('select');
+        target.setAttribute('aria-label', 'Merge into');
+        const targets = entries.filter(layer => layer.id !== active.id && (layer.holder === owner || layer.holder === active.holder));
+        targets.forEach(layer => target.add(new Option(`${layer.name} (${scope(layer)})`, layer.id)));
+        function removeLayer() {
+          active.holder.pdfInkLayers = active.holder.pdfInkLayers.filter(layer => layer.id !== active.id);
+        }
+        footer.append(target, button('Merge', () => {
+          const destination = targets.find(layer => layer.id === target.value);
+          if (!destination) return;
+          const [lower, upper] = entries.indexOf(active) > entries.indexOf(destination)
+            ? [destination, active] : [active, destination];
+          const pages = joinPdfLayerPages(lower.pages, upper.pages);
+          if (!pages) { alert('These layers use different PDF page sizes.'); return; }
+          if (!confirm(`Merge “${active.name}” into “${destination.name}” (${scope(destination)})?`)) return;
+          change(() => {
+            Object.assign(destination.holder, pdfLayerInkFields(destination, pages));
+            removeLayer();
+            node.pdfActiveLayer = destination.id;
+            node.pdfHiddenLayers = (node.pdfHiddenLayers || []).filter(id => id !== destination.id);
+          });
+        }), button('Delete layer', () => {
+          if (confirm(`Delete “${active.name}” (${scope(active)})?`)) change(removeLayer);
+        }));
+      }
+      footer.append(button('Done', () => dialog.close()));
+      dialog.append(footer);
+    }
+    render();
+    document.body.append(dialog);
+    dialog.showModal();
   }
 
   function pdfScrollPage(reader, y) {
@@ -19676,7 +20102,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
           const page = { owner: reader.owner, reader, page: index, stage };
           reader.pages.push(page);
           slots.appendChild(stage);
-          if (pageInk(page)) renderPdfInk(page);
+          renderPdfInk(page);
         }
         reader.pageHost.appendChild(slots);
         const page = reader.pages[number - 1];
@@ -19747,7 +20173,10 @@ function guardedObserver(name, callback, maxCalls = 50) {
       page: 1, pages: [], resident: new Set(), visible: false, initializing: true };
     reader.previous = pdfViewButton('Previous PDF page', () => goToPdfPage(reader, reader.page - 1), '‹');
     reader.next = pdfViewButton('Next PDF page', () => goToPdfPage(reader, reader.page + 1), '›');
-    tools.append(reader.previous, position, reader.next, attachmentMenuButton(owner, file, () => closePdfViewer(node)));
+    const layers = pdfViewButton('PDF annotation layers', () => showPdfLayers(reader), '');
+    layers.title = 'Annotation layers';
+    layers.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>';
+    tools.append(reader.previous, position, reader.next, layers, attachmentMenuButton(node, file, () => closePdfViewer(node)));
     view.append(tools, status, pageHost);
     attachment.appendChild(view);
     attachment.classList.add('pdf-view-open');
@@ -19798,6 +20227,12 @@ function guardedObserver(name, callback, maxCalls = 50) {
   window.MindMap.readPdfInk = node => {
     const page = pdfAnnotationSurface(node);
     return page ? pageInk(page) : '';
+  };
+  window.MindMap.showActivePdfLayer = node => {
+    const active = activePdfLayer(node);
+    if (!node.pdfHiddenLayers?.includes(active.id)) return;
+    node.pdfHiddenLayers = node.pdfHiddenLayers.filter(id => id !== active.id);
+    refreshPdfLayers(node._source || node);
   };
   window.MindMap.commitPdfInk = commitPdfInk;
   window.MindMap.updatePdfAnnotationControls = node => {
@@ -19948,7 +20383,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     section.classList.add('note-attachment-image');
     const tools = document.createElement('div');
     tools.className = 'image-view-tools';
-    tools.appendChild(attachmentMenuButton(owner, file));
+    tools.appendChild(attachmentMenuButton(node, file));
     const stage = document.createElement('div');
     stage.className = 'image-page';
     const image = attachmentImage(file);
@@ -20075,9 +20510,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
         if (pdfExcerpt && original.matches('.pdf-page-image') && original.offsetWidth) {
           const stage = original.closest('.pdf-page');
           const reader = pdfViews.get(nodes.find(node => node.el === original.closest('.node')));
-          const markup = reader && stage && pdfExportPageInk(reader.owner, Number(stage.dataset.pdfPage));
-          clone.parentElement.querySelector(':scope > svg.body-ink')?.remove();
-          if (markup) pdfInkImages.push({ image, markup });
+          const markups = reader && stage && pdfExportPageInk(reader.node, Number(stage.dataset.pdfPage));
+          clone.parentElement.querySelectorAll(':scope > svg.body-ink').forEach(ink => ink.remove());
+          if (markups?.length) pdfInkImages.push({ image, markups });
         }
         clone.replaceWith(image);
       } else if (original instanceof HTMLImageElement && !original.src.startsWith('data:')) {
@@ -20330,17 +20765,16 @@ function guardedObserver(name, callback, maxCalls = 50) {
     page.pushOperators(popGraphicsState());
   }
 
-  async function paintPdfExportInk(ctx, markup) {
-    if (!markup) return;
-    const template = document.createElement('template');
-    template.innerHTML = markup;
-    const ink = template.content.querySelector('svg.body-ink');
-    if (!ink) return;
-    positionImageInk(ink, { x: 0, y: 0, width: Number(ink.getAttribute('width')), height: Number(ink.getAttribute('height')) });
-    await paintExportInk(ctx, ink);
+  async function paintPdfExportInk(ctx, markups) {
+    for (const markup of markups) {
+      const ink = pdfInkSvg(markup);
+      if (!ink) continue;
+      positionImageInk(ink, { x: 0, y: 0, width: Number(ink.getAttribute('width')), height: Number(ink.getAttribute('height')) });
+      await paintExportInk(ctx, ink);
+    }
   }
 
-  async function embedPdfAnnotationOverlay(pdf, page, box, markup, labels, referenceWidth, writer) {
+  async function embedPdfAnnotationOverlay(pdf, page, box, markups, labels, referenceWidth, writer) {
     const zoom = Math.min(labels.length ? 3 : 2, 3200 / Math.max(box.width, box.height));
     const layer = document.createElement('canvas');
     layer.width = Math.max(1, Math.round(box.width * zoom));
@@ -20348,7 +20782,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     try {
       const ctx = layer.getContext('2d');
       if (!ctx) throw new Error('Could not draw PDF annotations');
-      await paintPdfExportInk(ctx, markup);
+      await paintPdfExportInk(ctx, markups);
       const text = labels.length ? await paintAttachmentLabels(ctx, labels, PDF_LABEL_REGION,
         referenceWidth, referenceWidth * box.height / box.width, true) : [];
       const png = await encodeExportCanvas(layer, 'image/png');
@@ -20363,11 +20797,10 @@ function guardedObserver(name, callback, maxCalls = 50) {
   async function annotatedPdfFile(node, signal) {
     const owner = node._source?.attachment ? node._source : node;
     const file = attachmentFile(owner.attachment);
-    const inkByPage = { ...owner.pdfInk };
     const activePage = bodyAnnotationNode && pdfAnnotationSurface(bodyAnnotationNode);
-    if (activePage?.owner === owner) inkByPage[activePage.page] = pdfInkDraft(activePage);
     const filename = attachmentName(file.filename.replace(/\.pdf$/i, '') + ' (annotated).pdf');
-    if (!Object.values(inkByPage).some(Boolean) && ![node, owner].some(view =>
+    if (activePage?.owner !== owner && !pdfLayerEntries(node).some(layer => Object.keys(layer.pages || {}).length)
+        && ![node, owner].some(view =>
         view.children.some(child => child.attachmentAnchor?.page))) {
       return { ...file, filename };
     }
@@ -20380,12 +20813,12 @@ function guardedObserver(name, callback, maxCalls = 50) {
     for (const [index, page] of pages.entries()) {
       signal?.throwIfAborted();
       const pageNumber = index + 1;
-      const markup = inkByPage[pageNumber];
+      const markups = pdfExportPageInk(node, pageNumber);
       const labels = attachmentLabels(node, owner, pageNumber);
-      if (!markup && !labels.length) continue;
+      if (!markups.length && !labels.length) continue;
       const box = pdfExportPageBox(page);
       const referenceWidth = node.pdfOverlayReferenceWidth || owner.pdfOverlayReferenceWidth || owner.bodyW || 320;
-      const text = await embedPdfAnnotationOverlay(pdf, page, box, markup, labels, referenceWidth, writer);
+      const text = await embedPdfAnnotationOverlay(pdf, page, box, markups, labels, referenceWidth, writer);
       if (text.length) {
         labelFont ??= await pdf.embedFont(StandardFonts.Helvetica);
         addSelectableAttachmentText(page, box, text, referenceWidth, labelFont, writer);
@@ -20492,12 +20925,18 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   }
 
-  function pdfExportPageInk(owner, number) {
+  function pdfExportPageInk(node, number) {
     const active = bodyAnnotationNode && pdfAnnotationSurface(bodyAnnotationNode);
-    return active?.owner === owner && active.page === number ? pdfInkDraft(active) : owner.pdfInk?.[number];
+    const editingLayer = active?.page === number ? activePdfLayer(active.reader.node) : null;
+    return pdfLayerEntries(node).flatMap(layer => {
+      if (node.pdfHiddenLayers?.includes(layer.id)) return [];
+      const markup = editingLayer?.holder === layer.holder && editingLayer.id === layer.id
+        ? pdfInkDraft(active) : layer.pages?.[number];
+      return markup ? [markup] : [];
+    });
   }
 
-  async function composePdfExcerptInk({ image, markup }) {
+  async function composePdfExcerptInk({ image, markups }) {
     // Keep the page and the ink in the same image when the excerpt clips and scales it.
     await image.decode();
     const canvas = document.createElement('canvas');
@@ -20506,7 +20945,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     try {
       const ctx = canvas.getContext('2d');
       ctx.drawImage(image, 0, 0);
-      await paintPdfExportInk(ctx, markup);
+      await paintPdfExportInk(ctx, markups);
       image.src = canvas.toDataURL();
     } finally {
       canvas.width = canvas.height = 1;
@@ -20545,7 +20984,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
         canvas.width = Math.max(1, Math.round(viewport.width));
         canvas.height = Math.max(1, Math.round(viewport.height));
         await page.render({ canvas, viewport }).promise;
-        await paintPdfExportInk(canvas.getContext('2d'), pdfExportPageInk(reader.owner, number));
+        await paintPdfExportInk(canvas.getContext('2d'), pdfExportPageInk(reader.node, number));
         const picture = document.createElement('img');
         picture.className = 'pdf-page-image';
         picture.src = canvas.toDataURL();
@@ -21282,7 +21721,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       heading.className = 'attachment-heading';
       const filename = document.createElement('p');
       filename.textContent = file.name;
-      heading.append(filename, attachmentMenuButton(owner, file));
+      heading.append(filename, attachmentMenuButton(node, file));
       section.appendChild(heading);
       if (file.mimeType === 'application/pdf') {
         section.append(pdfViewButton('View PDF', () => openPdfViewer(node), 'Preview PDF'));
@@ -21384,6 +21823,59 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     input.click();
   }
 
+  function insertPastedText(node, text, spot) {
+    if (!nodes.includes(node) || isReadingNote(node)) return;
+    const trimmed = text?.trim();
+    if (!trimmed) { announceNoteAction('The clipboard is empty.'); return; }
+    const pasted = createNode(escapeHtml(trimmed.split(/\r?\n/, 1)[0].slice(0, 80)), node.x, node.y);
+    if (spot || trimmed.length > 80 || /\n/.test(trimmed)) {
+      pasted.bodyHtml = trimmed.split(/\r?\n/).map(line => '<p>' + escapeHtml(line) + '</p>').join('');
+    }
+    const rect = node.el.getBoundingClientRect();
+    const point = spot?.point || { x: node.side === 'left' ? rect.left : rect.right, y: rect.top };
+    attachDroppedNode(pasted, placementForDrop(pasted, { parent: node, type: spot ? 'body' : 'title', point }));
+    recordAdd(pasted);
+    finishDropLayout(pasted);
+    if (spot && pasted.bodyHtml) pasted.setRolled(false, { animate: false });
+    MindMap.saveLibraryEdit?.();
+  }
+
+  let nativeContentClipboard = false;
+  window.MindMap.finishNativeObjectPaste = text => {
+    const transfer = nativeAttachment;
+    nativeAttachment = null;
+    if (transfer) insertPastedText(transfer.node, text, transfer.options?.spot);
+  };
+  window.MindMap.pasteContent = async (node, spot = null) => {
+    if (isReadingNote(node)) return;
+    const options = spot ? { placement: 'floating', spot } : { placement: 'child' };
+    if (useNativeJmmSave && nativeContentClipboard) {
+      if (nativeAttachment) return;
+      nativeAttachment = { node, mimeType: '', options, chunks: [], size: 0 };
+      location.href = 'mindnote:paste-content';
+      return;
+    }
+    try {
+      if (!MindMap.readNativeClipboard && navigator.clipboard?.read) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const kind = item.types.find(type => JMM_IMAGE_MIME.test(type) || type === 'application/pdf' || type === 'web application/pdf');
+          if (!kind) continue;
+          const blob = await item.getType(kind);
+          const mime = kind.replace(/^web /, '');
+          const extension = mime.slice(mime.indexOf('/') + 1);
+          if (isReadingNote(node)) return;
+          await addNoteAttachment(node, new File([blob], 'Clipboard.' + extension, { type: mime }), mime, options);
+          return;
+        }
+      }
+      const text = MindMap.readNativeClipboard ? await MindMap.readNativeClipboard() : await navigator.clipboard.readText();
+      insertPastedText(node, text, spot);
+    } catch {
+      announceNoteAction('MindNote could not read the clipboard.');
+    }
+  };
+
   function sanitizeEdgeAppearance(raw) {
     if (!isMapRecord(raw)) return undefined;
     const appearance = {};
@@ -21423,6 +21915,23 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       pillShape: ['rectangle', 'sharp', 'ellipse', 'underline', 'unframed'].includes(raw.pillShape) ? raw.pillShape : 'rectangle'
     };
     if (raw.titlePlaceholder === true) node.titlePlaceholder = true;
+    if (['view', 'pointer', 'draw'].includes(raw.bodyMode)) node.bodyMode = raw.bodyMode;
+    if (NOTE_DRAWING_TOOLS.includes(raw.bodyTool)) node.bodyTool = raw.bodyTool;
+    if (raw.pdfActiveLayer === 'document' || mapDocumentId(raw.pdfActiveLayer)) node.pdfActiveLayer = raw.pdfActiveLayer;
+    if (Array.isArray(raw.pdfHiddenLayers)) {
+      node.pdfHiddenLayers = [...new Set(raw.pdfHiddenLayers.filter(id => id === 'document' || mapDocumentId(id)))].slice(0, 129);
+    }
+    if (Array.isArray(raw.pdfInkLayers)) {
+      const ids = new Set();
+      const layers = [];
+      for (const layer of raw.pdfInkLayers.slice(0, 64)) {
+        const id = mapDocumentId(layer?.id);
+        if (!id || ids.has(id)) continue;
+        ids.add(id);
+        layers.push({ id, name: mapString(layer.name).trim().slice(0, 60) || 'Ink layer', pages: sanitizePdfInk(layer.pages) });
+      }
+      if (layers.length) node.pdfInkLayers = layers;
+    }
     if (BRANCH_LAYOUTS.has(raw.branchLayout)) node.branchLayout = raw.branchLayout;
     if (BRANCH_EDGE_STYLES.has(raw.branchEdgeStyle)) node.branchEdgeStyle = raw.branchEdgeStyle;
     const branchFont = sanitizeBranchFont(raw.branchFont);
@@ -21885,10 +22394,12 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     clipboardRequest = null;
     resolve?.(text);
   };
-  window.MindMap.enableNativeMapLibrary = (id, session, supportsClipboard = false, supportsJmmShare = false, supportsFileShare = false) => {
+  window.MindMap.enableNativeMapLibrary = (id, session, supportsClipboard = false, supportsJmmShare = false, supportsFileShare = false,
+      supportsContentClipboard = false) => {
     nativeLibraryEnabled = true;
     nativeJmmShare = supportsJmmShare;
     nativeFileShare = supportsFileShare;
+    nativeContentClipboard = supportsContentClipboard;
     libraryActive = mapDocumentId(id);
     librarySession = mapDocumentId(session);
     if (supportsClipboard) MindMap.readNativeClipboard = () => new Promise(resolve => {
@@ -22290,6 +22801,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       if (!libraryBusy) libraryDialog.close();
       return;
     }
+    const layers = document.querySelector('.pdf-layers[open]');
+    if (layers) { layers.close(); return; }
     const jmmDialog = document.querySelector('.jmm-export-dialog[open]');
     if (jmmDialog) {
       if (!jmmDialog.hasAttribute('aria-busy')) jmmDialog.close();
@@ -22332,18 +22845,24 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     pen: document.getElementById('tbPen'), 
     highlighter: document.getElementById('tbHighlighter'), 
     eraser: document.getElementById('tbEraser'), 
-    lasso: document.getElementById('tbLasso'),
-    select: document.getElementById('tbSelect'),
-    'brush-select': document.getElementById('tbBrushSelect'),
     fill: document.getElementById('tbFill')
   };
+  const selectionButton = document.getElementById('tbSelect');
+  const selectionChoices = {
+    select: ['Rectangle', selectionButton.querySelector('svg').innerHTML, 'Ink inside rectangle'],
+    lasso: ['Lasso', '<path d="M8 15c-4 0-6-3-4-7 2-4 9-7 14-3 4 3 3 8-1 10-3 2-7 2-9 0zm0 0c-4 0-5 5-1 5 2 0 3-2 5-2" stroke-linecap="round" stroke-linejoin="round"/>', 'Ink inside lasso'],
+    'brush-select': ['Brush', '<path d="M7 17l3-3m0 0 8-10 3 3-10 8zM3 21c0-2 1-4 3-4s3 2 1 3c-1 1-3 1-4 1z" stroke-linejoin="round"/>', 'Ink under brush']
+  };
   const shapesButton = document.getElementById('tbShapes');
+  let lastSelection = 'select';
   let lastShape = 'rect';
-  for (const button of [...Object.values(toolBtns), shapesButton]) {
+  for (const button of [...Object.values(toolBtns), shapesButton, selectionButton]) {
     button.setAttribute('aria-pressed', String(button.classList.contains('active')));
   }
   function setTool(tool) {
+    const owner = pointerAnnotation?.owner || bodyAnnotationNode || (editingField === 'body' ? editingNode : null);
     resumeFromAnnotationPointer();
+    rememberBodyTool(owner, 'draw', tool);
     for (const [name, button] of Object.entries(toolBtns)) {
       const active = name === tool;
       button.classList.toggle('active', active);
@@ -22358,8 +22877,18 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     }
+    const selecting = hasOwn(selectionChoices, tool);
+    if (selecting) lastSelection = tool;
+    const [label, icon] = selectionChoices[lastSelection];
+    selectionButton.querySelector('svg').innerHTML = icon;
+    selectionButton.querySelector('span').textContent = label;
+    selectionButton.title = label + ' Select';
+    selectionButton.setAttribute('aria-label', selectionButton.title);
+    selectionButton.classList.toggle('active', selecting);
+    selectionButton.setAttribute('aria-pressed', String(selecting));
     if (window.MindMap) MindMap.setTool(tool);
   }
+  MindMap.selectDrawingTool = setTool;
   function pressInkTool(tool) {
     if (!pointerAnnotation && (window._tool || inkTool) === tool) return true;
     closeSubMenus();
@@ -22367,6 +22896,10 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     return false;
   }
   function bindInkTool(tool, openSettings) {
+    if (openSettings) {
+      toolBtns[tool].classList.add('toolbar-disclosure');
+      toolBtns[tool].setAttribute('aria-haspopup', 'true');
+    }
     wireToolbarButton(toolBtns[tool], event => {
       if (pressInkTool(tool)) openSettings?.(event.currentTarget);
     });
@@ -22402,6 +22935,13 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   });
 
   const inkSelectTB = createToolbar({ id: 'inkSelectContainer', rows: [
+    { label: 'Selection shape', exclusive: true, buttons: Object.entries(selectionChoices).map(([tool, [name, icon]]) => ({
+      title: name, icon: svg(icon) + '<span>' + name + '</span>', data: { selectionTool: tool },
+      onClick: () => {
+        setTool(tool);
+        refreshInkSelectionToolbar(tool);
+      }
+    })) },
     { id: 'inkSelectionModes', buttons: [
       ['object', 'Whole object', '<path d="M4 4h16v16H4zM8 12l3 3 5-6"/>'],
       ['area', 'Ink in area', '<path d="M4 4h16v16H4z" stroke-dasharray="2 2"/><path d="M8 12h8"/>']
@@ -22420,13 +22960,18 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   ] });
   inkSelectTB.el.setAttribute('role', 'group');
   inkSelectTB.el.setAttribute('aria-label', 'Ink selection settings');
-  const inkAreaLabels = { select: 'Ink inside rectangle', lasso: 'Ink inside lasso', 'brush-select': 'Ink under brush' };
   const inkAreaOption = inkSelectTB.el.querySelector('[data-mode="area"]');
-  for (const [tool, areaLabel] of Object.entries(inkAreaLabels)) bindInkTool(tool, anchor => {
+  function refreshInkSelectionToolbar(tool) {
+    const [, icon, areaLabel] = selectionChoices[tool];
     inkAreaOption.title = areaLabel;
     inkAreaOption.setAttribute('aria-label', areaLabel);
     inkAreaOption.querySelector('span').textContent = areaLabel;
-    inkAreaOption.querySelector('svg').replaceWith(anchor.querySelector('svg').cloneNode(true));
+    inkAreaOption.querySelector('svg').innerHTML = icon;
+    for (const button of inkSelectTB.el.querySelectorAll('[data-selection-tool]')) {
+      const active = button.dataset.selectionTool === tool;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
     for (const button of inkSelectTB.el.querySelectorAll('[data-mode]')) {
       const active = button.dataset.mode === inkSelectionModes[tool];
       button.classList.toggle('active', active);
@@ -22438,8 +22983,19 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     }
-    inkSelectTB.toggle(anchor);
+  }
+  wireToolbarButton(selectionButton, () => {
+    if (pressInkTool(lastSelection)) {
+      refreshInkSelectionToolbar(lastSelection);
+      inkSelectTB.toggle(selectionButton);
+    }
   });
+  for (const id of ['tbSelect', 'tbShapes', 'tbInkActions', 'styleBtn', 'editPlus', 'annPlus',
+    'editAlign', 'editVAlign', 'editCellBg', 'tbBodyMenu']) {
+    const button = document.getElementById(id);
+    button.classList.add('toolbar-disclosure');
+    button.setAttribute('aria-haspopup', 'true');
+  }
 
   const inkActionsTB = createToolbar({ id: 'inkActionsContainer', rows: [
     { buttons: [
@@ -22606,13 +23162,13 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
 
   const penTB = createInkToolbar({ id: 'penContainer', tool: 'pen', name: 'Pen', rows: [
     { label: 'Style', exclusive: true, buttons: [
-      ['ballpoint', 'Ballpoint', '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'],
-      ['pencil', 'Pencil', '<path d="M17 3l4 4-12 12H5v-4z"/><line x1="13" y1="7" x2="17" y2="11"/>'],
-      ['fountain', 'Fountain', '<path d="M12 19c-2 0-4-2-4-5V6a4 4 0 0 1 8 0v8c0 3-2 5-4 5z"/><line x1="12" y1="19" x2="12" y2="22"/>'],
-      ['marker', 'Marker', '<rect x="4" y="8" width="12" height="6" rx="1"/><path d="M16 10h3l1 1-1 1h-3"/>'],
-      ['crayon', 'Crayon', '<path d="M4 18l3-1 11-11-2-2L5 15z"/><path d="M7 17l2 2"/>']
+      ['ballpoint', 'Ballpoint', '<path d="M10 3h4v10l-2 4-2-4zM14 4h3v6"/><circle cx="12" cy="19" r="1"/>'],
+      ['pencil', 'Pencil', '<path d="M17 3l4 4L9 19l-6 2 2-6zM5 15l4 4m4-12 4 4m-12 7 1 1"/>'],
+      ['fountain', 'Fountain', '<path d="M12 21 5 11l3-7h8l3 7zM12 13v8"/><circle cx="12" cy="11" r="2"/>'],
+      ['marker', 'Marker', '<path d="M8 13h8v8H8zM9 13V7l6-3v9M8 17h8"/>'],
+      ['crayon', 'Crayon', '<path d="M8 10h8v11H8zM8 10l2-6h4l2 6M8 13h8m-8 5h8"/>']
     ].map(([style, title, icon]) => ({
-      icon: svg(icon), title, data: { style }, onClick: () => {
+      icon: svg(icon) + '<span>' + title + '</span>', title, data: { style }, onClick: () => {
         window._penStyle = style;
         saveBrushSettings();
         applySelectedStrokeStyle({ penStyle: style });
@@ -22963,7 +23519,7 @@ document.addEventListener('keydown', (e) => {
   }
 
   // Typing starts title edit
-  if (!ctrl && !e.altKey && e.key.length === 1 && !e.metaKey) {
+  if (!ctrl && !e.altKey && e.key.length === 1 && !e.metaKey && n.el.dataset.focusPart !== 'body') {
     e.preventDefault();
     const editor = openTiptapEditor(n, 'title');
     editor?.runCommand('insertText', e.key, titleEditRange(editor, n));
@@ -23154,7 +23710,7 @@ function enableBodyCanvas(node) {
   let pan = null;
   node.startCanvasBodyPan = (event, target) => {
     if (event.button !== 0 || !event.isPrimary || !isEmpty(target) || mode !== 'select'
-        || editingNode || editorAnnotating || resizing || linkPick || crossEdgeSource) return;
+        || editingNode || editorAnnotating || resizing || crossEdgeSource) return;
     const start = {
       id: event.pointerId, x: event.clientX, y: event.clientY,
       left: node.innerPanX ?? 0, top: node.innerPanY ?? 0,
@@ -23224,46 +23780,61 @@ document.addEventListener('dblclick', (e) => {
 
 
 // =============================================================================
-// Phase 5: Cross-world links, off-page connectors, per-shadow conversion
+// Node references and shadow navigation
 // =============================================================================
-let linkPick = null; // { source, type }
-const crossLinks = []; // { id, fromId, toId, label }
-let selectedLink = null;
-let linkIdSeq = 1;
-
-function startLinkPick(source, type) {
-  linkPick = { source, type };
-  document.body.style.cursor = 'crosshair';
-  const tip = document.createElement('div');
-  tip.id = 'linkTip';
-  tip.textContent = type === 'shadow' ? 'Tap target for shadow' : 'Tap target for cross-ref';
-  tip.style.cssText = 'position:fixed;bottom:60px;left:50%;transform:translateX(-50%);background:#333;color:#fff;padding:6px 12px;border-radius:4px;z-index:500;font-size:13px;';
-  document.body.appendChild(tip);
+let noteActionTimer;
+function announceNoteAction(message) {
+  const status = document.getElementById('noteActionStatus');
+  clearTimeout(noteActionTimer);
+  status.textContent = message;
+  noteActionTimer = setTimeout(() => { status.textContent = ''; }, 3200);
 }
 
-function finishLinkPick(target) {
-  if (!linkPick || !target || target === linkPick.source) { cancelLinkPick(); return; }
-  const { source, type } = linkPick;
-  if (type === 'shadow') {
-    if (target._isShadow || isDescendant(target, source)) {
-      document.getElementById('linkTip').textContent = 'Choose an original outside this branch';
+function referencePasteActions(parent, point = null) {
+  const reference = MindMap.readCopiedReference();
+  if (!reference || isReadingNote(parent)) return [];
+  const local = reference.documentId === activeJmmId;
+  if (reference.kind === 'shadow' && !local) {
+    return [{ label: 'Paste as node link', run: () => pasteNodeReference({ ...reference, kind: 'link' }, parent, point) }];
+  }
+  return [{
+    label: reference.kind === 'shadow' ? 'Paste shadow' : 'Paste node link',
+    run: () => pasteNodeReference(reference, parent, point)
+  }];
+}
+
+function pasteNodeReference(reference, parent, point) {
+  if (!nodes.includes(parent) || isReadingNote(parent)) return;
+  const rect = parent.el.getBoundingClientRect();
+  const target = { parent, type: point ? 'body' : 'title',
+    point: point || { x: parent.side === 'left' ? rect.left : rect.right, y: rect.top } };
+  if (editingNode) closeTiptapEditor({ reflow: false, keepFullScreen: !!editorSaved?.element.contains(parent.el) });
+  const local = reference.documentId === activeJmmId;
+  const source = local && nodes.find(node => node.id === reference.targetId);
+  if (local && !source) {
+    announceNoteAction('The copied node is no longer in this map.');
+    return;
+  }
+  if (reference.kind === 'shadow') {
+    const pasted = source && applyDropAction('shadow', source, target);
+    if (!pasted) {
+      announceNoteAction('Choose a destination outside the copied node’s branch.');
       return;
     }
-    const sh = createShadowNode(target, source);
-    if (sh) sh._convertible = true;
+    pasted._convertible = true;
   } else {
-    const link = { id: linkIdSeq++, fromId: source.id, toId: target.id, label: '' };
-    crossLinks.push(link);
-    addConnectorBadge(source, target, link);
+    const title = escapeHtml(reference.title);
+    const linked = source ? makeDropLink(source) : createNode(title, parent.x, parent.y);
+    if (!source) {
+      linked.externalReferences = [reference];
+      linked.bodyHtml = '<p>Link to <a data-jmm-document="' + reference.documentId + '" data-node-id="' + reference.targetId
+        + '" href="#node-' + reference.targetId + '">' + title + '</a></p>';
+    }
+    attachDroppedNode(linked, placementForDrop(linked, target));
+    recordAdd(linked);
+    finishDropLayout(linked);
   }
-  cancelLinkPick();
-}
-
-function cancelLinkPick() {
-  linkPick = null;
-  document.body.style.cursor = '';
-  const tip = document.getElementById('linkTip');
-  if (tip) tip.remove();
+  MindMap.saveLibraryEdit?.();
 }
 
 function goToShadowSource(source) {
@@ -23282,91 +23853,6 @@ function goToShadowSource(source) {
     setMaximized(true);
   }
   selectAndPan(source);
-}
-
-function addConnectorBadge(source, target, link) {
-  if (!source.el) return;
-  let badge = source.el.querySelector('.xref-badge');
-  if (!badge) {
-    badge = document.createElement('div');
-    badge.className = 'xref-badge';
-    badge.style.cssText = 'position:absolute;right:-8px;top:-8px;min-width:18px;height:18px;background:#fff;border:1px solid #1976D2;border-radius:3px;font-size:10px;display:flex;align-items:center;justify-content:center;cursor:pointer;z-index:30;padding:0 3px;';
-    source.el.appendChild(badge);
-  }
-  badge.textContent = link && link.label ? link.label : '↗';
-  badge.title = (link && link.label) || target.text || 'link';
-  badge.onclick = (e) => { e.stopPropagation(); selectCrossLink(link || { fromId: source.id, toId: target.id }, badge); };
-  badge._link = link;
-}
-function selectCrossLink(link, badge) {
-  selectedLink = link;
-  document.querySelectorAll('.xref-badge.selected').forEach(b => b.classList.remove('selected'));
-  if (badge) badge.classList.add('selected');
-  showLinkMenu(link, badge);
-}
-function showLinkMenu(link, anchor) {
-  let menu = document.getElementById('linkMenu');
-  if (menu) menu.remove();
-  menu = document.createElement('div');
-  menu.id = 'linkMenu';
-  menu.className = 'menu';
-  menu.style.cssText = 'position:fixed;z-index:400;background:#fff;border:1px solid #ccc;border-radius:6px;padding:4px;box-shadow:0 3px 10px rgba(0,0,0,.15);display:flex;flex-direction:column;';
-  const src = nodes.find(n => n.id === link.fromId);
-  const tgt = nodes.find(n => n.id === link.toId);
-  const items = [
-    { label: 'Go to source', fn: () => resolveCrossLink(src) },
-    { label: 'Go to target', fn: () => resolveCrossLink(tgt) },
-    { label: 'Label…', fn: () => labelCrossLink(link, anchor) },
-    { label: 'Delete link', fn: () => deleteCrossLink(link) }
-  ];
-  items.forEach(it => {
-    const b = document.createElement('button');
-    b.textContent = it.label;
-    b.style.cssText = 'background:none;border:none;padding:6px 12px;text-align:left;cursor:pointer;font-size:13px;';
-    b.onclick = (e) => { e.stopPropagation(); it.fn(); menu.remove(); };
-    menu.appendChild(b);
-  });
-  document.body.appendChild(menu);
-  registerPopup(menu, anchor);
-  const r = anchor.getBoundingClientRect();
-  menu.style.left = r.left + 'px';
-  menu.style.top = (r.bottom + 4) + 'px';
-  // Clamp
-  const mr = menu.getBoundingClientRect();
-  if (mr.bottom > window.innerHeight - 8) menu.style.top = (window.innerHeight - mr.height - 8) + 'px';
-}
-function labelCrossLink(link, badge) {
-  const label = prompt('Link label:', link.label || '');
-  if (label === null) return;
-  link.label = label;
-  if (badge) {
-    badge.textContent = label || '↗';
-    badge.title = label || 'link';
-  }
-  avoidLabelOverlap();
-}
-function deleteCrossLink(link) {
-  const idx = crossLinks.indexOf(link);
-  if (idx >= 0) crossLinks.splice(idx, 1);
-  const src = nodes.find(n => n.id === link.fromId);
-  if (src && src.el) {
-    const badge = src.el.querySelector('.xref-badge');
-    if (badge) badge.remove();
-  }
-  selectedLink = null;
-}
-function avoidLabelOverlap() {
-  const badges = document.querySelectorAll('.xref-badge');
-  const placed = [];
-  badges.forEach(b => {
-    const r = b.getBoundingClientRect();
-    let shift = 0;
-    for (const p of placed) {
-      if (Math.abs(r.top - p.top) < 20 && Math.abs(r.left - p.left) < 40) shift += 22;
-    }
-    if (shift) b.style.transform = 'translateY(' + shift + 'px)';
-    placed.push({ top: r.top + shift, left: r.left });
-  });
 }
 
 function resolveCrossLink(target) {
@@ -23390,22 +23876,6 @@ function convertShadow(shadow) {
   // Detach from source updates
   shadow._source = null;
 }
-
-// Tap to finish link pick
-document.addEventListener('pointerdown', (e) => {
-  if (!linkPick) return;
-  const nodeEl = e.target.closest('.node');
-  if (nodeEl) {
-    const target = nodes.find(nd => nd.el === nodeEl);
-    if (target) { e.stopPropagation(); e.preventDefault(); finishLinkPick(target); }
-  } else {
-    cancelLinkPick();
-  }
-}, true);
-
-// Per-shadow conversion via long-press on shadow node dots is available;
-// expose convert on the node menu by patching showNodeMenu if needed.
-
 
 // =============================================================================
 // Phase 6: Document body type and PDF disassembly

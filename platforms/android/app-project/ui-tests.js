@@ -9,13 +9,15 @@ const MAP_URL = pathToFileURL(path.join(__dirname, 'app/src/main/assets/mindmap.
 async function openAttachmentTools(page) {
   const body = page.locator('.node.selected > .body > .body-content:is(.pdf-scroll, .image-scroll)');
   await body.dblclick({ position: { x: 12, y: 62 } });
-  await page.locator('#tbPointer[aria-pressed="true"]').waitFor();
+  await page.locator('#annBar').waitFor();
 }
 
 async function beginAttachmentPen(page) {
   await openAttachmentTools(page);
-  await page.locator('#tbPen').click();
-  await page.locator('#inkOverlay').waitFor();
+  const pen = page.locator('#tbPen');
+  const overlay = page.locator('#inkOverlay');
+  if (!await overlay.isVisible() || await pen.getAttribute('aria-pressed') !== 'true') await pen.click();
+  await overlay.waitFor();
 }
 
 async function downloadMapArchive(page) {
@@ -1536,21 +1538,20 @@ async function run() {
       const settings = preview.getByRole('group', { name: 'Ink selection settings' });
       const actionsButton = preview.getByRole('button', { name: 'Selected ink', exact: true });
       const actions = preview.getByRole('group', { name: 'Selected ink actions' });
+      const button = preview.locator('#tbSelect');
       const choose = async (tool, mode) => {
-        const button = preview.getByRole('button', { name: tool, exact: true });
-        await button.tap();
+        if (await button.getAttribute('aria-pressed') === 'false') {
+          await button.tap();
+          assert.equal(await settings.isVisible(), false);
+        }
         assert.equal(await button.getAttribute('aria-pressed'), 'true');
-        assert.equal(await settings.isVisible(), false);
         await button.tap();
+        await settings.getByRole('button', { name: tool, exact: true }).tap();
+        assert.equal(await button.getAttribute('aria-label'), tool + ' Select');
+        assert.equal(await button.innerText(), tool);
         await settings.getByRole('button', { name: mode, exact: true }).tap();
       };
-      const lasso = preview.getByRole('button', { name: 'Lasso Select', exact: true });
-      assert.equal(await lasso.innerText(), 'Lasso');
-      await lasso.tap();
-      assert.equal(await settings.isVisible(), false);
-      await lasso.tap();
-      assert.ok(await settings.getByRole('button', { name: 'Ink inside lasso', exact: true }).isVisible());
-      await settings.getByRole('button', { name: 'Whole object', exact: true }).tap();
+      await choose('Lasso', 'Whole object');
       await send('touchStart', [180, 145]);
       for (const point of [[210, 145], [210, 188], [180, 188]]) await send('touchMove', point);
       assert.ok(await previewAlpha(179, 158) > 180, 'The lasso border should close the active selection area');
@@ -1566,10 +1567,7 @@ async function run() {
       await draw([115, 110]);
       assert.deepEqual(await read(), [['#1346aa', 4]]);
 
-      const rectangle = preview.getByRole('button', { name: 'Rectangle Select', exact: true });
-      assert.equal(await rectangle.innerText(), 'Rectangle');
-      await choose('Rectangle Select', 'Ink inside rectangle');
-      assert.equal(await lasso.getAttribute('aria-pressed'), 'false');
+      await choose('Rectangle', 'Ink inside rectangle');
       await send('touchStart', [80, 85]);
       await send('touchMove', [185, 148]);
       await send('touchMove', [150, 130]);
@@ -1601,7 +1599,7 @@ async function run() {
       });
       assert.deepEqual(await pixels(), moved);
 
-      await choose('Brush Select', 'Ink under brush');
+      await choose('Brush', 'Ink under brush');
       await send('touchStart', [148, 148]);
       await send('touchMove', [148, 190]);
       assert.ok(await previewAlpha(136, 155) > 180, 'The brush border should follow the edge of the swept area');
@@ -5975,6 +5973,7 @@ async function run() {
         }
         const overlay = preview.locator('#inkOverlay');
         await openAttachmentTools(preview);
+        assert.equal(await preview.locator('#tbPointer').getAttribute('aria-pressed'), 'true');
         assert.equal(await overlay.isVisible(), false);
         assert.equal(await preview.locator('#annPen').isVisible(), false);
         await press(preview.locator('#tbPen'));
@@ -7674,6 +7673,244 @@ async function run() {
     }
   });
 
+  test('a body tap focuses the body without typing into its title', async () => {
+    const preview = await browser.newPage({ viewport: { width: 960, height: 768 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => loadJsonData({ schemaVersion: 2, nodes: [{
+        id: 7305, titleHtml: 'Title stays put', bodyHtml: '<p>Some text</p>', bodyW: 380, bodyH: 210, rolledUp: false
+      }] }));
+      const node = preview.locator('.node').filter({ hasText: 'Title stays put' });
+      await node.locator('.body-content').click();
+      assert.equal(await node.getAttribute('data-focus-part'), 'body');
+      await preview.locator('#tbBodyEdit').waitFor();
+      assert.equal(await preview.locator('#editBar').isVisible(), false);
+      await preview.keyboard.press('x');
+      assert.equal(await preview.evaluate(() => !!tiptapEditor), false);
+      await node.locator('.title').click();
+      assert.equal(await node.getAttribute('data-focus-part'), 'title');
+      await preview.keyboard.press('x');
+      await node.locator('.title .ProseMirror[contenteditable="true"]').waitFor();
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('direct double-taps edit canvas and PDF bodies without leaving full-screen', async () => {
+    const preview = await browser.newPage({ viewport: { width: 420, height: 860 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(8000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const content = pdfFixture([[612, 792]]).toString('base64');
+      for (const bodyType of ['canvas', 'attachment']) {
+        await preview.evaluate(({ bodyType, content }) => {
+          loadJsonData({ schemaVersion: 2, nodes: [{
+            id: 7306, titleHtml: 'Current body', bodyType, bodyW: 340, bodyH: 300, rolledUp: false,
+            ...(bodyType === 'attachment' ? { attachment: { name: 'Reference.pdf', mimeType: 'application/pdf', content },
+              pdfPreview: { open: true, page: 1, offset: 0 } } : {})
+          }] });
+          setMaximized(true, nodes[0]);
+          select(null);
+        }, { bodyType, content });
+        const overlay = preview.locator('#maxOverlay.open');
+        await preview.locator('.full-screen-motion').waitFor({ state: 'detached' });
+        if (bodyType === 'attachment') await overlay.locator('.pdf-page-image').first().waitFor();
+        const area = await overlay.locator('.maximized > .body > .body-content').boundingBox();
+        const x = area.x + 70, y = area.y + 140;
+        await preview.touchscreen.tap(x, y);
+        assert.equal(await preview.evaluate(() => pointerAnnotation), null);
+        await preview.touchscreen.tap(x, y);
+        await preview.waitForFunction(() => pointerAnnotation?.owner?.id === 7306);
+        assert.equal(await preview.evaluate(() => editorSaved?.node.id), 7306);
+        await preview.locator('#tbPen').tap();
+        await preview.locator('#inkOverlay').waitFor();
+        assert.equal(await preview.evaluate(() => editorSaved?.node.id), 7306);
+      }
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('a shadow keeps its own read-only view and scroll after reopening', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1000, height: 760 }, acceptDownloads: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        const text = Array.from({ length: 50 }, (_, index) => '<p>Line ' + index + '</p>').join('');
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7308, titleHtml: 'Source note', bodyHtml: text, bodyW: 320, bodyH: 160, rolledUp: false },
+          { id: 7309, parentId: 7308, titleHtml: 'Shadow note', bodyHtml: text, shadowSourceId: 7308,
+            bodyW: 320, bodyH: 160, rolledUp: false }
+        ] });
+        selectAndPan(nodes[1]);
+      });
+      const body = preview.locator('.node.selected > .body > .body-content');
+      await body.click({ position: { x: 40, y: 70 } });
+      const view = preview.getByRole('button', { name: 'Read-only view' });
+      await view.click();
+      assert.equal(await view.getAttribute('aria-pressed'), 'true');
+      assert.equal(await preview.locator('#tbBodyEdit').isVisible(), false);
+      await body.dblclick({ position: { x: 40, y: 70 } });
+      assert.equal(await preview.evaluate(() => !!tiptapEditor), false);
+      await body.locator('.live-preview').evaluate(element => { element.scrollTop = 340; });
+      await preview.waitForFunction(() => selected.noteScroll?.[1] === 340);
+      const saved = await preview.evaluate(() => MindMap.prepareJmmSave().content);
+      await preview.reload();
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(saved => {
+        loadJsonData(JSON.parse(saved));
+        select(nodes.find(node => node.id === 7309), { part: 'body' });
+      }, saved);
+      await preview.waitForFunction(() => selected.el.querySelector('.live-preview')?.scrollTop === 340);
+      assert.equal(await view.getAttribute('aria-pressed'), 'true');
+      await preview.evaluate(() => selectAndPan(nodes.find(node => node.id === 7308)));
+      await body.dblclick({ position: { x: 40, y: 70 } });
+      await body.locator('.ProseMirror[contenteditable="true"]').waitFor();
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('node menus create typed notes and paste a shadow into the body explicitly', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1000, height: 760 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7310, titleHtml: 'Paste destination', bodyHtml: '<p>Reference material</p>', bodyW: 380, bodyH: 220, rolledUp: false },
+          { id: 7311, parentId: 7310, titleHtml: 'Original reference', bodyHtml: '<p>The source content</p>' }
+        ] });
+        selectAndPan(nodes[1]);
+      });
+      const nodeMenu = preview.locator('#menu');
+      const dots = preview.locator('.node.selected > .titlebar > .dots');
+      await dots.click();
+      await nodeMenu.getByRole('button', { name: 'Copy reference' }).click();
+      await preview.getByRole('button', { name: 'Copy shadow reference' }).click();
+      await preview.locator('.node .title').getByText('Paste destination', { exact: true }).click();
+      assert.equal(await preview.evaluate(() => nodes.length), 2);
+      const body = preview.locator('.node.selected > .body > .body-content');
+      await body.click({ position: { x: 45, y: 105 } });
+      await preview.getByRole('button', { name: 'Body actions' }).click();
+      await preview.getByRole('button', { name: 'Paste shadow' }).click();
+      assert.deepEqual(await preview.evaluate(() => [selected._source?.id, selected.parent?.id, selected._inBody]),
+        [7311, 7310, true]);
+      await preview.evaluate(() => selectAndPan(nodes[0]));
+      await dots.click();
+      await nodeMenu.getByRole('button', { name: 'Create', exact: true }).click();
+      await preview.getByRole('button', { name: 'Create child' }).click();
+      await preview.locator('.type-menu').getByRole('button', { name: 'Document', exact: true }).click();
+      assert.equal(await preview.evaluate(() => selected.bodyType), 'document');
+      const sourceMap = await preview.evaluate(() => {
+        selectAndPan(nodes.find(node => node.id === 7311));
+        return activeJmmId;
+      });
+      await dots.click();
+      await nodeMenu.getByRole('button', { name: 'Copy reference' }).click();
+      await preview.getByRole('button', { name: 'Copy node link' }).click();
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [{ id: 7315, titleHtml: 'Other map' }] });
+        selectAndPan(nodes[0]);
+      });
+      await dots.click();
+      await nodeMenu.getByRole('button', { name: 'Paste node link' }).click();
+      assert.deepEqual(await preview.evaluate(() => [selected.externalReferences[0].documentId, selected.externalReferences[0].targetId]),
+        [sourceMap, 7311]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('a PDF shadow can publish its local ink layer to the source document', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1150, height: 810 }, acceptDownloads: true });
+    preview.setDefaultTimeout(10000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const content = pdfFixture([[612, 792]]).toString('base64');
+      await preview.evaluate(async content => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 7312, titleHtml: 'Reading list' },
+          { id: 7313, titleHtml: 'PDF source', parentId: 7312, bodyW: 320, bodyH: 300, rolledUp: false,
+            attachment: { name: 'Layer sample.pdf', mimeType: 'application/pdf', content } },
+          { id: 7314, titleHtml: 'PDF shadow', parentId: 7312, shadowSourceId: 7313, bodyW: 320, bodyH: 300, rolledUp: false }
+        ] });
+        await MindMap.openPdfViewer(nodes[1]);
+        await MindMap.openPdfViewer(nodes[2]);
+        setMaximized(true, nodes[2]);
+      }, content);
+      const layers = preview.getByRole('dialog', { name: 'PDF annotation layers' });
+      const openLayers = () => preview.locator('#maxOverlay').getByRole('button', { name: 'PDF annotation layers' }).click();
+      const visibleInk = () => preview.evaluate(() => nodes.slice(1).map(node =>
+        node.el.querySelectorAll('.pdf-page > svg.body-ink > polyline').length));
+      await openLayers();
+      await layers.getByRole('textbox', { name: 'Layer name' }).fill('Review marks');
+      await layers.getByRole('button', { name: 'Add layer' }).click();
+      const active = layers.getByRole('button', { name: 'Activate Review marks, This shadow' });
+      assert.equal(await active.getAttribute('aria-pressed'), 'true');
+      await layers.getByRole('button', { name: 'Done' }).click();
+      await preview.locator('#tbPen').click();
+      const ink = preview.locator('#inkOverlay');
+      await ink.waitFor();
+      const area = await ink.boundingBox();
+      await preview.mouse.move(area.x + 35, area.y + 45);
+      await preview.mouse.down();
+      await preview.mouse.move(area.x + 165, area.y + 65, { steps: 7 });
+      await preview.mouse.up();
+      await preview.locator('#tbPointer').click();
+      assert.deepEqual(await visibleInk(), [0, 1]);
+      await preview.locator('#maxOverlay .pdf-view-tools').getByRole('button', { name: 'Attachment actions' }).click();
+      const [exported] = await Promise.all([preview.waitForEvent('download'),
+        preview.getByRole('button', { name: 'Save attachment with annotations' }).click()]);
+      assert.ok((await readFile(await exported.path())).length > Buffer.from(content, 'base64').length);
+      const saved = await preview.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+      assert.ok(saved.nodes.find(node => node.id === 7314).pdfInkLayers[0].pages[1].includes('polyline'));
+      await openLayers();
+      await active.locator('.pdf-layer-thumb svg').waitFor();
+      await layers.getByRole('button', { name: 'Hide Review marks' }).click();
+      assert.deepEqual(await visibleInk(), [0, 0]);
+      await layers.getByRole('button', { name: 'Show Review marks' }).click();
+      assert.deepEqual(await visibleInk(), [0, 1]);
+      await layers.getByRole('combobox', { name: 'Merge into' }).selectOption('document');
+      preview.once('dialog', dialog => dialog.accept());
+      await layers.getByRole('button', { name: 'Merge', exact: true }).click();
+      assert.deepEqual(await visibleInk(), [1, 1]);
+      const stored = await preview.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+      assert.ok(stored.nodes.find(node => node.id === 7313).pdfInk[1].includes('polyline'));
+      assert.equal(stored.nodes.find(node => node.id === 7314).pdfInkLayers, undefined);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('system clipboard paste adds a PDF attachment to the destination note', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1000, height: 760 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const content = pdfFixture([[612, 792]]).toString('base64');
+      await preview.evaluate(content => {
+        const bytes = Uint8Array.from(atob(content), char => char.charCodeAt(0));
+        Object.defineProperty(navigator, 'clipboard', { value: {
+          read: async () => [{ types: ['application/pdf'],
+            getType: async () => new Blob([bytes], { type: 'application/pdf' }) }]
+        } });
+        loadJsonData({ schemaVersion: 2, nodes: [{ id: 7316, titleHtml: 'Clipboard target' }] });
+        selectAndPan(nodes[0]);
+      }, content);
+      await preview.locator('.node.selected > .titlebar > .dots').click();
+      await preview.locator('#menu').getByRole('button', { name: 'Paste from clipboard' }).click();
+      await preview.waitForFunction(() => selected?.attachment?.mimeType === 'application/pdf');
+      assert.deepEqual(await preview.evaluate(() => [selected.parent.id, selected.attachment.content]), [7316, content]);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('switching from Pen to Pointer keeps a full-screen body open and saves the ink', async () => {
     const preview = await browser.newPage({ viewport: { width: 412, height: 860 }, isMobile: true, hasTouch: true });
     preview.setDefaultTimeout(8000);
@@ -7762,7 +7999,10 @@ async function run() {
         await create.tap();
         assert.equal(await preview.evaluate(() => selected.parent.id), 7301);
 
-        await preview.locator('#editAnnotate').tap();
+        await body.tap({ position: { x: 50, y: 75 } });
+        assert.equal(await preview.evaluate(() => selected.id), 7301);
+        await preview.locator('#tbBodyEdit').tap();
+        await preview.locator(bodyType === 'canvas' ? '#tbPen' : '#editAnnotate').tap();
         const ink = preview.locator('#inkOverlay');
         await ink.waitFor();
         const surface = await ink.boundingBox();
@@ -7772,9 +8012,10 @@ async function run() {
           await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: start.x + offset, y: start.y + offset / 3 }] });
         }
         await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-        assert.deepEqual(await preview.evaluate(() => [bodyAnnotationNode.id, inkOverlay.strokes.length]), [7301, 1]);
+        assert.deepEqual(await preview.evaluate(() => [(bodyAnnotationNode || editingNode).id, inkOverlay.strokes.length]), [7301, 1]);
 
-        await preview.locator('#annText').tap();
+        await preview.locator('#tbPointer').tap();
+        assert.equal(await preview.evaluate(() => editorSaved?.node.id), 7301);
         await body.locator('svg.body-ink polyline').waitFor();
         assert.deepEqual(await preview.evaluate(() => {
           const map = MindMap.prepareJmmSave().content;
