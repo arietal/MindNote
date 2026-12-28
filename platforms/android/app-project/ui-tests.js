@@ -6,6 +6,18 @@ const { pathToFileURL } = require('url');
 
 const MAP_URL = pathToFileURL(path.join(__dirname, 'app/src/main/assets/mindmap.html')).href;
 
+async function openAttachmentTools(page) {
+  const body = page.locator('.node.selected > .body > .body-content:is(.pdf-scroll, .image-scroll)');
+  await body.dblclick({ position: { x: 12, y: 62 } });
+  await page.locator('#tbPointer[aria-pressed="true"]').waitFor();
+}
+
+async function beginAttachmentPen(page) {
+  await openAttachmentTools(page);
+  await page.locator('#tbPen').click();
+  await page.locator('#inkOverlay').waitFor();
+}
+
 async function downloadMapArchive(page) {
   await page.evaluate(() => MindMap.showJmmExport(nodes[0]));
   const save = page.getByRole('dialog', { name: 'Export JMM archive' }).getByRole('button', { name: 'Save JMM', exact: true });
@@ -448,7 +460,16 @@ async function run() {
       });
       assert.equal(painted.painted && painted.aligned, true);
       assert.ok(Math.abs(painted.x - 50 / 1.4) < 2);
+      await mapPage.getByRole('button', { name: 'Pointer', exact: true }).click();
+      await layer.waitFor({ state: 'hidden' });
+      await mapPage.getByRole('button', { name: 'Pen', exact: true }).click();
+      await layer.waitFor();
+      assert.equal(await mapPage.evaluate(() => inkOverlay.strokes.length), 1);
+      await mapPage.locator('#annPlus').click();
+      const insertMenu = mapPage.locator('#plusMenu');
+      await insertMenu.getByRole('button', { name: 'Table', exact: true }).waitFor();
       await mapPage.locator('#annText').click();
+      await insertMenu.waitFor({ state: 'hidden' });
       await mapPage.locator('#tbDone').click();
       await mapPage.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
       assert.equal(await mapPage.locator('.node .body.open').evaluate(body => getComputedStyle(body).backgroundColor), 'rgb(227, 242, 253)');
@@ -1273,6 +1294,122 @@ async function run() {
       assert.deepEqual(reopened, final);
     } finally {
       await preview.close();
+    }
+  });
+
+  test('long press offers ink clipboard actions over a selection and blank space', async () => {
+    const preview = await browser.newPage({ viewport: { width: 650, height: 780 }, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [{ id: 7765, titleHtml: 'Ink clipboard', bodyType: 'canvas',
+          rolledUp: false, bodyW: 350, bodyH: 295, bodyHtml: '<svg class="body-ink" width="350" height="295">' +
+            '<polyline points="30,110 175,110" stroke="#1346aa" stroke-width="4"/></svg>' }] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        startCanvasAnnotation(nodes[0]);
+      });
+      const overlay = await preview.locator('#inkOverlay').boundingBox();
+      const touch = await preview.context().newCDPSession(preview);
+      const at = (x, y) => ({ x: overlay.x + x, y: overlay.y + y });
+      const menu = preview.getByRole('group', { name: 'Ink clipboard' });
+      const hold = async (x, y) => {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at(x, y)] });
+        await menu.waitFor();
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      await preview.getByRole('button', { name: 'Rectangle Select', exact: true }).tap();
+      await preview.getByRole('button', { name: 'Whole object', exact: true }).tap();
+      const { x, y } = at(110, 110);
+      await preview.touchscreen.tap(x, y);
+      const pen = preview.locator('#tbPen');
+      await pen.tap();
+      const settings = preview.getByRole('group', { name: 'Pen settings' });
+      await settings.getByRole('button', { name: '#1e88e5', exact: true }).tap();
+      await settings.getByRole('button', { name: 'Dashed', exact: true }).tap();
+      await settings.getByRole('button', { name: 'Marker', exact: true }).tap();
+      await pen.tap();
+      assert.deepEqual(await preview.evaluate(() => selectedStrokes.map(({ color, dash, penStyle }) => [color, dash, penStyle])),
+        [['#1e88e5', '4', 'marker']]);
+      await hold(105, 110);
+      await menu.getByRole('button', { name: 'Copy', exact: true }).tap();
+      await hold(90, 205);
+      assert.equal(await menu.getByRole('button', { name: 'Cut', exact: true }).isDisabled(), true);
+      assert.equal(await menu.getByRole('button', { name: 'Copy', exact: true }).isDisabled(), true);
+      await menu.getByRole('button', { name: 'Paste', exact: true }).tap();
+      const positions = await preview.evaluate(() => inkOverlay.strokes.map(({ pts }) => pts[0].map(Math.round)));
+      assert.deepEqual(positions, [[30, 110], [90, 205]]);
+      await hold(125, 205);
+      await menu.getByRole('button', { name: 'Cut', exact: true }).tap();
+      assert.equal(await preview.evaluate(() => inkOverlay.strokes.length), 1);
+      await preview.locator('#tbUndo').tap();
+      assert.equal(await preview.evaluate(() => inkOverlay.strokes.length), 2);
+      const savedStyles = await preview.evaluate(() => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        return loadInk(nodes[0], nodes[0].bodyHtml).map(({ color, dash, penStyle }) => [color, dash, penStyle]);
+      });
+      assert.deepEqual(savedStyles, [['#1e88e5', '4', 'marker'], ['#1e88e5', '4', 'marker']]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('the ink clipboard shares styled ink across tabs and reloads', async () => {
+    const context = await browser.newContext({ viewport: { width: 650, height: 780 }, hasTouch: true });
+    const styledInk = '<svg class="body-ink" width="350" height="295">' +
+      '<polyline points="30,110 175,110" stroke="#1e88e5" stroke-width="15.4" stroke-opacity="0.319" ' +
+      'stroke-dasharray="4" data-pen-style="marker" data-pen-width="7" data-pen-opacity="0.58"/></svg>';
+    const openCanvas = async (tab, bodyHtml) => {
+      await tab.waitForFunction(() => initComplete);
+      await tab.evaluate(markup => {
+        loadJsonData({ schemaVersion: 2, nodes: [{ id: 7766, titleHtml: 'Shared ink clipboard', bodyType: 'canvas',
+          rolledUp: false, bodyW: 350, bodyH: 295, bodyHtml: markup }] });
+        select(nodes[0]);
+        panToNodeInstant(nodes[0]);
+        startCanvasAnnotation(nodes[0]);
+      }, bodyHtml);
+      const { x, y } = await tab.locator('#inkOverlay').boundingBox();
+      const touch = await context.newCDPSession(tab);
+      const menu = tab.getByRole('group', { name: 'Ink clipboard' });
+      const hold = async (offsetX, offsetY) => {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x + offsetX, y: y + offsetY }] });
+        await menu.waitFor();
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      return { x, y, menu, hold };
+    };
+    try {
+      const source = await context.newPage();
+      await source.goto(MAP_URL);
+      const from = await openCanvas(source, styledInk);
+      await source.getByRole('button', { name: 'Rectangle Select', exact: true }).tap();
+      await source.getByRole('button', { name: 'Whole object', exact: true }).tap();
+      await source.touchscreen.tap(from.x + 110, from.y + 110);
+
+      const target = await context.newPage();
+      await target.goto(MAP_URL);
+      const to = await openCanvas(target, '');
+      await to.hold(90, 205);
+      const paste = to.menu.getByRole('button', { name: 'Paste', exact: true });
+      assert.equal(await paste.isDisabled(), true);
+
+      await from.hold(105, 110);
+      await from.menu.getByRole('button', { name: 'Copy', exact: true }).tap();
+      await paste.tap();
+      const readStyles = () => target.evaluate(() => inkOverlay.strokes.map(({ color, width, dash, penStyle, alpha }) =>
+        [color, width, dash, penStyle, alpha]));
+      const expected = [['#1e88e5', 7, '4', 'marker', 0.58]];
+      assert.deepEqual(await readStyles(), expected);
+
+      await source.close();
+      await target.reload();
+      const reloaded = await openCanvas(target, '');
+      assert.deepEqual(await readStyles(), []);
+      await reloaded.hold(90, 205);
+      await reloaded.menu.getByRole('button', { name: 'Paste', exact: true }).tap();
+      assert.deepEqual(await readStyles(), expected);
+    } finally {
+      await context.close();
     }
   });
 
@@ -5263,6 +5400,228 @@ async function run() {
     }
   });
 
+  test('pen and highlighter preferences are kept per map and included in a JMM save', async () => {
+    const preview = await browser.newPage({ viewport: { width: 820, height: 760 } });
+    const fresh = await browser.newPage();
+    const map = { schemaVersion: 2, documentId: '7081beaa-f390-4f50-8ce5-98d6e6116151', name: 'Brush settings',
+      nodes: [{ id: 81, titleHtml: 'Brushes', bodyHtml: '<p>Brush settings</p>', rolledUp: false }] };
+    try {
+      await preview.goto(MAP_URL);
+      const defaults = await preview.evaluate(() => readBrushSettings());
+      await preview.evaluate(map => {
+        loadJsonData(map);
+        selectAndPan(nodes[0]);
+      }, map);
+      await preview.locator('.node.selected > .body > .body-content').dblclick();
+      await preview.locator('.node.editing .ProseMirror').waitFor();
+      await preview.locator('#editAnnotate').click();
+      await preview.locator('#tbPen').click();
+      const pen = preview.getByRole('group', { name: 'Pen settings' });
+      await pen.getByRole('button', { name: '#1e88e5', exact: true }).click();
+      await pen.getByRole('button', { name: 'Pencil', exact: true }).click();
+      await pen.getByRole('button', { name: 'Dashed', exact: true }).click();
+      await pen.getByRole('slider', { name: 'Thickness' }).fill('6');
+      await pen.getByRole('slider', { name: 'Opacity' }).fill('85');
+      await preview.locator('#tbHighlighter').click();
+      const highlighter = preview.getByRole('group', { name: 'Highlighter settings' });
+      await highlighter.getByRole('button', { name: '#43a047', exact: true }).click();
+      await highlighter.getByRole('slider', { name: 'Thickness' }).fill('24');
+      await highlighter.getByRole('slider', { name: 'Opacity' }).fill('42');
+      const expected = { pen: { color: '#1e88e5', width: 6, opacity: 0.85, style: 'pencil', dash: '4' },
+        highlighter: { color: '#43a047', width: 24, opacity: 0.42 } };
+      const saved = await preview.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+      assert.deepEqual(saved.brushSettings, expected);
+      const isolated = await preview.evaluate(map => {
+        loadJsonData({ ...map, documentId: '7081beaa-f390-4f50-8ce5-98d6e6116152' });
+        const other = readBrushSettings();
+        loadJsonData(map);
+        return { other, reopened: readBrushSettings() };
+      }, map);
+      assert.deepEqual(isolated, { other: defaults, reopened: expected });
+      await fresh.goto(MAP_URL);
+      assert.deepEqual(await fresh.evaluate(saved => {
+        loadJsonData(saved);
+        return readBrushSettings();
+      }, saved), expected);
+    } finally {
+      await fresh.close();
+      await preview.close();
+    }
+  });
+
+  test('attachment annotation switches between Pointer and Pen to move a node or label', async () => {
+    for (const pdf of [true, false]) {
+      const preview = await browser.newPage({ viewport: { width: pdf ? 820 : 393, height: 760 }, hasTouch: !pdf });
+      try {
+        await preview.goto(MAP_URL);
+        await preview.waitForFunction(() => initComplete);
+        await preview.evaluate(pdfContent => {
+          const picture = document.createElement('canvas');
+          picture.width = picture.height = 320;
+          const attachment = pdfContent
+            ? { name: 'Brief.pdf', mimeType: 'application/pdf', content: pdfContent }
+            : { name: 'Picture.png', mimeType: 'image/png', content: picture.toDataURL().split(',')[1] };
+          loadJsonData({ schemaVersion: 2, name: 'Markup', nodes: [
+            { id: 2480, titleHtml: 'Root', branchLayout: 'list' },
+            { id: 2481, parentId: 2480, titleHtml: 'Markup', bodyType: 'attachment', rolledUp: false, attachment }
+          ] });
+          selectAndPan(nodes[1]);
+        }, pdf ? pdfFixture([[612, 792], [612, 792]]).toString('base64') : null);
+        const press = button => pdf ? button.click() : button.tap();
+        if (pdf) {
+          await press(preview.getByRole('button', { name: 'View PDF', exact: true }));
+          await preview.getByRole('img', { name: 'Page 1 of 2 in Brief.pdf' }).waitFor();
+        }
+        const overlay = preview.locator('#inkOverlay');
+        await openAttachmentTools(preview);
+        assert.equal(await overlay.isVisible(), false);
+        assert.equal(await preview.locator('#annPen').isVisible(), false);
+        await press(preview.locator('#tbPen'));
+        await overlay.waitFor();
+        assert.equal(await preview.locator('#editBar').isVisible(), false);
+        assert.equal(await preview.locator('#annText').isVisible(), false);
+        assert.equal(await preview.locator('#imageInkDone').isVisible(), true);
+
+        const draw = async (height, count) => {
+          const box = await overlay.boundingBox();
+          const x = box.x + box.width * 0.5;
+          const y = box.y + box.height * height;
+          assert.equal(await preview.evaluate(({ x, y }) => document.elementFromPoint(x, y).id, { x, y }), 'inkOverlay');
+          await preview.mouse.move(x, y);
+          await preview.mouse.down();
+          await preview.mouse.move(box.x + box.width * 0.75, y + 12, { steps: 5 });
+          await preview.mouse.up();
+          await preview.waitForFunction(expected => inkOverlay.strokes.length === expected, count);
+        };
+        await draw(0.45, 1);
+
+        const insert = preview.locator('#annPlus');
+        const menu = preview.locator('#plusMenu');
+        await press(insert);
+        await menu.getByRole('button', { name: 'Text label', exact: true }).waitFor();
+        await press(insert);
+        await menu.waitFor({ state: 'hidden' });
+        const chooseInsertion = async () => {
+          await press(insert);
+          await press(menu.getByRole('button', { name: pdf ? 'Node' : 'Text label', exact: true }));
+          await preview.locator('#attachmentPlacementHint').waitFor();
+          assert.equal(await preview.evaluate(() => bodyAnnotationNode.children.length), 0);
+        };
+        await chooseInsertion();
+        await press(preview.getByRole('button', { name: 'Cancel', exact: true }));
+        await preview.locator('#attachmentPlacementBar').waitFor({ state: 'hidden' });
+        await overlay.waitFor();
+        await chooseInsertion();
+
+        if (pdf) {
+          const box = await overlay.boundingBox();
+          await preview.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await preview.mouse.down();
+          await preview.mouse.move(box.x + box.width / 2 + 24, box.y + box.height / 2, { steps: 3 });
+          await preview.mouse.up();
+          assert.deepEqual(await preview.evaluate(() => [bodyAnnotationNode.children.length, inkOverlay.strokes.length]), [0, 1]);
+          await press(preview.getByRole('button', { name: 'Next PDF page', exact: true }));
+          await preview.getByRole('img', { name: 'Page 2 of 2 in Brief.pdf' }).waitFor();
+        }
+
+        const stage = preview.locator(pdf ? '.pdf-page[data-pdf-page="2"]' : '.image-page');
+        const tap = await stage.evaluate(stage => {
+          const rect = stage.getBoundingClientRect();
+          const viewport = stage.closest('.pdf-scroll, .image-scroll').getBoundingClientRect();
+          const x = (Math.max(rect.left, viewport.left) + Math.min(rect.right, viewport.right)) / 2;
+          const y = (Math.max(rect.top, viewport.top) + Math.min(rect.bottom, viewport.bottom)) / 2;
+          return { x, y, relativeX: (x - rect.left) / rect.width, relativeY: (y - rect.top) / rect.height };
+        });
+        if (pdf) await preview.mouse.click(tap.x, tap.y);
+        else await preview.touchscreen.tap(tap.x, tap.y);
+        await preview.locator('#annBar').waitFor({ state: 'hidden' });
+        const inserted = await preview.evaluate(() => ({
+          anchor: selected.attachmentAnchor, parent: selected.parent?.id,
+          label: !!selected.titleHidden, field: editingField
+        }));
+        assert.equal(inserted.anchor.page, pdf ? 2 : 0);
+        assert.ok(Math.abs(inserted.anchor.x - tap.relativeX) < 0.02 && Math.abs(inserted.anchor.y - tap.relativeY) < 0.02);
+        assert.equal(inserted.parent, 2481);
+        assert.equal(inserted.label, !pdf);
+        assert.equal(inserted.field, pdf ? 'title' : 'body');
+        const text = pdf ? 'Page note' : 'Image label';
+        await preview.locator('.node.editing .ProseMirror').fill(text);
+        const id = await preview.evaluate(() => editingNode.id);
+        await press(preview.locator('#tbDone'));
+        await overlay.waitFor();
+        const pointer = preview.getByRole('button', { name: 'Pointer', exact: true });
+        await press(pointer);
+        assert.equal(await pointer.getAttribute('aria-pressed'), 'true');
+        await overlay.waitFor({ state: 'hidden' });
+        assert.equal(await preview.locator('#annText').isVisible(), false);
+        assert.equal(await preview.locator('#editBar').isVisible(), false);
+        assert.equal(await preview.evaluate(() => document.querySelector('.body-canvas').inert), false);
+        if (pdf) {
+          const scrollport = preview.locator('.pdf-scroll');
+          const scrollTop = await scrollport.evaluate(el => el.scrollTop);
+          const box = await scrollport.boundingBox();
+          await preview.mouse.move(box.x + 18, box.y + box.height - 18);
+          await preview.mouse.down();
+          await preview.mouse.move(box.x + 18, box.y + box.height + 22, { steps: 5 });
+          await preview.mouse.up();
+          assert.ok(await scrollport.evaluate(el => el.scrollTop) < scrollTop);
+          await scrollport.evaluate((el, top) => { el.scrollTop = top; }, scrollTop);
+        }
+
+        const item = preview.locator('.body-canvas > .node').filter({ hasText: text });
+        const grip = item.locator(pdf ? '.title' : '.live-preview');
+        if (pdf) await grip.click({ position: { x: 12, y: 10 } });
+        else await grip.tap({ position: { x: 12, y: 10 } });
+        assert.equal(await preview.evaluate(() => selected.id), id);
+        const itemBox = await grip.boundingBox();
+        const pageBox = await stage.boundingBox();
+        const start = { x: Math.round(itemBox.x + 12), y: Math.round(itemBox.y + 10) };
+        const dx = -23;
+        const dy = 20;
+        if (pdf) {
+          await preview.mouse.move(start.x, start.y);
+          await preview.mouse.down();
+          await preview.mouse.move(start.x + dx, start.y + dy, { steps: 4 });
+          await preview.mouse.up();
+        } else {
+          const touch = await preview.context().newCDPSession(preview);
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: start.x + dx, y: start.y + dy }] });
+          await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        }
+        const moved = await preview.evaluate(() => ({
+          anchor: selected.attachmentAnchor, text: selected.el.textContent.trim()
+        }));
+        assert.equal(moved.anchor.page, inserted.anchor.page);
+        assert.ok(Math.abs(moved.anchor.x - inserted.anchor.x - dx / pageBox.width) < 0.02);
+        assert.ok(Math.abs(moved.anchor.y - inserted.anchor.y - dy / pageBox.height) < 0.02);
+        assert.ok(moved.text.includes(text));
+
+        await press(preview.getByRole('button', { name: 'Pen', exact: true }));
+        await overlay.waitFor();
+        assert.equal(await pointer.getAttribute('aria-pressed'), 'false');
+        const resumed = await preview.evaluate(text => ({
+          owner: bodyAnnotationNode.id, page: MindMap.pdfAnnotationSurface(bodyAnnotationNode)?.page ?? 0,
+          text: bodyAnnotationNode.children[0].el.textContent.includes(text),
+          strokes: inkOverlay.strokes.length
+        }), text);
+        assert.deepEqual(resumed, { owner: 2481, page: pdf ? 2 : 0, text: true, strokes: pdf ? 0 : 1 });
+        await draw(0.65, pdf ? 1 : 2);
+        await press(preview.locator('#imageInkDone'));
+        await overlay.waitFor({ state: 'hidden' });
+        assert.equal(await preview.evaluate(() => selected.el.querySelector(':scope > .body > .body-canvas').inert), false);
+        if (pdf) assert.deepEqual(await preview.evaluate(() => Object.keys(selected.pdfInk)), ['1', '2']);
+        const reopenedAnchor = await preview.evaluate(id => {
+          loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+          return nodes.find(node => node.id === id).attachmentAnchor;
+        }, id);
+        assert.deepEqual(reopenedAnchor, moved.anchor);
+      } finally {
+        await preview.close();
+      }
+    }
+  });
+
   test('two fingers pan and zoom a PDF during annotation without writing ink', async () => {
     const preview = await browser.newPage({ viewport: { width: 393, height: 760 }, isMobile: true, hasTouch: true });
     preview.setDefaultTimeout(10000);
@@ -5281,7 +5640,7 @@ async function run() {
       const pages = preview.locator('.pdf-page');
       const first = pages.first();
       await first.getByRole('img').waitFor();
-      await preview.locator('#editAnnotate').tap();
+      await beginAttachmentPen(preview);
       const overlay = preview.locator('#inkOverlay');
       await overlay.waitFor();
 
@@ -5493,7 +5852,7 @@ async function run() {
       assert.ok(full.pageWidth > inline.pageWidth * 1.5);
       compareScale(inline, full);
 
-      await preview.locator('#editAnnotate').tap();
+      await beginAttachmentPen(preview);
       const overlay = preview.locator('#inkOverlay');
       await overlay.waitFor();
       const touch = await preview.context().newCDPSession(preview);
@@ -5638,7 +5997,7 @@ async function run() {
       assert.deepEqual(rendered, [0, 0, 0, 255]);
 
       const draw = async (x, y) => {
-        await preview.locator('#editAnnotate').click();
+        await beginAttachmentPen(preview);
         const surface = reader.locator('#inkOverlay');
         const box = await surface.boundingBox();
         await preview.mouse.move(box.x + x, box.y + y);
@@ -5747,7 +6106,7 @@ async function run() {
         panToNodeInstant(nodes[0]);
         return bytes;
       });
-      await preview.locator('#editAnnotate').click();
+      await beginAttachmentPen(preview);
       const area = await preview.locator('#inkOverlay').boundingBox();
       await preview.evaluate(() => { window._color = '#ff0000'; window._width = 10; });
       await preview.mouse.move(area.x + 70, area.y + 70);
@@ -5817,7 +6176,7 @@ async function run() {
         MindMap.setTool('pen');
         MindMap.setWidth(4);
       });
-      await preview.locator('#editAnnotate').tap();
+      await beginAttachmentPen(preview);
       const overlay = preview.locator('.image-page > #inkOverlay');
       await overlay.waitFor();
       const draw = async y => {
@@ -5888,7 +6247,7 @@ async function run() {
       await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
       await preview.waitForFunction(() => document.querySelector('.image-scroll').scrollTop > 100);
 
-      await preview.locator('#editAnnotate').tap();
+      await beginAttachmentPen(preview);
       const overlay = preview.locator('.image-page > #inkOverlay');
       await overlay.waitFor();
       const area = await overlay.boundingBox();
@@ -5902,7 +6261,17 @@ async function run() {
       const points = await ink.locator('polyline').getAttribute('points');
       assert.ok(Number(points.split(' ')[0].split(',')[1]) > 100, 'Ink starts within the scrolled image');
 
-      const beforeRoll = await scroller.evaluate(el => el.scrollTop);
+      const beforeRoll = await scroller.evaluate(el => new Promise(resolve => {
+        let previous = el.scrollTop, stableFrames = 0;
+        const measure = () => {
+          const top = el.scrollTop;
+          stableFrames = top === previous ? stableFrames + 1 : 0;
+          previous = top;
+          if (stableFrames >= 8) resolve(top);
+          else requestAnimationFrame(measure);
+        };
+        requestAnimationFrame(measure);
+      }));
       const roll = preview.locator('.node.selected > .titlebar > .rollup');
       await roll.tap();
       await preview.locator('.node.selected.rolled').waitFor();
