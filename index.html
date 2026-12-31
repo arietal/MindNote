@@ -3825,6 +3825,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node.selected .body.open .body-content { overflow: auto; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; }
   .body .resize { position: absolute; right: 0; bottom: 0; width: 18px; height: 18px; cursor: se-resize; background: linear-gradient(135deg, transparent 50%, #aaa 50%); border-radius: 0 0 8px 0; z-index: 6; }
   .node .fold { position: absolute; left: -22px; top: 18px; width: 18px; height: 18px; background: #555; border-radius: 50%; text-align: center; line-height: 18px; font-size: 11px; color: #fff; z-index: 3; }
+  .node > .fold[data-link-reveal] { background: #1963aa; outline: 2px dashed #1963aa; outline-offset: 2px; }
   .controls { position: absolute; top: 12px; left: 12px; display: flex; gap: 8px; z-index: 10; }
   .node-btn { position: absolute; width: 22px; height: 22px; border-radius: 50%; background: #333; color: #fff; border: 1px solid #666; font-size: 14px; z-index: 20; display: none; line-height: 20px; text-align: center; padding: 0; transition: background 0.15s, transform 0.15s; }
   .node-btn:hover { background: #555; transform: scale(1.1); }
@@ -6292,6 +6293,8 @@ const edgesSvg = document.getElementById('edges');
 const annLayer = document.getElementById('annLayer');
 let nodes = [];
 let selected = null;
+let linkedNodeReveal = null;
+let followingNodeLink = false;
 let selectedCloud = null;
 let activeJmmId = null;
 let hasBrushSettings = false;
@@ -6307,7 +6310,15 @@ let multi = new Set();
 function syncMulti() {
   selectedCloud = null;
   for (const node of multi) if (node.el.hasAttribute('data-map-minimized')) multi.delete(node);
-  const active = multi.size ? [...multi][multi.size - 1] : null;
+  const previousReveal = linkedNodeReveal;
+  const active = restoreLinkedNodeSelection([...multi].at(-1) ?? null);
+  if (previousReveal && !linkedNodeReveal) {
+    for (const node of multi) if (!node.el.isConnected) multi.delete(node);
+    if (active) {
+      multi.delete(active);
+      multi.add(active);
+    }
+  }
   for (const node of nodes) {
     node.el.classList.toggle('selected', multi.has(node));
     if (node !== active) delete node.el.dataset.focusPart;
@@ -6897,9 +6908,13 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   };
   const foldBtn = el.querySelector('.fold');
   function updateFoldBtn() {
-    foldBtn.style.display = n.children.some(child => sharesParentCanvas(child, n)) ? 'block' : 'none';
+    const transient = !!linkedBranchChild(n);
+    foldBtn.style.display = transient || n.children.some(child => sharesParentCanvas(child, n)) ? 'block' : 'none';
     const leftSide = n.side === 'left';
-    foldBtn.textContent = n.folded ? (leftSide ? '◀' : '▶') : '▼';
+    foldBtn.toggleAttribute('data-link-reveal', transient);
+    if (transient) foldBtn.title = 'Showing the linked path temporarily. Click to unfold this branch.';
+    else foldBtn.removeAttribute('title');
+    foldBtn.textContent = transient ? '⋯' : n.folded ? (leftSide ? '◀' : '▶') : '▼';
     foldBtn.style.left = leftSide ? 'calc(100% + 4px)' : '-22px';
     // Position fold at vertical center of titlebar, not fixed 18px
     const tbH = titlebar ? titlebar.offsetHeight : 36;
@@ -6907,29 +6922,10 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   }
   foldBtn.onclick = (e) => {
     e.stopPropagation();
+    linkedNodeReveal?.branches.delete(n);
     n.folded = !n.folded;
     el.classList.toggle('folded', n.folded);
-    function hideSubtree(node, hide) {
-      node.children.forEach(c => {
-        if (hide) {
-          if (c.el.parentNode) c.el.remove();
-          if (c.boardHandle && c.boardHandle.parentNode) c.boardHandle.remove();
-          if (c.layer) c.layer.style.display = 'none';
-        } else {
-          if (!c.el.parentNode) {
-            nodeContainer(c).appendChild(c.el);
-            fadeIn(c);
-            if (!c.rolledUp && c.pdfPreview?.open && MindMap.isPdfNode(c)) MindMap.openPdfViewer(c, { focus: false });
-          }
-          if (c.boardHandle && !c.boardHandle.parentNode) content.appendChild(c.boardHandle);
-          if (!c.el.hasAttribute('data-map-minimized')) c.el.style.display = '';
-          if (c.layer) c.layer.style.display = c.folded ? 'none' : '';
-        }
-        hideSubtree(c, hide || c.folded);
-      });
-    }
-    hideSubtree(n, n.folded);
-    if (n.layer) n.layer.style.display = n.folded ? 'none' : '';
+    refreshBranchVisibility(n);
     updateFoldBtn();
     if (n.folded) refreshNodeSelection(n);
     layoutPreservingNode(n);
@@ -7161,8 +7157,7 @@ function sharesParentCanvas(child, parent) {
 function shiftSubtree(n, dx, dy) {
   if (!dx && !dy) return;
   shiftNode(n, dx, dy);
-  if (n.folded) return;
-  for (const child of n.children) {
+  for (const child of visibleBranchChildren(n)) {
     if (child.type === 'floating' || !sharesParentCanvas(child, n)) continue;
     shiftSubtree(child, dx, dy);
   }
@@ -7422,6 +7417,9 @@ function handleBoardDblClick(n, e) {
 }
 function select(n, { cloud = null, part = null } = {}) {
   if (n?.el.hasAttribute('data-map-minimized')) n = null;
+  const next = restoreLinkedNodeSelection(n);
+  if (next !== n) part = null;
+  n = next;
   if (selectedCanvasModel && selectedCanvasModel.view !== n) selectCanvasModel(null);
   const prev = selected;
   multi.clear();
@@ -7596,9 +7594,41 @@ function createNewNode(title, x, y, parent, { creator = parent, type = 'normal',
   return node;
 }
 
+function linkedBranchChild(node) {
+  const child = node.folded ? linkedNodeReveal?.branches.get(node) : null;
+  return child?.parent === node ? child : null;
+}
+
+function visibleBranchChildren(node) {
+  if (!node.folded) return node.children;
+  const child = linkedBranchChild(node);
+  return child ? [child] : [];
+}
+
+function refreshBranchVisibility(node, visible = node.el.isConnected) {
+  if (node.layer) node.layer.style.display = visible && !node.folded ? '' : 'none';
+  const linkedChild = linkedBranchChild(node);
+  for (const child of node.children) {
+    const show = visible && (!node.folded || child === linkedChild);
+    if (show) {
+      if (!child.el.parentNode) {
+        nodeContainer(child).appendChild(child.el);
+        fadeIn(child);
+        if (!child.rolledUp && child.pdfPreview?.open && MindMap.isPdfNode(child)) MindMap.openPdfViewer(child, { focus: false });
+      }
+      if (child.boardHandle && !child.boardHandle.parentNode) content.appendChild(child.boardHandle);
+      if (!child.el.hasAttribute('data-map-minimized')) child.el.style.display = '';
+    } else {
+      child.el.remove();
+      child.boardHandle?.remove();
+    }
+    refreshBranchVisibility(child, show);
+  }
+}
+
 function mountBranchNode(node) {
   const parent = node.parent;
-  if (parent && (parent.folded || !parent.el.isConnected)) {
+  if (parent && (!parent.el.isConnected || (parent.folded && linkedBranchChild(parent) !== node))) {
     node.el.remove();
   } else {
     const container = nodeContainer(node);
@@ -8461,7 +8491,7 @@ function showNodeMenu(n, anchor) {
     const target = nodes.find(node => node.id === n.nodeLinkId);
     if (target) {
       const sourceBtn = menuAction('Go to linked node', MENU_ICONS.crossRef);
-      sourceBtn.onclick = () => { hideMenu(); goToShadowSource(target); };
+      sourceBtn.onclick = () => { hideMenu(); goToShadowSource(target, { temporary: true }); };
       menu.appendChild(sourceBtn);
     }
   }
@@ -9266,7 +9296,7 @@ function subtreeBounds(n, lanesByColumn) {
       b.maxX = Math.max(b.maxX, lane.x + lane.width);
       b.maxY = Math.max(b.maxY, lane.y + lane.height);
     }
-    if (!node.folded) node.children.filter(child => sharesParentCanvas(child, node)).forEach(includeFrames);
+    visibleBranchChildren(node).filter(child => sharesParentCanvas(child, node)).forEach(includeFrames);
   }
   includeFrames(n);
   return b;
@@ -9281,8 +9311,7 @@ function subtreePoints(n, pad) {
   function add(node) {
     addRect({ x: node.x, y: node.y, width: nodeW(node), height: nodeH(node) });
     if (node.type === 'board') addRect(boardFrameRect(node));
-    if (node.folded) return;
-    node.children.forEach(c => {
+    visibleBranchChildren(node).forEach(c => {
       if (sharesParentCanvas(c, node) && c.el.style.display !== 'none') add(c);
     });
   }
@@ -10476,8 +10505,8 @@ function matrixLaneFrames(visibleNodes) {
   const visible = new Set(visibleNodes);
   const frames = [];
   for (const root of visible) {
-    if (!isMatrixRoot(root) || root.folded) continue;
-    const lanes = root.children.filter(column => isMatrixColumn(column) && visible.has(column))
+    if (!isMatrixRoot(root)) continue;
+    const lanes = visibleBranchChildren(root).filter(column => isMatrixColumn(column) && visible.has(column))
       .map(column => ({ column, bounds: subtreeBounds(column) }));
     if (!lanes.length) continue;
     const top = Math.min(...lanes.map(lane => lane.bounds.minY)) - MATRIX_LANE_PADDING;
@@ -11668,11 +11697,11 @@ function attachDroppedNode(node, destination, { keepFolded = false } = {}) {
     for (const nested of child.children) {
       const rootInOwnBody = nested._inBody && nested.isNestedMapRoot;
       if (!rootInOwnBody) nested.side = child.side;
-      mount(nested, inside || rootInOwnBody, visible && !child.folded);
+      mount(nested, inside || rootInOwnBody, visible && (!child.folded || linkedBranchChild(child) === nested));
     }
   }
   if (parent?.folded && !keepFolded) parent.el.querySelector(':scope > .fold')?.click();
-  mount(node, !!node._inBody, !parent || (!parent.folded && parent.el.isConnected));
+  mount(node, !!node._inBody, !parent || (parent.el.isConnected && (!parent.folded || linkedBranchChild(parent) === node)));
   previous?.updateFoldBtn?.();
   parent?.updateFoldBtn?.();
   updateRollButtons();
@@ -11867,7 +11896,7 @@ function layoutRootFor(n) {
 
 function layoutBranchModes(root, isNestedLayout, savedGeometry) {
   const hGap = 40, vGap = 24;
-  const visibleChildren = node => node.folded ? [] : node.children.filter(child =>
+  const visibleChildren = node => visibleBranchChildren(node).filter(child =>
     child.type !== 'floating' && sharesParentCanvas(child, node) &&
     child.el.isConnected && child.el.style.display !== 'none');
 
@@ -12045,7 +12074,7 @@ function layoutNodeGeometry(root, isNestedLayout, savedGeometry) {
   function getH(n) { return n.el ? n.el.offsetHeight : 40; }
   const getW = layoutNodeWidth;
   function childrenInLayout(n) {
-    return (n.folded ? [] : n.children).filter(child =>
+    return visibleBranchChildren(n).filter(child =>
       child.type !== 'floating' && (isNestedLayout ? !child.isNestedMapRoot : !child._inBody)
     );
   }
@@ -12183,8 +12212,7 @@ function layoutNodeGeometry(root, isNestedLayout, savedGeometry) {
   const inLayout = node => isNestedLayout ? layoutRootFor(node) === root : !mainMapRoot(node)?.minimized;
   boardsDeepestFirst().filter(inLayout).forEach(fitBoardToDescendants);
   nodes.filter(n => n.type === 'floating' && inLayout(n)).forEach(fn => {
-    if (fn.folded) return;
-    fn.children.forEach((c, i) => {
+    visibleBranchChildren(fn).forEach((c, i) => {
       if (c.type === 'floating') return;
       c.x = fn.x + nodeW(fn) + hGap;
       c.y = fn.y + i * (nodeH(c) + vGap);
@@ -12196,7 +12224,7 @@ function layoutNodeGeometry(root, isNestedLayout, savedGeometry) {
   }
   if (window._debugResolve) console.log('after avoid:', nodes.filter(n => n.parent === nodes[0] && n.side === 'left').map(c => c.text.slice(0, 6) + ':' + c.y).join(', '));
   if (!isNestedLayout) {
-    const rootKids = root.folded ? [] : root.children.filter(c =>
+    const rootKids = visibleBranchChildren(root).filter(c =>
       !c._inBody && c.type !== 'floating' && c.el?.isConnected && c.el.style.display !== 'none'
     );
     if (rootKids.length) {
@@ -12351,7 +12379,7 @@ function resolveOverlaps(vGap) {
   for (let iter = 0; iter < 12; iter++) {
     let moved = false;
     parents.forEach(parent => {
-      const kids = parent.children.filter(c => c.el && c.el.style.display !== 'none' && !c._inBody);
+      const kids = visibleBranchChildren(parent).filter(c => c.el && c.el.style.display !== 'none' && !c._inBody);
       const leftKids = kids.filter(c => c.side === 'left');
       const rightKids = kids.filter(c => c.side !== 'left');
       [leftKids, rightKids].forEach(list => {
@@ -14508,7 +14536,7 @@ function setMaximized(on, target = editingNode || selected) {
     el.querySelector(':scope > .body')?.classList.toggle('open', !node.rolledUp);
     const archive = isCalendarMonth(node) ? calendarArchiveFor(node) : null;
     if (collapseCalendar) node.setRolled(true, { animate: false, reflow: false });
-    if (archive?.folded || (archive && !archive.el.isConnected)) el.remove();
+    if (archive && (!archive.el.isConnected || (archive.folded && linkedBranchChild(archive) !== node))) el.remove();
     if (previous) {
       previous.element.hidden = false;
     } else {
@@ -18951,11 +18979,14 @@ function showLinkDialog() {
   const ok = dlg.querySelector('#linkOk');
   titleInput.value = selectedText;
   const initialTitle = titleInput.value;
-  const updateDestination = () => {
+  let titleEdited = false;
+  titleInput.addEventListener('input', () => { titleEdited = true; });
+  const updateDestination = (prefill = false) => {
     const isNode = dlg.querySelector('input[name=lt]:checked').value === 'node';
     urlInput.hidden = isNode;
     nodeRow.hidden = !isNode;
     ok.disabled = false;
+    if (prefill && !titleEdited) titleInput.value = initialTitle;
     if (!isNode) return null;
     const reference = MindMap.readCopiedReference();
     if (reference?.kind !== 'link') {
@@ -18971,13 +19002,14 @@ function showLinkDialog() {
       return null;
     }
     const title = node?.text || reference.title;
+    if (prefill && !titleEdited && !selectedText.trim()) titleInput.value = title;
     nodeRow.textContent = local || !reference.mapName ? title : title + ' · ' + reference.mapName;
     return {
       title,
       href: local ? '#node-' + reference.targetId : '#jmm-' + reference.documentId + '-' + reference.targetId
     };
   };
-  dlg.querySelectorAll('input[name=lt]').forEach(radio => { radio.onchange = updateDestination; });
+  dlg.querySelectorAll('input[name=lt]').forEach(radio => { radio.onchange = () => updateDestination(true); });
   urlInput.oninput = () => urlInput.setCustomValidity('');
   dlg.querySelector('#linkCancel').onclick = () => {
     dlg.remove();
@@ -19275,6 +19307,7 @@ const persistence = {
     return false;
   },
   restore(snapshot) {
+    setLinkedNodeReveal(null);
     rememberJmmLayout();
     activeJmmId = null;
     applyBrushSettings();
@@ -19331,6 +19364,7 @@ function loadMap(id) {
   const maps = getMaps();
   const map = maps.find(m => m.id === id);
   if (!map) return false;
+  setLinkedNodeReveal(null);
   rememberJmmLayout();
   mapHistory.push({ nodes: nodes.slice(), name: currentMapName, mapId: currentMapId, documentId: activeJmmId,
     background: canvasBackground, brushSettings: hasBrushSettings ? readBrushSettings() : undefined });
@@ -19377,6 +19411,7 @@ function setDocName(name) {
 }
 function goBackMap() {
   if (mapHistory.length) {
+    setLinkedNodeReveal(null);
     rememberJmmLayout();
     const prev = mapHistory.pop();
     nodes.forEach(n => n.el.remove());
@@ -22533,8 +22568,10 @@ function followNoteReference(e) {
   else if (link.dataset.jmmDocument) MindMap.openExternalReference({
     documentId: link.dataset.jmmDocument, targetId: Number(link.dataset.nodeId)
   });
-  else if (link.dataset.nodeRef) goToShadowSource(nodes.find(node => node.id === Number(link.dataset.nodeRef)));
-  else panToNode(Number(link.dataset.nodeId));
+  else {
+    const id = Number(link.dataset.nodeRef ?? link.dataset.nodeId);
+    goToShadowSource(nodes.find(node => node.id === id), { temporary: true });
+  }
 }
 function jumpToPage(nodeId, pageIndex) {
   const n = nodes.find(x => x.id === nodeId);
@@ -23082,8 +23119,7 @@ function restorePdfShadowLabels(shadow, savedGeometry) {
 function contentBounds(n) {
   let minX = n.x, maxX = n.x + nodeW(n), minY = n.y, maxY = n.y + nodeH(n);
   function walk(node) {
-    if (node.folded) return;
-    (node.children || []).forEach(c => {
+    visibleBranchChildren(node).forEach(c => {
       if (!sharesParentCanvas(c, node) || !c.el || c.el.style.display === 'none' || c.type === 'floating') return;
       minX = Math.min(minX, c.x);
       maxX = Math.max(maxX, c.x + nodeW(c));
@@ -23121,7 +23157,7 @@ function fitBoardToDescendants(board) {
   board.boardH = Math.max(board.boardH || 0, h);
   // Ensure frame includes all nested board frames
   function checkNested(n) {
-    (n.children || []).forEach(c => {
+    visibleBranchChildren(n).forEach(c => {
       if (!sharesParentCanvas(c, n)) return;
       if (c.type === 'board' && c._frameX !== undefined) {
         const nestedLeft = c._frameX;
@@ -23984,7 +24020,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.163';
+  const MINDNOTE_VERSION = '1.0.164';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -29563,6 +29599,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     if (pointerAnnotation) setPointerAnnotation(null);
     if (editingNode) closeTiptapEditor({ reflow: false });
     while (editorSaved) setMaximized(false);
+    setLinkedNodeReveal(null);
     rememberJmmLayout();
     activeEdgeKey = null;
     const documentId = map.documentId || createJmmId();
@@ -31989,7 +32026,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       }
       const target = nodes.find(node => node.id === reference.targetId);
       if (!target) throw new Error('The source node is missing from the owning map.');
-      goToShadowSource(target);
+      goToShadowSource(target, { temporary: true });
       return true;
     } catch (error) {
       alert(error.message || 'Could not open the source reference.');
@@ -33629,19 +33666,71 @@ function unfoldAncestorPath(node) {
   }
 }
 
-function goToShadowSource(source) {
-  if (!nodes.includes(source)) return;
-  if (tiptapEditor || bodyAnnotationNode) closeTiptapEditor({ reflow: false });
-  while (editorSaved) setMaximized(false);
-  setMapMinimized(mainMapRoot(source), false);
-  unfoldAncestorPath(source);
-  const owner = source._inBody ? layoutRootFor(source)?.parent : null;
-  if (owner) {
-    if (owner.rolledUp) owner.setRolled(false, { animate: false });
-    select(owner);
-    setMaximized(true);
+function setLinkedNodeReveal(reveal) {
+  const previous = linkedNodeReveal;
+  if (!previous && !reveal) return;
+  linkedNodeReveal = reveal;
+  const changed = new Set();
+  for (const [parent, child] of previous?.branches || []) {
+    if (reveal?.branches.get(parent) !== child) changed.add(parent);
   }
-  selectAndPan(source);
+  for (const [parent, child] of reveal?.branches || []) {
+    if (previous?.branches.get(parent) !== child) changed.add(parent);
+  }
+
+  // Move a full-screen note back into its branch before hiding its path.
+  const willHide = node => {
+    for (let child = node; child.parent; child = child.parent) {
+      if (child.parent.folded && changed.has(child.parent) && linkedBranchChild(child.parent) !== child) return true;
+    }
+    return false;
+  };
+  while (editorSaved && willHide(editorSaved.node)) setMaximized(false);
+  for (const branch of changed) {
+    branch.updateFoldBtn();
+    let ancestor = branch.parent;
+    while (ancestor && !changed.has(ancestor)) ancestor = ancestor.parent;
+    if (!ancestor && branch.el.isConnected) refreshBranchVisibility(branch);
+  }
+  const visible = [...changed].filter(hasNodeBox);
+  if (visible.length) layoutAffectedBranches(visible, true);
+}
+
+function restoreLinkedNodeSelection(node) {
+  if (!linkedNodeReveal || followingNodeLink || node === linkedNodeReveal.target) return node;
+  const wasConnected = node?.el.isConnected;
+  setLinkedNodeReveal(null);
+  while (wasConnected && node && !node.el.isConnected) node = node.parent;
+  return node;
+}
+
+function goToShadowSource(source, { temporary = false } = {}) {
+  if (!nodes.includes(source)) return;
+  followingNodeLink = true;
+  try {
+    if (tiptapEditor || bodyAnnotationNode) closeTiptapEditor({ reflow: false });
+    while (editorSaved) setMaximized(false);
+    setMapMinimized(mainMapRoot(source), false);
+    if (temporary) {
+      const branches = new Map();
+      for (let child = source; child.parent; child = child.parent) {
+        if (child.parent.folded) branches.set(child.parent, child);
+      }
+      setLinkedNodeReveal(branches.size ? { target: source, branches } : null);
+    } else {
+      setLinkedNodeReveal(null);
+      unfoldAncestorPath(source);
+    }
+    const owner = source._inBody ? layoutRootFor(source)?.parent : null;
+    if (owner) {
+      if (owner.rolledUp) owner.setRolled(false, { animate: false });
+      select(owner);
+      setMaximized(true);
+    }
+    selectAndPan(source);
+  } finally {
+    followingNodeLink = false;
+  }
 }
 
 function resolveCrossLink(target) {
