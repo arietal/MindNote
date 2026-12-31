@@ -3555,6 +3555,39 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .canvas-modeling-button svg { width: 16px; height: 16px; flex-shrink: 0; }
   .node[data-annotating] > .canvas-viewport > .canvas-modeling-button { display: none; }
   .node > .model-node-body > .body-content { padding: 0; overflow: hidden !important; touch-action: none; }
+  .chart-note-preview { display:block; width:100%; height:100%; object-fit:contain; }
+  .chart-note-preview[hidden], .chart-note-error[hidden] { display:none; }
+  .chart-note-error { margin:10px; color:#8d2d24; font-size:14px; }
+  #chartEditor { width:min(920px, calc(100vw - 20px)); max-height:calc(100dvh - 20px); padding:0; border:1px solid #b8c4d1; border-radius:12px; color:#233548; background:#fff; }
+  #chartEditor::backdrop { background:rgb(24 44 63 / 52%); }
+  #chartEditor form { display:flex; flex-direction:column; max-height:calc(100dvh - 22px); }
+  #chartEditor header, #chartEditor footer { flex:none; padding:10px 16px; background:#f4f7fa; }
+  #chartEditor h2 { font-size:18px; margin:0; }
+  #chartEditor footer { display:flex; gap:8px; justify-content:flex-end; }
+  #chartEditor button { font:inherit; color:inherit; background:#fff; border:1px solid #bdcbd8; border-radius:6px; padding:6px 9px; cursor:pointer; }
+  #chartEditor button[type="submit"] { background:#285ea8; color:#fff; border-color:#285ea8; }
+  #chartEditor button:disabled { opacity:.5; cursor:default; }
+  .chart-editor-content { display:grid; grid-template-columns:minmax(0, 1.3fr) minmax(270px, 1fr); gap:15px; padding:15px; overflow:auto; }
+  .chart-editor-preview { aspect-ratio:8 / 5; border:1px solid #d6e0e9; border-radius:8px; overflow:hidden; }
+  .chart-type-gallery { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px; margin-top:8px; }
+  #chartEditor .chart-type-gallery button { padding:4px; min-width:0; font-size:11px; line-height:1.15; }
+  .chart-type-gallery canvas { display:block; width:100%; border-radius:4px; margin-bottom:4px; }
+  #chartEditor .chart-type-gallery [aria-pressed="true"] { border-color:#285ea8; box-shadow:0 0 0 1px #285ea8; background:#edf4fd; }
+  .chart-editor-fields { display:grid; gap:8px; align-content:start; }
+  .chart-editor-fields label { display:grid; gap:3px; font-size:13px; font-weight:600; }
+  .chart-editor-fields :is(input, textarea) { width:100%; box-sizing:border-box; padding:6px; border:1px solid #bdcbd8; border-radius:5px; font:13px monospace; color:inherit; background:#fff; }
+  .chart-editor-fields textarea { resize:vertical; min-height:36px; }
+  .chart-editor-fields .chart-quick-options { display:flex; flex-wrap:wrap; align-items:end; gap:8px 14px; margin-bottom:8px; }
+  .chart-editor-fields .chart-quick-options input[type="checkbox"] { width:auto; }
+  .chart-editor-fields .chart-quick-options .chart-toggle { display:flex; align-items:center; gap:5px; padding-bottom:4px; }
+  .chart-editor-fields small { color:#475f74; line-height:1.35; }
+  .chart-editor-fields details { padding:6px 0; border-top:1px solid #d6e0e9; }
+  .chart-editor-fields details label { margin-top:8px; }
+  .chart-editor-fields summary { cursor:pointer; font-size:14px; font-weight:600; }
+  @media (max-width:680px) {
+    .chart-editor-content { grid-template-columns:minmax(0, 1fr); gap:10px; padding:10px; }
+    .chart-editor-preview { max-height:30dvh; }
+  }
   .model-node-view { position: absolute; inset: 0; touch-action: none; container-type: inline-size; }
   .model-node-controls {
     position: absolute; inset-inline: 8px; bottom: 12px; z-index: 4;
@@ -5002,7 +5035,7 @@ function createFormulaErrorDisplay(host, visualViewport = false) {
       font: style.font, lineHeight: style.lineHeight, direction: style.direction, textAlign: style.textAlign,
       letterSpacing: style.letterSpacing, textTransform: style.textTransform
     });
-    mirror.firstChild.style.transform = 'translateX(' + -target.scrollLeft + 'px)';
+    mirror.firstChild.style.transform = `translate(${-target.scrollLeft}px, ${-target.scrollTop}px)`;
   }
 
   function placeTooltip() {
@@ -5013,7 +5046,8 @@ function createFormulaErrorDisplay(host, visualViewport = false) {
     if (mirror) positionMirror();
     const rects = Array.from(range?.getClientRects() ?? []);
     const clipped = mirror ? mirror.getBoundingClientRect() : null;
-    const visible = rects.filter(rect => rect.width && (!clipped || (rect.right > clipped.left && rect.left < clipped.right)));
+    const visible = rects.filter(rect => rect.width && (!clipped || (rect.right > clipped.left && rect.left < clipped.right
+      && rect.bottom > clipped.top && rect.top < clipped.bottom)));
     const hovered = point && visible.find(rect =>
       point.x >= Math.max(rect.left, clipped?.left ?? rect.left) && point.x <= Math.min(rect.right, clipped?.right ?? rect.right)
       && point.y >= rect.top && point.y <= rect.bottom);
@@ -5073,13 +5107,19 @@ function createFormulaErrorDisplay(host, visualViewport = false) {
       }
       removeMark();
       current = { target, value, caret, start, end, message: problem.message };
-      if (target instanceof HTMLInputElement) {
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
         const ink = getComputedStyle(target).color;
         mirror = document.createElement('div');
         mirror.className = 'formula-input-mirror';
+        if (target instanceof HTMLTextAreaElement) {
+          mirror.style.display = 'block';
+          mirror.style.whiteSpace = 'pre-wrap';
+          mirror.style.overflowWrap = 'break-word';
+        }
         mirror.setAttribute('aria-hidden', 'true');
         mirror.style.color = ink;
         const line = document.createElement('span'), mark = document.createElement('span');
+        if (target instanceof HTMLTextAreaElement) line.style.width = '100%';
         mark.className = 'formula-problem-text';
         mark.textContent = value.slice(start, end);
         line.append(value.slice(0, start), mark, value.slice(end));
@@ -5109,7 +5149,7 @@ function attachFormulaInputAssist(dialog, named, owner) {
   let field, caret, value;
   const listeners = new AbortController();
   const errors = createFormulaErrorDisplay(dialog, true);
-  const selector = 'input[data-formula-dimension], input[data-formula-options]';
+  const selector = 'input[data-formula-dimension], input[data-formula-options], textarea[data-formula-options]';
   const check = typing => errors.update(field, field.value, field.selectionStart, named(), owner(), {
     typing, dimension: field.hasAttribute('data-formula-dimension') && !field.hasAttribute('data-formula-text')
   });
@@ -6767,6 +6807,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       el.classList.remove('rolled');
       if (n.attachment || n._source?.attachment) MindMap.renderAttachment(n, bodyContent);
       else if (n.bodyType === 'model3d') MindMap.mountModelNode(n, bodyContent);
+      else if (n.bodyType === 'chart') MindNoteCharts.update(n, bodyContent);
       else {
         if (n.bodyHtml) bodyContent.innerHTML = n.bodyHtml;
         // Use the same table presentation before and after the unroll reflow.
@@ -7207,7 +7248,7 @@ function updateNodeAppearance(n) {
   }
 }
 function bodyHasContent(n) {
-  if ((n.query && !n.shadowView) || n.bodyType === 'query' || n.calendar === 'index' || n.bodyType === 'canvas' || n.bodyType === 'model3d' || isTitleHidden(n) || n.attachment || n._source?.attachment
+  if ((n.query && !n.shadowView) || n.bodyType === 'query' || n.calendar === 'index' || ['canvas', 'model3d', 'chart'].includes(n.bodyType) || isTitleHidden(n) || n.attachment || n._source?.attachment
       || n.children?.some(child => child._inBody && !sharesParentCanvas(child, n))) return true;
   const h = (n.bodyHtml || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, '').trim();
   const hasText = h.length > 0 || /<table|<img|<ul|<ol/i.test(n.bodyHtml || '');
@@ -7483,6 +7524,10 @@ async function editNotePart(node, part) {
   select(node, { part });
   if (node.bodyType === 'model3d') {
     MindMap.openCanvasModeler(node);
+    return;
+  }
+  if (node.bodyType === 'chart') {
+    MindNoteCharts.open(node);
     return;
   }
   if (MindMap.isAttachmentInkNode(node)) {
@@ -7775,7 +7820,832 @@ function initAttachmentNode(node, attachment) {
   node.setRolled(false, { animate: false });
 }
 
-const NEW_NODE_LABELS = { canvas: 'New map', document: 'New document', query: 'New query', model3d: '3D Model', calendar: 'Calendar' };
+const MindNoteCharts = (() => {
+  const types = {
+    line: 'Line', bar: 'Bar', pie: 'Pie', surface: 'Surface',
+    histogram: 'Histogram', box: 'Box and whisker', combo: 'Combination'
+  };
+  const cartesian = ['line', 'bar', 'histogram', 'box'];
+  const fields = ['type', 'data', 'axes', 'grid', 'legend', 'appearance'];
+  const width = 640, height = 400;
+  const colors = ['#285ea8', '#b24928', '#16715b', '#7851a1', '#936519', '#ad3e6c'];
+  const defaultStyle = {
+    fontFamily: 'sans-serif', fontSize: 14, fontWeight: 'normal', fontStyle: 'normal',
+    textColor: '#233548', axisColor: '#566c82', gridColor: '#d6e0e9', background: '#fff', colors
+  };
+  const samples = {
+    line: [['Week', 'Visits'], ['W1', 21], ['W2', 37], ['W3', 29], ['W4', 48], ['W5', 55]],
+    bar: [['Region', 'Orders'], ['North', 26], ['South', 42], ['East', 35], ['West', 19]],
+    pie: [['Source', 'Visits'], ['Direct', 45], ['Search', 30], ['Referral', 15], ['Email', 10]],
+    histogram: [5, 9, 10, 10, 13, 13, 14, 15, 16, 17, 17, 19, 20, 21, 24, 27, 32, 40],
+    box: { labels: ['Group A', 'Group B', 'Group C'], series: [{ values: [[2, 4, 5, 6, 10], [3, 4, 7, 8, 9], [6, 7, 8, 9, 13]] }] },
+    surface: [[1, 3, 4, 3, 1], [2, 5, 7, 5, 2], [2, 6, 9, 7, 3], [1, 4, 6, 5, 2]],
+    combo: { labels: ['Jan', 'Feb', 'Mar', 'Apr'], series: [
+      { type: 'bar', name: 'Orders', values: [14, 22, 16, 28] },
+      { type: 'line', name: 'Target', values: [12, 16, 20, 24] }
+    ] }
+  };
+  const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
+  const rawFormula = value => /^[=$]/.test(value.trimStart());
+  const chartNodes = new WeakMap();
+
+  function sanitize(raw) {
+    const result = {};
+    for (const key of fields) {
+      const value = raw?.[key];
+      if (value == null) continue;
+      const text = typeof value === 'string' ? value : JSON.stringify(value);
+      if (text?.length <= 48000 && text.trim()) result[key] = text;
+    }
+    return result;
+  }
+
+  function read(key, source, evaluate) {
+    const text = source[key]?.trim();
+    if (!text) return undefined;
+    if (!rawFormula(text)) {
+      if (key === 'type' && /^[a-z]+$/i.test(text)) return text.toLowerCase();
+      try { return JSON.parse(text); }
+      catch { throw new Error('Use a JSON constant or start a MindNote formula with =.'); }
+    }
+    let diagnostic;
+    let value = evaluate(text.replace(/^=/, ''), message => { diagnostic = message; });
+    if (diagnostic) throw new Error(diagnostic);
+    if (value instanceof FormulaTableDisplay) value = { rows: value.rows, headerRow: value.options?.headerRow };
+    if (typeof value === 'string' && /^[{[]/.test(value.trim())) {
+      try { return JSON.parse(value); } catch { /* Keep textual formula results. */ }
+    }
+    return value;
+  }
+
+  function number(value) {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+    if (typeof value !== 'string' || !value.trim()) return NaN;
+    if (formulaRadixText.test(value.trim())) return Number(formulaScalar(formulaLiteralNumber(value.trim())));
+    const numeric = Number(value);
+    return Number.isFinite(numeric) ? numeric : NaN;
+  }
+
+  const list = value => Array.isArray(value) ? value.slice(0, 2000) : [];
+  const label = value => typeof value === 'string' || typeof value === 'number' ? String(value).slice(0, 100) : '';
+  const color = (value, fallback) => typeof value === 'string' && value.length <= 40 &&
+    CSS.supports('color', value) && !/\b(?:var|env|attr|currentcolor)\b/i.test(value) ? value : fallback;
+
+  function appearance(raw = {}) {
+    const palette = list(raw.colors).slice(0, 12).map((value, index) => color(value, colors[index % colors.length]));
+    const sampleSize = Number(raw.fontSize);
+    return {
+      ...defaultStyle,
+      fontSize: Number.isFinite(sampleSize) ? Math.max(9, Math.min(30, sampleSize)) : defaultStyle.fontSize,
+      fontFamily: TITLE_FONT_FAMILIES.some(item => item.value === raw.fontFamily) ? raw.fontFamily : defaultStyle.fontFamily,
+      fontWeight: ['bold', 'normal'].includes(raw.fontWeight) ? raw.fontWeight : defaultStyle.fontWeight,
+      fontStyle: raw.fontStyle === 'italic' ? 'italic' : 'normal',
+      textColor: color(raw.textColor, defaultStyle.textColor), axisColor: color(raw.axisColor, defaultStyle.axisColor),
+      gridColor: color(raw.gridColor, defaultStyle.gridColor), background: color(raw.background, defaultStyle.background),
+      colors: palette.length ? palette : colors, title: label(raw.title)
+    };
+  }
+
+  function seriesInputs(type, data) {
+    if (record(data) && !Array.isArray(data.rows)) {
+      return { labels: list(data.labels), series: Array.isArray(data.series) ? data.series : [{ ...data, values: data.values || data.points }] };
+    }
+    const rows = list(data?.rows ?? data);
+    if (!Array.isArray(rows[0])) return { labels: [], series: [{ values: rows }] };
+    if (rows.every(row => Array.isArray(row) && row.length === 1)) {
+      const heading = data?.headerRow ?? !Number.isFinite(number(rows[0][0]));
+      return { labels: [], series: [{ name: heading ? rows[0][0] : undefined,
+        values: (heading ? rows.slice(1) : rows).map(row => row[0]) }] };
+    }
+    if (type === 'box' && rows.every(row => Array.isArray(row) && row.every(value => Number.isFinite(number(value))))) {
+      return { labels: [], series: [{ values: rows }] };
+    }
+    const heading = data?.headerRow ?? (rows[0].length > 1 && rows[0].slice(1).every(item => typeof item === 'string' && !Number.isFinite(number(item)))
+      && rows.slice(1).some(row => Array.isArray(row) && row.slice(1).some(item => Number.isFinite(number(item)))));
+    const body = heading ? rows.slice(1) : rows;
+    const columns = Math.min(12, Math.max(0, ...body.filter(Array.isArray).map(row => row.length - 1)));
+    return {
+      labels: body.map(row => row?.[0]),
+      series: Array.from({ length: columns }, (_, i) => ({
+        name: heading ? rows[0][i + 1] : undefined, values: body.map(row => row?.[i + 1])
+      }))
+    };
+  }
+
+  function seriesFor(type, data, style) {
+    const { labels, series } = seriesInputs(type, data);
+    return series.slice(0, 12).map((source, index) => {
+      if (!record(source)) throw new Error('Each series needs an object with a values list.');
+      const kind = type === 'combo' ? label(source.type).toLowerCase() || (index ? 'line' : 'bar') : type;
+      if (type === 'combo' && !cartesian.includes(kind)) throw new Error('Combine line, bar, histogram, and box series on shared axes.');
+      const raw = list(source.points ?? source.values);
+      const values = kind === 'box'
+        ? !source.points && !raw.some(Array.isArray) ? [raw] : raw.slice(0, 64)
+        : raw;
+      const points = values.map((item, i) => {
+        const x = label(source.points ? item?.[0] : labels[i] ?? i + 1);
+        const value = source.points ? item?.[1] : item;
+        return kind === 'box'
+          ? { x, samples: list(value).slice(0, 256).map(number).filter(Number.isFinite) }
+          : { x, y: number(value) };
+      });
+      return { kind, points, values, name: label(source.name) || 'Series ' + (index + 1),
+        color: color(source.color, style.colors[index % style.colors.length]),
+        xAxis: label(source.xAxis) || 'x', yAxis: label(source.yAxis) || 'y',
+        bins: Math.min(50, Math.max(0, Math.floor(number(source.bins) || 0))) };
+    });
+  }
+
+  function axesFor(raw, dimension) {
+    const entries = Array.isArray(raw?.[dimension]) ? raw[dimension].slice(0, 4) : [raw?.[dimension]];
+    if (!entries.length) entries.push({});
+    const ids = new Set();
+    return entries.map((entry, index) => {
+      const axis = entry || {};
+      const id = label(axis.id) || dimension + (index ? index + 1 : '');
+      if (ids.has(id)) throw new Error('Give each ' + dimension + ' axis a unique id.');
+      ids.add(id);
+      return {
+        id, dimension, index, label: label(axis.label), scale: axis.scale === 'log' ? 'log' : 'linear',
+        category: axis.scale === 'category', ticks: Math.max(2, Math.min(12, Math.round(number(axis.ticks) || 5))),
+        marks: axis.marks !== false, min: number(axis.min), max: number(axis.max),
+        alternate: dimension === 'x' ? axis.side === 'top' || (axis.side !== 'bottom' && index % 2 === 1) :
+          axis.side === 'right' || (axis.side !== 'left' && index % 2 === 1)
+      };
+    });
+  }
+
+  function normalize(source, evaluate, previewType) {
+    const config = {};
+    for (const key of fields) {
+      if (previewType && key === 'type') continue;
+      try { config[key] = read(key, source, evaluate); }
+      catch (error) { throw new Error(key[0].toUpperCase() + key.slice(1) + ' — ' + error.message, { cause: error }); }
+    }
+    const type = previewType || label(config.type).toLowerCase().trim() || 'line';
+    if (!Object.hasOwn(types, type)) throw new Error('Choose a chart type or return its name from the Type formula.');
+    for (const key of ['legend', 'grid']) {
+      if (config[key] !== undefined && typeof config[key] !== 'boolean' && !record(config[key])) {
+        throw new Error(key === 'grid' ? 'Grid lines must be true, false, or an object with x and y settings.' :
+          'Legend must be true, false, or an object with display settings.');
+      }
+    }
+    for (const key of ['axes', 'appearance']) {
+      if (config[key] !== undefined && !record(config[key])) throw new Error('Use an object for ' + key + '.');
+    }
+    const axes = config.axes || {};
+    const style = appearance(config.appearance);
+    const grid = config.grid === false ? { x: false, y: false } :
+      { x: config.grid?.x !== false, y: config.grid?.y !== false };
+    const legend = {
+      show: config.legend !== false && config.legend?.show !== false,
+      color: color(config.legend?.color, style.textColor), position: config.legend?.position === 'right' ? 'right' : 'bottom'
+    };
+    const data = config.data ?? samples[type];
+    return { type, data, style, axes, grid, legend, sample: config.data === undefined };
+  }
+
+  function makeCanvas(scale = 1) {
+    const canvas = document.createElement('canvas');
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    return canvas;
+  }
+
+  function write(ctx, value, x, y, align = 'left', max = width) {
+    if (max <= 0 || !value) return;
+    const text = String(value);
+    ctx.textAlign = align;
+    if (ctx.measureText(text).width <= max) {
+      ctx.fillText(text, x, y);
+      return;
+    }
+    let clipped = text;
+    while (clipped.length > 1 && ctx.measureText(clipped + '…').width > max) clipped = clipped.slice(0, -1);
+    ctx.fillText(clipped + '…', x, y, max);
+  }
+  function stroke(ctx, x1, y1, x2, y2) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+  function tickLabel(value) {
+    return Math.abs(value) >= 10000 || (value && Math.abs(value) < .001) ? value.toExponential(1) :
+      Number(value.toPrecision(4)).toString();
+  }
+  function domain(axis, input, includeZero, padding = 0) {
+    const log = axis.scale === 'log', valid = input.filter(value => Number.isFinite(value) && (!log || value > 0));
+    if (!valid.length && log) throw new Error('Logarithmic axes need positive values.');
+    const transform = log ? Math.log10 : value => value;
+    let physicalMin = Infinity, physicalMax = -Infinity;
+    for (const value of valid) {
+      physicalMin = Math.min(physicalMin, value);
+      physicalMax = Math.max(physicalMax, value);
+    }
+    let min = Number.isFinite(axis.min) ? axis.min : includeZero && !log ? Math.min(0, physicalMin) : physicalMin;
+    let max = Number.isFinite(axis.max) ? axis.max : includeZero && !log ? Math.max(0, physicalMax) : physicalMax;
+    if (padding && !log) {
+      if (!Number.isFinite(axis.min)) min -= padding;
+      if (!Number.isFinite(axis.max)) max += padding;
+    }
+    if (!Number.isFinite(min) || !Number.isFinite(max)) [min, max] = [0, 1];
+    if (log && (min <= 0 || max <= 0)) throw new Error('A logarithmic axis requires positive limits.');
+    if (min > max) throw new Error('An axis minimum must be smaller than its maximum.');
+    if (min === max) {
+      if (log) [min, max] = [min / 2, max * 2];
+      else {
+        const spread = Math.max(1, Math.abs(min) * .1);
+        [min, max] = [min - spread, max + spread];
+      }
+    }
+    const low = transform(min), high = transform(max);
+    if (!Number.isFinite(high - low) || high <= low) throw new Error('The axis range is too large or too small to plot.');
+    const position = value => (transform(value) - low) / (high - low);
+    let ticks;
+    if (log) {
+      const start = Math.ceil(low), stop = Math.floor(high), step = Math.max(1, Math.ceil((stop - start + 1) / axis.ticks));
+      ticks = [];
+      for (let power = start; power <= stop; power += step) ticks.push(10 ** power);
+      if (ticks.length < 2) ticks = Array.from({ length: axis.ticks }, (_, i) => 10 ** (low + (high - low) * i / (axis.ticks - 1)));
+    } else ticks = Array.from({ length: axis.ticks }, (_, i) => min + (max - min) * i / (axis.ticks - 1));
+    return { position, ticks, baseline: Math.max(0, Math.min(1, log ? 0 : position(0))) };
+  }
+
+  function binsFor(series, log) {
+    const values = series.values.map(number).filter(value => Number.isFinite(value) && (!log || value > 0));
+    if (!values.length) return [];
+    const scale = log ? Math.log10 : value => value;
+    const samples = values.map(scale);
+    const min = Math.min(...samples), max = Math.max(...samples);
+    if (min === max) return [{ x: String(values[0]), y: values.length,
+      bin: log ? [values[0] / 2, values[0] * 2] : [min - .5, max + .5] }];
+    const count = series.bins || Math.min(30, Math.ceil(Math.sqrt(samples.length)));
+    const size = (max - min) / count;
+    if (!Number.isFinite(size) || size <= 0) return [];
+    const unscale = log ? value => 10 ** value : value => value;
+    const bins = Array.from({ length: count }, (_, index) => ({
+      y: 0, bin: [unscale(min + size * index), unscale(min + size * (index + 1))]
+    }));
+    for (const value of samples) bins[Math.min(count - 1, Math.floor((value - min) / size))].y++;
+    return bins;
+  }
+
+  function quantile(sorted, fraction) {
+    const point = (sorted.length - 1) * fraction, i = Math.floor(point);
+    return sorted[i] + (sorted[Math.ceil(point)] - sorted[i]) * (point - i);
+  }
+
+  function plotLegend(ctx, entries, layout, style, legend) {
+    if (!legend.show || !entries.length) return;
+    const right = legend.position === 'right';
+    const slots = right ? 1 : Math.max(1, Math.min(4, Math.floor(layout.w / 135)));
+    const rowHeight = style.fontSize + 6;
+    const maxRows = right ? Math.floor(layout.h / rowHeight) : 2;
+    for (const [index, entry] of entries.slice(0, slots * maxRows).entries()) {
+      const max = right ? 115 : layout.w / slots;
+      const x = right ? (layout.legendX ?? layout.x + layout.w + 14) : layout.x + index % slots * max;
+      const y = right ? layout.y + 9 + index * rowHeight : height - 13 -
+        (Math.min(2, Math.ceil(entries.length / slots)) - 1 - Math.floor(index / slots)) * rowHeight;
+      ctx.fillStyle = entry.color;
+      ctx.fillRect(x, y - 5, 10, 10);
+      ctx.fillStyle = legend.color;
+      const remaining = entries.length - slots * maxRows;
+      write(ctx, index === slots * maxRows - 1 && remaining > 0 ? '+' + (remaining + 1) + ' more' : entry.name,
+        x + 15, y, 'left', max - 20);
+    }
+  }
+
+  function cartesianPlot(ctx, chart) {
+    const { data, type, style, axes, grid, legend } = chart;
+    const horizontal = axesFor(axes, 'x'), vertical = axesFor(axes, 'y');
+    const xById = new Map(horizontal.map(axis => [axis.id, axis])), yById = new Map(vertical.map(axis => [axis.id, axis]));
+    const series = seriesFor(type, data, style);
+    for (const item of series) {
+      item.horizontal = xById.get(item.xAxis) || (item.xAxis === 'x' ? horizontal[0] : null);
+      item.vertical = yById.get(item.yAxis) || (item.yAxis === 'y' ? vertical[0] : null);
+      if (!item.horizontal || !item.vertical) throw new Error('The series ' + item.name + ' refers to an unknown axis.');
+      if (item.kind === 'histogram') item.points = binsFor(item, item.horizontal.scale === 'log');
+      if (item.kind === 'box' && item.vertical.scale === 'log') {
+        for (const point of item.points) point.samples = point.samples.filter(value => value > 0);
+      }
+    }
+    if (!series.some(item => item.points.some(point => Number.isFinite(point.y) || point.samples?.length))) {
+      throw new Error('Add numeric data for this chart type.');
+    }
+    const titleHeight = style.title || chart.sample ? 30 : 13;
+    const leftCount = vertical.filter(axis => !axis.alternate).length, rightCount = vertical.length - leftCount;
+    const upperCount = horizontal.filter(axis => axis.alternate).length, lowerCount = horizontal.length - upperCount;
+    const legendRight = legend.show && legend.position === 'right' ? 128 : 0;
+    const legendBottom = legend.show && !legendRight ? 2 * (style.fontSize + 6) + 6 : 0;
+    const axisWidth = 56, axisHeight = style.fontSize + 19;
+    const x = 18 + leftCount * axisWidth, y = titleHeight + upperCount * axisHeight;
+    const w = width - x - 23 - rightCount * axisWidth - legendRight, h = height - y - 10 - lowerCount * axisHeight - legendBottom;
+    if (w < 60 || h < 44) throw new Error('Reduce the number of axes or make the axis font smaller.');
+    const layout = { x, y, w, h, legendX: x + w + rightCount * axisWidth + 14 };
+    for (const axis of horizontal) {
+      const associated = series.filter(item => item.horizontal === axis);
+      const points = associated.flatMap(item => item.points);
+      const names = [...new Set(points.map(point => point.x).filter(Boolean))];
+      const categorical = axis.category || (axis.scale !== 'log' && names.some(name => !Number.isFinite(number(name))));
+      if (categorical && points.some(point => point.bin)) throw new Error('Use a numeric axis for histograms.');
+      if (categorical) {
+        const categories = new Map(names.map((name, i) => [name, (i + .5) / names.length]));
+        const step = Math.max(1, Math.ceil(names.length / axis.ticks));
+        axis.range = { position: name => categories.get(name), ticks: names.filter((_, i) => i % step === 0) };
+      } else {
+        const positions = names.map(number).filter(Number.isFinite).sort((a, b) => a - b);
+        const gap = positions.slice(1).reduce((size, position, i) => Math.min(size, position - positions[i]), Infinity);
+        const padding = associated.some(item => item.kind === 'bar' || item.kind === 'box') && Number.isFinite(gap) ? gap / 2 : 0;
+        const range = domain(axis, points.flatMap(point => point.bin || [number(point.x)]), false, padding);
+        axis.range = { ...range, position: value => range.position(number(value)) };
+      }
+    }
+    for (const axis of vertical) {
+      const associated = series.filter(item => item.vertical === axis);
+      axis.range = domain(axis, associated.flatMap(item => item.points.flatMap(point => point.samples || [point.y])),
+        associated.some(item => item.kind === 'bar' || item.kind === 'histogram'));
+    }
+
+    ctx.strokeStyle = style.gridColor;
+    if (grid.x) for (const value of horizontal[0].range.ticks) {
+      const at = x + w * horizontal[0].range.position(value);
+      stroke(ctx, at, y, at, y + h);
+    }
+    if (grid.y) for (const value of vertical[0].range.ticks) {
+      const at = y + h * (1 - vertical[0].range.position(value));
+      stroke(ctx, x, at, x + w, at);
+    }
+    const grouped = series.filter(item => ['bar', 'box'].includes(item.kind));
+    const spacing = Math.min(60, w / Math.max(2, ...grouped.map(item => item.points.length)));
+    const barWidth = spacing * .74 / Math.max(1, grouped.length);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    for (const item of series) {
+      const atX = value => x + w * item.horizontal.range.position(value);
+      const atY = value => y + h * (1 - item.vertical.range.position(value));
+      const offset = (grouped.indexOf(item) - (grouped.length - 1) / 2) * barWidth;
+      const baseline = y + h * (1 - item.vertical.range.baseline);
+      ctx.fillStyle = ctx.strokeStyle = item.color;
+      ctx.lineWidth = item.kind === 'line' ? 2.6 : 1.5;
+      let previous;
+      for (const point of item.points) {
+        const px = atX(point.x), py = atY(point.y);
+        if (item.kind === 'histogram') {
+          if (!Number.isFinite(py)) continue;
+          const left = atX(point.bin[0]), right = atX(point.bin[1]);
+          ctx.fillRect(left + 1, Math.min(py, baseline), Math.max(1, right - left - 2), Math.abs(baseline - py));
+        } else if (item.kind === 'box') {
+          if (!Number.isFinite(px) || !point.samples.length) continue;
+          const sorted = [...point.samples].sort((a, b) => a - b);
+          const [first, median, third] = [.25, .5, .75].map(part => quantile(sorted, part));
+          const spread = (third - first) * 1.5;
+          const whiskers = sorted.filter(value => value >= first - spread && value <= third + spread);
+          const [low, q1, q2, q3, high] = [whiskers[0], first, median, third, whiskers.at(-1)].map(atY);
+          const mid = px + offset, radius = barWidth * .42;
+          stroke(ctx, mid, high, mid, q3);
+          stroke(ctx, mid, q1, mid, low);
+          stroke(ctx, mid - radius / 2, high, mid + radius / 2, high);
+          stroke(ctx, mid - radius / 2, low, mid + radius / 2, low);
+          ctx.strokeRect(mid - radius, q3, 2 * radius, Math.max(1, q1 - q3));
+          stroke(ctx, mid - radius, q2, mid + radius, q2);
+          for (const outlier of sorted.filter(value => value < whiskers[0] || value > whiskers.at(-1))) {
+            ctx.beginPath();
+            ctx.arc(mid, atY(outlier), 2.6, 0, 2 * Math.PI);
+            ctx.fill();
+          }
+        } else if (Number.isFinite(px) && Number.isFinite(py)) {
+          if (item.kind === 'bar') {
+            ctx.fillRect(px + offset - barWidth * .46, Math.min(py, baseline), barWidth * .92, Math.abs(py - baseline));
+          } else {
+            if (previous) stroke(ctx, ...previous, px, py);
+            if (item.points.length < 80) {
+              ctx.beginPath();
+              ctx.arc(px, py, 3, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            previous = [px, py];
+          }
+        } else previous = null;
+      }
+    }
+    ctx.restore();
+
+    const slots = { top: 0, bottom: 0, left: 0, right: 0 };
+    ctx.fillStyle = style.textColor;
+    ctx.strokeStyle = style.axisColor;
+    for (const axis of horizontal) {
+      const direction = axis.alternate ? -1 : 1;
+      const slot = axis.alternate ? slots.top++ : slots.bottom++;
+      const lineY = (axis.alternate ? y : y + h) + direction * slot * axisHeight;
+      stroke(ctx, x, lineY, x + w, lineY);
+      for (const value of axis.range.ticks) {
+        const at = x + w * axis.range.position(value);
+        if (axis.marks) stroke(ctx, at, lineY, at, lineY + direction * 5);
+        write(ctx, typeof value === 'number' ? tickLabel(value) : value, at,
+          lineY + direction * (style.fontSize * .5 + 7), 'center', w / axis.range.ticks.length);
+      }
+      write(ctx, axis.label, x + w / 2, lineY + direction * (style.fontSize + 15), 'center', w);
+    }
+    for (const axis of vertical) {
+      const direction = axis.alternate ? 1 : -1;
+      const slot = axis.alternate ? slots.right++ : slots.left++;
+      const lineX = (axis.alternate ? x + w : x) + direction * slot * axisWidth;
+      stroke(ctx, lineX, y, lineX, y + h);
+      for (const value of axis.range.ticks) {
+        const at = y + h * (1 - axis.range.position(value));
+        if (axis.marks) stroke(ctx, lineX, at, lineX + direction * 5, at);
+        write(ctx, tickLabel(value), lineX + direction * 8, at, axis.alternate ? 'left' : 'right', axisWidth - 18);
+      }
+      ctx.save();
+      ctx.translate(lineX + direction * (axisWidth - 3), y + h / 2);
+      ctx.rotate(-Math.PI / 2);
+      write(ctx, axis.label, 0, 0, 'center', h);
+      ctx.restore();
+    }
+    plotLegend(ctx, series, layout, style, legend);
+  }
+
+  function piePlot(ctx, { type, data, style, legend }) {
+    const points = seriesFor(type, data, style)[0]?.points.filter(point => point.y > 0) || [];
+    const entries = points.slice(0, 20).map((point, i) => ({ name: point.x, value: point.y, color: style.colors[i % style.colors.length] }));
+    if (points.length > 20) {
+      entries[19] = { name: 'Other', value: points.slice(19).reduce((total, point) => total + point.y, 0), color: style.colors[19 % style.colors.length] };
+    }
+    const total = entries.reduce((sum, entry) => sum + entry.value, 0);
+    if (!total || !Number.isFinite(total)) throw new Error('A pie chart needs positive values with a finite total.');
+    const w = width - (legend.show && legend.position === 'right' ? 170 : 0);
+    const h = height - (legend.show && legend.position !== 'right' ? 84 : 40);
+    const x = w / 2, y = 24 + h / 2, radius = Math.min(w / 2 - 20, h / 2 - 4);
+    let angle = -Math.PI / 2;
+    for (const entry of entries) {
+      const length = entry.value / total * 2 * Math.PI;
+      ctx.fillStyle = entry.color;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.arc(x, y, radius, angle, angle + length);
+      ctx.closePath();
+      ctx.fill();
+      angle += length;
+    }
+    plotLegend(ctx, entries, { x: 30, y: 45, w: w - 55, h }, style, legend);
+  }
+
+  function surfacePlot(ctx, { data, style, axes, grid, legend }) {
+    const values = record(data) ? data.z ?? data.rows : data;
+    const rows = list(values).slice(data?.headerRow ? 1 : 0, 45).map(row => list(row).slice(0, 45).map(number));
+    const columns = Math.max(0, ...rows.map(row => row.length));
+    if (rows.length < 2 || columns < 2) throw new Error('A surface needs a grid with at least two rows and two columns.');
+    const xValues = Array.from({ length: columns }, (_, i) => number(data.x?.[i] ?? i + 1));
+    const yValues = Array.from({ length: rows.length }, (_, i) => number(data.y?.[i] ?? i + 1));
+    const [aX, aY, aZ] = ['x', 'y', 'z'].map(dimension => axesFor(axes, dimension)[0]);
+    const [dx, dy, dz] = [domain(aX, xValues), domain(aY, yValues), domain(aZ, rows.flat())];
+    const baseX = legend.show ? 190 : 225, baseY = 352;
+    const project = (x, y, z) => [baseX + 300 * x - 130 * y, baseY - 65 * x - 132 * y - 170 * z];
+    const palette = style.colors === colors ? ['#244886', '#298caa', '#65be94', '#edc454', '#bf551f'] : style.colors;
+    const shade = value => palette[Math.max(0, Math.min(palette.length - 1, Math.floor(value * palette.length)))];
+    const cells = [];
+    for (let row = 0; row < rows.length - 1; row++) {
+      for (let col = 0; col < columns - 1; col++) {
+        const corners = [[row, col], [row, col + 1], [row + 1, col + 1], [row + 1, col]];
+        const points = corners.map(([i, j]) => [dx.position(xValues[j]), dy.position(yValues[i]), dz.position(rows[i][j])]);
+        if (points.some(point => point.some(value => !Number.isFinite(value) || value < 0 || value > 1.00001))) continue;
+        cells.push({ points, depth: points[0][0] + points[0][1] });
+      }
+    }
+    if (!cells.length) throw new Error('There are no complete surface cells in the axis ranges.');
+    ctx.strokeStyle = style.gridColor;
+    if (grid.x) for (const value of dx.ticks) stroke(ctx, ...project(dx.position(value), 0, 0), ...project(dx.position(value), 1, 0));
+    if (grid.y) for (const value of dy.ticks) stroke(ctx, ...project(0, dy.position(value), 0), ...project(1, dy.position(value), 0));
+    ctx.strokeStyle = style.axisColor;
+    for (const axis of [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) stroke(ctx, ...project(0, 0, 0), ...project(...axis));
+    for (const { points } of cells.sort((a, b) => b.depth - a.depth)) {
+      ctx.fillStyle = shade(points.reduce((total, point) => total + point[2], 0) / points.length);
+      ctx.beginPath();
+      points.forEach((point, i) => ctx[i ? 'lineTo' : 'moveTo'](...project(...point)));
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(20,42,63,.28)';
+      ctx.stroke();
+    }
+    ctx.fillStyle = style.textColor;
+    ctx.strokeStyle = style.axisColor;
+    for (const [index, axis, scale] of [[0, aX, dx], [1, aY, dy], [2, aZ, dz]]) {
+      const at = (value, end = false) => {
+        const point = [0, 0, 0];
+        point[index] = end ? 1 : scale.position(value);
+        return project(...point);
+      };
+      for (const value of scale.ticks) {
+        const [x, y] = at(value);
+        if (axis.marks) stroke(ctx, x, y, x + (index === 0 ? 0 : -4), y + (index === 0 ? 4 : 0));
+        write(ctx, tickLabel(value), x + (index === 0 ? 0 : -6), y + (index === 0 ? 13 : 0),
+          index === 0 ? 'center' : 'right', 53);
+      }
+      const [x, y] = at(0, true);
+      write(ctx, axis.label || axis.dimension.toUpperCase(), x + (index === 0 ? 18 : -10), y - 12, 'center', 115);
+    }
+    if (legend.show) {
+      for (let i = 0; i < palette.length; i++) {
+        ctx.fillStyle = palette[i];
+        ctx.fillRect(width - 105, 220 - i * 21, 16, 21);
+      }
+      ctx.fillStyle = legend.color;
+      write(ctx, tickLabel(dz.ticks.at(-1)), width - 83, 242 - palette.length * 21, 'left', 75);
+      write(ctx, tickLabel(dz.ticks[0]), width - 83, 233, 'left', 75);
+    }
+  }
+
+  function draw(canvas, chart) {
+    const ctx = canvas.getContext('2d');
+    const { style, sample, type } = chart;
+    ctx.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = style.background;
+    ctx.fillRect(0, 0, width, height);
+    ctx.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize}px ${style.fontFamily}`;
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 1;
+    ctx.fillStyle = style.textColor;
+    write(ctx, style.title, 16, 15, 'left', width - 160);
+    if (sample) write(ctx, 'Sample data', width - 14, 15, 'right', 127);
+    try {
+      if (type === 'pie') piePlot(ctx, chart);
+      else if (type === 'surface') surfacePlot(ctx, chart);
+      else cartesianPlot(ctx, chart);
+    } catch (error) {
+      // Restore a possible plot clip before reusing this canvas for the next draft.
+      canvas.width = canvas.width;
+      throw error;
+    }
+    canvas.setAttribute('role', 'img');
+    canvas.setAttribute('aria-label', (style.title ? style.title + '. ' : '') + types[type] + ' chart' + (sample ? ' with sample data' : ''));
+  }
+
+  function resolve(node, source, evaluator) {
+    const owner = node._source || node;
+    const evalField = evaluator || createFormulaEvaluator(namedFormulaNodes(nodes));
+    return normalize(source ?? owner.chart ?? {}, (expression, report) => evalField.expression(expression, owner, report));
+  }
+
+  function show(host, config, error) {
+    let state = chartNodes.get(host);
+    if (!state || state.canvas.parentElement !== host) {
+      const canvas = makeCanvas(2);
+      const feedback = document.createElement('p');
+      canvas.className = 'chart-note-preview';
+      feedback.className = 'chart-note-error';
+      feedback.setAttribute('role', 'status');
+      host.replaceChildren(canvas, feedback);
+      state = { canvas, feedback };
+      chartNodes.set(host, state);
+    }
+    const key = error || JSON.stringify(config);
+    if (key === state.key) return false;
+    state.key = key;
+    try {
+      if (error) throw new Error(error);
+      draw(state.canvas, config);
+      state.feedback.hidden = true;
+      state.canvas.hidden = false;
+    } catch (error) {
+      state.feedback.textContent = error.message;
+      state.feedback.hidden = false;
+      state.canvas.hidden = true;
+    }
+    return true;
+  }
+
+  function update(node, host, evaluator) {
+    try { return show(host, resolve(node, undefined, evaluator)); }
+    catch (error) { return show(host, null, error.message); }
+  }
+
+  function refresh(inViewport = () => true) {
+    const visible = nodes.filter(node => node.bodyType === 'chart' && !node.rolledUp && node.el.isConnected);
+    if (!visible.length) return false;
+    const evaluator = createFormulaEvaluator(namedFormulaNodes(nodes));
+    let changed = false;
+    for (const node of visible) {
+      const host = node.el.querySelector(':scope > .body > .body-content');
+      if (update(node, host, evaluator)) changed ||= inViewport(node);
+    }
+    return changed;
+  }
+
+  function excerpt(node, embedded) {
+    const frame = document.createElement('div');
+    const viewWidth = node.bodyW || 420, viewHeight = node.bodyH || 285;
+    frame.style.cssText = `width:${viewWidth}px;height:${viewHeight}px;display:grid;place-items:center;overflow:hidden`;
+    if (embedded && !isTitleHidden(node)) {
+      const caption = document.createElement('div');
+      caption.textContent = noteText(node.titleHtml);
+      caption.className = 'document-pdf-label';
+      caption.style.cssText = 'justify-self:start;line-height:24px;max-width:100%;white-space:nowrap;overflow:hidden';
+      frame.prepend(caption);
+      frame.style.height = viewHeight + 24 + 'px';
+      frame.style.gridTemplateRows = '24px 1fr';
+    }
+    try {
+      const canvas = makeCanvas(2);
+      draw(canvas, resolve(node));
+      const image = document.createElement('img');
+      image.src = canvas.toDataURL();
+      image.alt = canvas.getAttribute('aria-label');
+      const fit = Math.min(viewWidth / width, viewHeight / height);
+      image.style.width = width * fit + 'px';
+      image.style.height = height * fit + 'px';
+      frame.append(image);
+    } catch (error) {
+      const message = document.createElement('p');
+      message.textContent = error.message;
+      frame.append(message);
+    }
+    return frame;
+  }
+
+  function open(node) {
+    if (isReadingNote(node)) return;
+    document.querySelector('#chartEditor')?.close();
+    if (editingNode) closeTiptapEditor({ reflow: false, keepFullScreen: !!editorSaved });
+    const owner = node._source || node;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'chartEditor';
+    dialog.setAttribute('aria-labelledby', 'chartEditorTitle');
+    dialog.innerHTML = `
+      <form>
+        <header><h2 id="chartEditorTitle">Edit chart</h2></header>
+        <div class="chart-editor-content">
+          <div class="chart-editor-output">
+            <div class="chart-editor-preview"></div>
+            <div class="chart-type-gallery" role="group" aria-label="Chart types"></div>
+          </div>
+          <div class="chart-editor-fields">
+            <label>Type <input name="type" data-formula-options placeholder="line"></label>
+            <label>Data <textarea name="data" data-formula-options rows="5" placeholder="Sample data"></textarea></label>
+            <small>Enter a list, table, or formula, for example <code>=$table</code> or <code>=[[1, 10], [2, 20]]</code>. Select a chart type for its data example.</small>
+            <button type="button" name="example">Use example data</button>
+            <details>
+              <summary>Axes and grid</summary>
+              <div class="chart-quick-options">
+                <label>X scale <select name="xScale"><option value="">Auto</option><option value="linear">Linear</option><option value="log">Logarithmic</option></select></label>
+                <label>Y scale <select name="yScale"><option value="">Auto</option><option value="linear">Linear</option><option value="log">Logarithmic</option></select></label>
+                <label class="chart-toggle"><input name="showGrid" type="checkbox"> Show grid</label>
+              </div>
+              <label>Axes <textarea name="axes" data-formula-options rows="3" placeholder='{"x":{"label":"Time"},"y":{"scale":"log","ticks":5}}'></textarea></label>
+              <small>Use <code>x</code>, <code>y</code>, and <code>z</code> (surface). Give each additional axis an <code>id</code> and refer to it with <code>xAxis</code> or <code>yAxis</code> in a series.</small>
+              <label>Grid lines <input name="grid" data-formula-options placeholder="true"></label>
+            </details>
+            <details>
+              <summary>Legend and appearance</summary>
+              <div class="chart-quick-options">
+                <label class="chart-toggle"><input name="showLegend" type="checkbox"> Show legend</label>
+                <label>Text size <input type="number" name="textSize" min="9" max="30" step="1"></label>
+              </div>
+              <label>Legend <textarea name="legend" data-formula-options rows="2" placeholder='{"show":true,"position":"bottom","color":"#233548"}'></textarea></label>
+              <label>Appearance <textarea name="appearance" data-formula-options rows="3" placeholder='{"fontSize":14,"fontWeight":"bold","textColor":"#233548","colors":["#285ea8","#b24928"]}'></textarea></label>
+            </details>
+          </div>
+        </div>
+        <footer><button type="button" name="cancel">Cancel</button><button type="submit" name="apply">Apply</button></footer>
+      </form>`;
+    const form = dialog.querySelector('form'), inputs = form.elements;
+    const gallery = dialog.querySelector('.chart-type-gallery');
+    const preview = dialog.querySelector('.chart-editor-preview');
+    const original = owner.chart ?? {};
+    for (const key of fields) inputs[key].value = original[key] || '';
+    const cards = Object.entries(types).map(([type, name]) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      const thumbnail = makeCanvas();
+      const title = document.createElement('span');
+      title.textContent = name;
+      button.append(thumbnail, title);
+      button.onclick = () => { inputs.type.value = type; updateDraft(); };
+      gallery.append(button);
+      return { type, button, thumbnail };
+    });
+    let raf;
+    let pending;
+    const draftSource = () => sanitize(Object.fromEntries(fields.map(key => [key, inputs[key].value])));
+    const draftContext = () => namedFormulaNodes(nodes, owner, undefined, undefined, draftSource());
+    // The shortcuts edit constants. Formula fields remain editable in their own controls.
+    const controls = [
+      { key: 'xScale', field: 'axes', get: value => (Array.isArray(value?.x) ? value.x[0] : value?.x)?.scale,
+        set: (value, control) => setScale(value, 'x', control.value) },
+      { key: 'yScale', field: 'axes', get: value => (Array.isArray(value?.y) ? value.y[0] : value?.y)?.scale,
+        set: (value, control) => setScale(value, 'y', control.value) },
+      { key: 'showGrid', field: 'grid', get: value => value !== false && (value?.x !== false || value?.y !== false),
+        set: (value, control) => control.checked },
+      { key: 'showLegend', field: 'legend', get: value => value !== false && value?.show !== false,
+        set: (value, control) => record(value) ? { ...value, show: control.checked } : control.checked },
+      { key: 'textSize', field: 'appearance', get: value => value?.fontSize || defaultStyle.fontSize,
+        set: (value, control) => ({ ...value, fontSize: control.valueAsNumber }) }
+    ];
+    function setScale(value, dimension, scale) {
+      const initial = value?.[dimension];
+      const axis = { ...(Array.isArray(initial) ? initial[0] : initial) };
+      if (scale) axis.scale = scale;
+      else delete axis.scale;
+      return { ...value, [dimension]: Array.isArray(initial) ? [axis, ...initial.slice(1)] : axis };
+    }
+    for (const { key, field, set } of controls) {
+      inputs[key].onchange = () => {
+        if (!inputs[key].reportValidity()) return;
+        inputs[field].value = JSON.stringify(set(read(field, sanitize({ [field]: inputs[field].value })), inputs[key]), null, 2);
+        updateDraft();
+      };
+    }
+    function updateDraft() {
+      cancelAnimationFrame(raf);
+      const source = draftSource();
+      const evaluator = createFormulaEvaluator(namedFormulaNodes(nodes, owner, undefined, undefined, source));
+      const evaluate = (expression, report) => evaluator.expression(expression, owner, report);
+      let config;
+      pending = undefined;
+      try {
+        config = normalize(source, evaluate);
+        const canvas = makeCanvas(2);
+        draw(canvas, config);
+        canvas.className = 'chart-note-preview';
+        preview.replaceChildren(canvas);
+        pending = source;
+      } catch (error) {
+        const message = document.createElement('p');
+        message.className = 'chart-note-error';
+        message.setAttribute('role', 'status');
+        message.textContent = error.message;
+        preview.replaceChildren(message);
+      }
+      inputs.apply.disabled = !pending;
+      for (const { key, field, get } of controls) {
+        const control = inputs[key];
+        let value;
+        try {
+          value = get(read(field, source, evaluate));
+          control.disabled = rawFormula(source[field] || '');
+        } catch { control.disabled = true; }
+        if (control.type === 'checkbox') control.checked = !!value;
+        else control.value = value ?? '';
+      }
+      for (const { type, button, thumbnail } of cards) {
+        button.setAttribute('aria-pressed', String(type === config?.type));
+        try { draw(thumbnail, normalize(source, evaluate, type)); }
+        catch { draw(thumbnail, normalize({}, evaluate, type)); }
+        thumbnail.setAttribute('aria-hidden', 'true');
+      }
+    }
+    form.oninput = event => {
+      if (!fields.includes(event.target.name)) return;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(updateDraft);
+    };
+    inputs.example.onclick = () => {
+      const type = cards.find(card => card.button.getAttribute('aria-pressed') === 'true')?.type || 'line';
+      inputs.data.value = JSON.stringify(samples[type], null, 2);
+      updateDraft();
+      inputs.data.focus();
+    };
+    form.onsubmit = event => {
+      event.preventDefault();
+      updateDraft();
+      if (!pending || !nodes.includes(owner)) return;
+      const next = pending;
+      if (JSON.stringify(next) !== JSON.stringify(original)) {
+        const apply = chart => {
+          owner.chart = chart;
+          refresh();
+          MindMap.saveLibraryEdit?.();
+        };
+        apply(next);
+        pushHistory({ undo: () => apply(original), redo: () => apply(next) });
+      }
+      dialog.close();
+    };
+    inputs.cancel.onclick = () => dialog.close();
+    dialog.addEventListener('close', () => {
+      cancelAnimationFrame(raf);
+      dialog.remove();
+    });
+    attachFormulaInputAssist(dialog, draftContext, () => owner);
+    document.body.append(dialog);
+    dialog.showModal();
+    updateDraft();
+  }
+
+  function initialize(node) {
+    node.bodyW = 420;
+    node.bodyH = 285;
+    node.chart = { type: 'line' };
+    node.setRolled(false, { animate: false });
+  }
+
+  return { sanitize, open, initialize, update, refresh, excerpt };
+})();
+
+const NEW_NODE_LABELS = { canvas: 'New map', document: 'New document', query: 'New query', model3d: '3D Model', calendar: 'Calendar', chart: 'Chart' };
 
 function newBranchNoteY(parent, y) {
   if (branchLayoutFor(parent) !== 'absolute') return y;
@@ -7803,6 +8673,7 @@ function addChildOfType(type, parent = selected, attachment = null, { title, bod
   mountBranchNode(child);
   if (attachment) initAttachmentNode(child, attachment);
   if (type === 'model3d') openNewModelNodeBody(child);
+  if (type === 'chart') MindNoteCharts.initialize(child);
   if (type === 'calendar') initializeCalendar(child);
   const shadows = createShadowsForChild(child);
   child.el.style.opacity = '1';
@@ -7834,6 +8705,7 @@ function addSiblingOfType(type, current = selected, attachment = null, { before 
   mountBranchNode(sib);
   if (attachment) initAttachmentNode(sib, attachment);
   if (type === 'model3d') openNewModelNodeBody(sib);
+  if (type === 'chart') MindNoteCharts.initialize(sib);
   if (type === 'calendar') initializeCalendar(sib);
   if (parent.updateFoldBtn) parent.updateFoldBtn();
   const shadows = createShadowsForChild(sib, source, before);
@@ -7873,9 +8745,10 @@ function showTypeMenu(anchor, onPick, floating = false, actions = [], page = 0) 
     ...(floating ? [{ t: 'label', label: 'Text label', icon: MENU_ICONS.label }] : [{ t: 'floating', label: 'Floating', icon: MENU_ICONS.floating }]),
     { t: 'image', label: 'Image', icon: MENU_ICONS.image },
     { t: 'attachment', label: floating ? 'Attachment' : anchor.id === 'btnAddSibling' ? 'Attachment sibling' : 'Attachment child', icon: MENU_ICONS.attachment },
-    { t: 'calendar', label: 'Calendar', icon: MENU_ICONS.calendar }
+    { t: 'calendar', label: 'Calendar', icon: MENU_ICONS.calendar },
+    { t: 'chart', label: 'Chart', icon: MENU_ICONS.chart }
   ] : [];
-  const common = nodeTypes.filter(item => !['query', 'floating', 'calendar'].includes(item.t));
+  const common = nodeTypes.filter(item => !['query', 'floating', 'calendar', 'chart'].includes(item.t));
   const primaryActions = actions.filter(item => !item.secondary);
   const secondaryActions = actions.filter(item => item.secondary);
   const items = creationMenuPage([...primaryActions, ...common, ...nodeTypes.filter(item => !common.includes(item)), ...secondaryActions],
@@ -8227,6 +9100,7 @@ const ICON = {
 };
 const MENU_ICONS = {
   modeling: '<path d="M12 3 3 8v8l9 5 9-5V8zM3 8l9 5 9-5m-9 5v8"/>',
+  chart: '<path d="M4 4v16h16M8 16v-4m5 4V8m5 8V5"/>',
   wireframe: '<path d="m12 3-9 5v8l9 5 9-5V8zM3 8l9 5 9-5m-9 5v8"/><path d="M12 3v8m-9 5 9-5 9 5" stroke-dasharray="2 2"/>',
   visibleEdges: '<path d="m12 3-9 5v8l9 5 9-5V8zM3 8l9 5 9-5m-9 5v8"/>',
   node: '<rect x="3" y="7" width="18" height="10" rx="5"/>',
@@ -8631,6 +9505,11 @@ function showNodeMenu(n, anchor) {
     const modelButton = menuAction('3D modeling', MENU_ICONS.modeling);
     modelButton.onclick = () => { hideMenu(); MindMap.openCanvasModeler(n); };
     menu.appendChild(modelButton);
+  }
+  if (n.bodyType === 'chart' && !isReadingNote(n)) {
+    const chartButton = menuAction('Edit chart', MENU_ICONS.chart);
+    chartButton.onclick = () => { hideMenu(); editNotePart(n, 'body'); };
+    menu.appendChild(chartButton);
   }
   if (n.attachment || n._source?.attachment) {
     const fileBtn = menuAction('Attachment actions', MENU_ICONS.attachment);
@@ -9761,6 +10640,7 @@ function updateAdaptiveToolbar() {
   view.setAttribute('aria-pressed', String(reading));
   view.disabled = reading && selected?.bodyMode !== 'view';
   const editLabel = selected?.calendar === 'index' ? 'Open calendar' : selected?.bodyType === 'model3d' ? 'Edit 3D model'
+    : selected?.bodyType === 'chart' ? 'Edit chart'
     : selected?.bodyType === 'canvas' || MindMap.isAttachmentInkNode(selected) ? 'Annotate body' : 'Edit body';
   bodyEdit.title = editLabel;
   bodyEdit.setAttribute('aria-label', editLabel);
@@ -12541,6 +13421,7 @@ function renderMapLayout(drawNestedEdges, preserveView) {
   updateTimelineViews();
   updateTableNodes();
   updateTableFormulas();
+  MindNoteCharts.refresh();
   nodes.forEach(n => { if (n.pages) updatePages(n); });
   markMapDirty();
   sizeContent({ preserveView });
@@ -18356,6 +19237,7 @@ function createFloatingAt(spot, type, attachment = null) {
   if (type === 'calendar') initializeCalendar(n);
   if (type === 'label') n.setRolled(false, { animate: false });
   if (type === 'model3d') openNewModelNodeBody(n);
+  if (type === 'chart') MindNoteCharts.initialize(n);
   const shadows = placement || pdfOverlayBranch(n) ? createShadowsForChild(n) : [];
   const selectedView = shadows.find(shadow => shadow.parent === view) || n;
   setNodePos(n);
@@ -18444,7 +19326,8 @@ function plusMenuItems(anchor) {
     };
     return [
       { label: 'Text label', icon: MENU_ICONS.label, action: () => place('label') },
-      { label: 'Node', icon: MENU_ICONS.node, action: () => place('normal') }
+      { label: 'Node', icon: MENU_ICONS.node, action: () => place('normal') },
+      { label: 'Chart', icon: MENU_ICONS.chart, action: () => place('chart') }
     ];
   }
   const owner = editingNode || pointerAnnotation?.owner || editorSaved?.node || selected;
@@ -18476,7 +19359,13 @@ function plusMenuItems(anchor) {
     ...(tiptapEditor || anchor.id === 'editPlus' ? [
       { label: 'Table', icon: MENU_ICONS.table, action: () => insertInEditor(insertEditorTable) },
       { label: 'Image', icon: MENU_ICONS.image, action: () => insertInEditor(pickEditorImage) }
-    ] : [])
+    ] : []),
+    { label: 'Chart', icon: MENU_ICONS.chart, action: () => {
+      if (!owner || isReadingNote(owner)) return;
+      const placement = activeSpot || spot || visibleBodySpot(owner);
+      if (editingNode) closeTiptapEditor({ reflow: false, keepFullScreen: !!editorSaved });
+      createFloatingAt(placement, 'chart');
+    } }
   ];
 }
 
@@ -21066,7 +21955,7 @@ function evaluateTableMethod(node, scope, owner, readNode, evaluate) {
   return read(grid[indexes[0]][indexes[1]], node.args[0]);
 }
 
-function namedFormulaNodes(nodeList, editedOwner, editedSource, liveBody) {
+function namedFormulaNodes(nodeList, editedOwner, editedSource, liveBody, chartDraft) {
   let bindings, tables;
   const owner = editedOwner?._source || editedOwner;
   const source = editedSource?.trim().replace(/^=/, '').trim();
@@ -21081,7 +21970,7 @@ function namedFormulaNodes(nodeList, editedOwner, editedSource, liveBody) {
       });
     },
     get bindings() {
-      return bindings ??= formulaBindings(nodeList, readBody).filter(binding =>
+      return bindings ??= formulaBindings(nodeList, readBody, node => node === owner && chartDraft ? chartDraft : node.chart).filter(binding =>
         !source || binding.declaration.owner !== owner || binding.declaration.expr !== source);
     } };
 }
@@ -21141,7 +22030,7 @@ function letAssignments(ast) {
   return assignments;
 }
 
-function formulaBindings(nodeList, readBody) {
+function formulaBindings(nodeList, readBody, readChart) {
   const bindings = [];
   for (const owner of nodeList) {
     if (owner._isShadow) continue;
@@ -21162,6 +22051,9 @@ function formulaBindings(nodeList, readBody) {
         if (leaf.parentElement?.closest('[data-formula], td, th')) continue;
         for (const { formula } of inlineFormulaMatches(leaf.textContent)) add(formula);
       }
+    }
+    for (const field of Object.values(readChart(owner) || {})) {
+      if (typeof field === 'string' && /^[=$]/.test(field.trimStart())) add(field);
     }
     function scanModelInputs(value, unit = true) {
       if (typeof value === 'string' && /^[=$]/.test(value.trim())) {
@@ -23897,6 +24789,10 @@ let previewHost = null;
 function showCachedPreview(node) {
   const host = node.el.querySelector('.body-content');
   if (!host || node.el.classList.contains('editing')) return;
+  if (node.bodyType === 'chart') {
+    MindNoteCharts.update(node, host);
+    return;
+  }
   if (node.query && !node.shadowView && host.querySelector(':scope > .query-result, :scope > .query-empty')) return;
   if (node.bodyType === 'query' && !node.query) {
     runLiveQuery(node);
@@ -24288,8 +25184,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
-  const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.167';
+  const SCHEMA_VERSION = 14;
+  const MINDNOTE_VERSION = '1.0.168';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -24356,6 +25252,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
 
   function jmmSchemaVersion(records) {
+    if (records.some(node => node.bodyType === 'chart')) return 14;
     if (mapUsesCaretXor(records)) return 13;
     let version = 4;
     if (records.some(node => /\bdata-table-(?:variable|row|column)=/.test(node.bodyHtml || ''))) version = 11;
@@ -24685,7 +25582,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const byId = new Map(map.nodes.map(node => [node.id, node]));
     const layouts = new Map(map.nodes.map(node => {
       const local = storedNodes?.[node.id];
-      const layout = { ...node.modelNodePlacement, ...map.legacyLayout.get(node.id), ...(isMapRecord(local) ? sanitizeJmmLayout(local) : {}) };
+      const layout = { ...node.modelNodePlacement, ...node.chartPlacement, ...map.legacyLayout.get(node.id),
+        ...(isMapRecord(local) ? sanitizeJmmLayout(local) : {}) };
       if (isMapRecord(local) && (local.parentId !== node.parentId || local.inBody !== !!node.inBody)) {
         moved.add(node.id);
         delete layout.side;
@@ -24928,6 +25826,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
     // The records are already sanitized. Scan their text without changing the snapshot.
     mapJmmNoteMarkup(record, scan);
     if (record.choiceOptionsFormula) addFormula(record.choiceOptionsFormula);
+    for (const field of Object.values(record.chart || {})) {
+      if (/^[=$]/.test(field.trimStart())) addFormula('=' + field.trim().replace(/^=/, ''));
+    }
     function scanDimensions(value) {
       if (typeof value === 'string' && /^[=$]/.test(value.trim())) {
         addFormula('=' + value.trim().replace(/^=/, '').replace(/\s+(mm|cm|m|in|ft|deg|rad|°)$/i, ''));
@@ -25091,7 +25992,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
             record.bodyType = 'richtext';
             record.type = 'normal';
             record.titleHidden = false;
-            for (const key of ['shadowSourceId', 'convertibleShadow', 'attachment', 'inlineAttachments', 'imageCrop', 'pdfInk', 'pdfOverlayReferenceWidth',
+            for (const key of ['shadowSourceId', 'convertibleShadow', 'attachment', 'inlineAttachments', 'imageCrop', 'pdfInk', 'pdfOverlayReferenceWidth', 'chart', 'chartPlacement',
               'pages', 'contentElements', 'boardInk', 'background', 'cloud', 'tableSchema', 'tableRows', 'query', 'shadowView']) delete record[key];
           }
           if (excluded.has(record.nodeLinkId)) delete record.nodeLinkId;
@@ -27590,16 +28491,16 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const pdfInkImages = [];
     const positioned = [];
     const noteNodes = new Set(entries.filter(({ node }) => !MindMap.isAttachmentInkNode(node)).map(({ node }) => node));
-    const models = new Map();
+    const visuals = new Map();
     const excerpts = new Map();
     const placed = new Set();
     for (const { node, embedded } of entries) {
-      const model = await documentModelExcerpt(node, embedded);
-      if (model) models.set(node, model);
-      if (!embedded || (!model && !isPdfNode(node))) continue;
+      const visual = node.bodyType === 'chart' ? MindNoteCharts.excerpt(node, embedded) : await documentModelExcerpt(node, embedded);
+      if (visual) visuals.set(node, visual);
+      if (!embedded || (!visual && !isPdfNode(node))) continue;
       const owner = layoutRootFor(node)?.parent;
       if (!noteNodes.has(owner)) continue;
-      const excerpt = model || documentPdfExcerpt(node, detachedPdfs, pdfInkImages);
+      const excerpt = visual || documentPdfExcerpt(node, detachedPdfs, pdfInkImages);
       if (!excerpt) continue;
       if (!excerpts.has(owner)) excerpts.set(owner, []);
       excerpts.get(owner).push({ child: node, excerpt });
@@ -27633,7 +28534,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
         const content = document.createElement('section');
         const inks = documentPdfNoteInk(node);
         const positionedNote = inks.length || excerpts.has(node);
-        if (embedded && !models.has(node) && title) {
+        if (embedded && !visuals.has(node) && title) {
           const label = document.createElement('p');
           label.className = 'document-pdf-label';
           label.textContent = title;
@@ -27650,11 +28551,11 @@ function guardedObserver(name, callback, maxCalls = 50) {
           content.className = 'document-pdf-note';
           host.append(content);
         }
-        const model = models.get(node);
-        if (model) {
+        const visual = visuals.get(node);
+        if (visual) {
           const figure = document.createElement('figure');
-          model.style.zoom = Math.min(1, width / parseFloat(model.style.width));
-          figure.append(model);
+          visual.style.zoom = Math.min(1, width / parseFloat(visual.style.width));
+          figure.append(visual);
           host.append(figure);
         }
       }
@@ -29624,7 +30525,14 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       if (references.length) node.externalReferences = references;
     }
     if (Number.isFinite(raw._progress ?? raw.progress)) node.progress = raw._progress ?? raw.progress;
-    if (['richtext', 'canvas', 'model3d', 'document', 'pdf', 'query', 'attachment'].includes(raw.bodyType)) node.bodyType = raw.bodyType;
+    if (['richtext', 'canvas', 'model3d', 'chart', 'document', 'pdf', 'query', 'attachment'].includes(raw.bodyType)) node.bodyType = raw.bodyType;
+    if (node.bodyType === 'chart') {
+      node.bodyHtml = '';
+      if (raw.shadowSourceId == null) node.chart = MindNoteCharts.sanitize(raw.chart);
+      const placement = raw._inBody ? raw : (raw.chartPlacement || raw);
+      const { x, y, bodyW, bodyH, rolledUp } = sanitizeJmmLayout(placement);
+      node.chartPlacement = { x, y, bodyW, bodyH, rolledUp };
+    }
     const attachment = sanitizeAttachment(raw.attachment);
     if (attachment) {
       node.attachment = attachment;
@@ -31356,7 +32264,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
           ? mergeJmmFields(ancestor, edited, downloaded, [
             ['titleHtml', 'html', 'text'],
             ['bodyHtml', 'inlineAttachments'],
-            ['parentId', 'inBody', 'isNestedMapRoot', 'attachmentAnchor', 'modelNodePlacement', 'modelNodeCanvasOffset']
+            ['parentId', 'inBody', 'isNestedMapRoot', 'attachmentAnchor', 'modelNodePlacement', 'modelNodeCanvasOffset', 'chartPlacement']
           ])
           : mergeJmmValue(ancestor, edited, downloaded);
         if (node) records.set(id, node);
@@ -31626,6 +32534,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     if (nodes.some(node => !node.rolledUp && (node.tableSchema?.length || /=/.test(node.bodyHtml || '')) ||
         node.choiceOptionsFormula)) updateTableFormulas();
     const queryLinksChanged = updateQueryNodes({ reflow: false, changedTitles });
+    visible = MindNoteCharts.refresh(nodeInViewport) || visible;
     if (tasks.size) {
       updateGTDViews();
       updateTimelineViews();
