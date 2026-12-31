@@ -3206,9 +3206,9 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node.shape-sharp .titlebar { border-radius: 4px; }
   .node.shape-ellipse .titlebar { border-radius: 50%; padding: 12px 20px; }
   .node.shape-unframed .titlebar { background: var(--pill-background-color, transparent); border: none; box-shadow: none; border-radius: 0; padding: 4px 8px; }
-  .node.shadow .titlebar { border-style: dotted; }
-  .node.shadow .body.open { border-style: dotted; }
-  .node.shadow.board .titlebar { border-style: dashed; }
+  .node.shadow:not(.shape-unframed) > .titlebar { border-style: dotted; }
+  .node.shadow > .body.open { border-style: dotted; }
+  .node.shadow.board:not(.shape-unframed) > .titlebar { border-style: dashed; }
   .node.rolled .titlebar { width: 100%; box-sizing: border-box; }
   .title {
     flex: 1;
@@ -5236,7 +5236,10 @@ window.TiptapBundle = {
           else this.runCommand('insertText', text);
         });
       }
+      this.pm.addEventListener('compositionstart', () => { this._composing = true; });
       this.pm.addEventListener('compositionend', () => {
+        this._composing = false;
+        this._commitFormulaOnExit();
         this._updateTypingFormula(true);
         this._closeComposedFormula();
       });
@@ -5252,6 +5255,8 @@ window.TiptapBundle = {
         tableCellActions.click();
       });
       this._onSelectionChange = () => {
+        if (this._composing) return;
+        this._commitFormulaOnExit();
         this._syncTableFormulaCell();
         const range = this.selectionRange();
         if (!this.pendingFontSizeAt(range)) this._pendingFontSize = null;
@@ -5347,8 +5352,10 @@ window.TiptapBundle = {
     }
     
     _onInput(typing = true) {
-      if (typing) this._detectTypingFormula(true);
-      this._checkFormulaClose();
+      if (typing) {
+        this._commitFormulaOnExit();
+        this._detectTypingFormula(true);
+      }
       if (this._trailingLine && this.pm.lastChild?.nodeName === 'TABLE') this.ensureTrailingLine();
       if (this._onUpdate) this._onUpdate({ editor: this });
     }
@@ -5364,10 +5371,6 @@ window.TiptapBundle = {
       line.appendChild(document.createElement('br'));
       this.pm.appendChild(line);
       this._trailingParagraph = line;
-    }
-    
-    _checkFormulaClose() {
-      // Don't close on ) - only on space/enter/cursor move
     }
     
     _onBeforeInput(e) {
@@ -5410,6 +5413,13 @@ window.TiptapBundle = {
       }
       // Let the IME finish editing its text before handling the separator.
       if (!e.cancelable || e.isComposing || !sel?.isCollapsed || !space) return;
+      const precedingValue = this._spanBeforeCursor();
+      if (precedingValue) {
+        e.preventDefault();
+        this._insertFormulaSeparator(precedingValue, ' ');
+        this._onUpdate?.({ editor: this });
+        return;
+      }
       const span = this._formulaAt(anchor) || this._editingFormulaAfterCaret(sel);
       if (!span) return;
       if (!this._formulaPrefix(span) && this._closeFormulaSpan(span, e.data, { before: true })) {
@@ -5651,11 +5661,7 @@ window.TiptapBundle = {
       sel.addRange(range);
     }
     
-    _closeFormulaSpan(span, insertChar, { before = false } = {}) {
-      const formula = (span.textContent || '').trim();
-      if (!span.parentNode || !(before ? formula.startsWith('=') : this._looksComplete(formula))) return false;
-      const sel = window.getSelection();
-
+    _showEvaluatedFormula(span, formula) {
       this._formulaErrors.clear();
       delete span.dataset.formulaDiagnostic;
       const value = this._evalFormula(formula.slice(1), message => { span.dataset.formulaDiagnostic = message; },
@@ -5669,6 +5675,49 @@ window.TiptapBundle = {
       this._lockValue(span);
       this._typingFormula = null;
       this._formulaAssist.dismiss();
+    }
+
+    _commitFormulaOnExit(selection = window.getSelection()) {
+      const span = this._typingFormula?.span;
+      if (!selection || this._composing || !span?.classList.contains('formula-editing') || !this.pm.contains(span) ||
+          span.contains(selection.focusNode)) return;
+      const formula = span.textContent.trim();
+      if (formula.startsWith('=') && formula.length > 1) {
+        const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+        let selectedPrefix;
+        if (span.contains(anchorNode)) {
+          const prefix = document.createRange();
+          prefix.selectNodeContents(span);
+          prefix.setEnd(anchorNode, anchorOffset);
+          selectedPrefix = prefix.toString().length;
+        }
+        this._showEvaluatedFormula(span, formula);
+        if (selectedPrefix != null) {
+          // Shift selection can start inside the source and end in the surrounding text.
+          const walker = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
+          let point = span;
+          let offset = span.childNodes.length;
+          for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+            point = text;
+            offset = Math.min(selectedPrefix, text.length);
+            if (selectedPrefix <= text.length) break;
+            selectedPrefix -= text.length;
+          }
+          selection.setBaseAndExtent(point, offset, focusNode, focusOffset);
+        }
+      } else {
+        this._clearFormulaEditing(span);
+        this._typingFormula = null;
+        this._formulaAssist.dismiss();
+      }
+      this._onUpdate?.({ editor: this });
+    }
+
+    _closeFormulaSpan(span, insertChar, { before = false } = {}) {
+      const formula = (span.textContent || '').trim();
+      if (!span.parentNode || !(before ? formula.startsWith('=') : this._looksComplete(formula))) return false;
+      const sel = window.getSelection();
+      this._showEvaluatedFormula(span, formula);
 
       if (before) {
         const landing = document.createTextNode(insertChar);
@@ -5679,12 +5728,16 @@ window.TiptapBundle = {
         if (this._insertBreakAfterFormula(span, command)) return true;
       } else {
         const ws = (insertChar && /\s/.test(insertChar)) ? insertChar : ' ';
-        const landing = this._afterNode(span);
-        landing.insertData(0, ws);
-        sel.collapse(landing, ws.length);
+        this._insertFormulaSeparator(span, ws);
       }
       this._onUpdate?.({ editor: this });
       return true;
+    }
+
+    _insertFormulaSeparator(span, text) {
+      const landing = this._afterNode(span);
+      landing.insertData(0, text);
+      window.getSelection().collapse(landing, text.length);
     }
 
     _insertBreakAfterFormula(span, command) {
@@ -5704,6 +5757,7 @@ window.TiptapBundle = {
     }
 
     _reopenOnInsideTap(e) {
+      this._commitFormulaOnExit();
       if (e.target.closest?.('.formula-choice')) return;
       const cell = e.target.closest?.('td, th');
       if (e.type === 'click' && cell && this.pm.contains(cell) && !e.target.closest('button, [contenteditable="false"]')) {
@@ -5769,6 +5823,7 @@ window.TiptapBundle = {
     _enterFormulaEdit(span, offset) {
       const formula = span.dataset.formula;
       if (!formula) return;
+      if (this._typingFormula?.span !== span) this._commitFormulaOnExit();
       span.removeAttribute('contenteditable');
       const format = formulaTextContainer(span);
       format.textContent = formula;
@@ -5796,8 +5851,10 @@ window.TiptapBundle = {
       if (e.key === 'Enter' && !e.isComposing &&
           this._handleFormulaBreak(e, e.shiftKey ? 'insertLineBreak' : 'insertParagraph')) return;
 
-      if (!e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && e.keyCode !== 229 &&
-          ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key) && !e.target.closest('.formula-choice')) {
+      const lineBoundary = e.key === 'Home' || e.key === 'End';
+      const arrow = !e.ctrlKey && !e.metaKey && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key);
+      if (!e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229 &&
+          (lineBoundary || arrow) && !e.target.closest('.formula-choice')) {
         this._followFormulaCaret(e.key);
       }
       
@@ -5825,8 +5882,21 @@ window.TiptapBundle = {
       this._formulaArrowFrame = requestAnimationFrame(() => {
         if (!this.pm.isConnected || !this.pm.contains(document.activeElement)) return;
         const caret = this.selectionRange();
-        if (!caret?.collapsed || (before.collapsed && before.startContainer === caret.startContainer &&
-            before.startOffset === caret.startOffset)) return;
+        if (!caret?.collapsed) return;
+        if (key === 'Home' || key === 'End') {
+          // At the start or end of a line Chrome may leave the caret inside the span's boundary.
+          const span = this._formulaAt(caret.startContainer);
+          const selection = window.getSelection();
+          if (span && (key === 'Home' ? this._formulaPrefix(span) === '' : this._caretAtFormulaEnd(selection, span))) {
+            const outside = document.createRange();
+            if (key === 'Home') outside.setStartBefore(span);
+            else outside.setStartAfter(span);
+            selection.collapse(outside.startContainer, outside.startOffset);
+            this._commitFormulaOnExit(selection);
+          }
+          return;
+        }
+        if (before.collapsed && before.startContainer === caret.startContainer && before.startOffset === caret.startOffset) return;
         const value = this._formulaAt(caret.startContainer, ':is(.formula-value, .formula-span)[data-formula]');
         if (!value || value.querySelector('.formula-choice')) return;
         const enteredFromOutside = before.collapsed && !value.contains(before.startContainer);
@@ -6430,7 +6500,8 @@ function pillThemeColor(node, key) {
   return ['unframed', 'underline'].includes(pillShapeFor(node)) ? 'transparent' : '#ffffff';
 }
 
-function pillColorFor(node, key, own = node.pillColors?.[key]) {
+function pillColorFor(node, key, own = (node._source || node).pillColors?.[key]) {
+  node = node._source || node;
   let themeSource;
   for (let current = node; current; current = current.parent) {
     const setting = current === node ? own : current.pillColors?.[key];
@@ -6475,6 +6546,7 @@ function isMatrixRow(node) {
 }
 
 function pillShapeFor(node) {
+  node = node._source || node;
   return isMatrixColumn(node) ? node.matrixColumnShape || 'underline' : node.pillShape || 'rectangle';
 }
 
@@ -6498,7 +6570,7 @@ function sanitizeBranchFont(font) {
 
 function autoTitleFontFor(node) {
   let depth = 0;
-  for (let current = node; current; current = current.parent, depth++) {
+  for (let current = node._source || node; current; current = current.parent, depth++) {
     const font = current.branchFont;
     if (font?.mode === 'plain') return null;
     if (font?.mode === 'auto') {
@@ -6510,7 +6582,7 @@ function autoTitleFontFor(node) {
 
 function updateTitleFont(node, title) {
   const font = autoTitleFontFor(node);
-  const column = isMatrixColumn(node);
+  const column = isMatrixColumn(node._source || node);
   const size = font ? `${Math.min(MAX_TITLE_FONT_SIZE, font.size + (column ? 2 : 0))}px` : '';
   const family = font?.family || '';
   const changed = title.style.getPropertyValue('--title-font-size') !== size ||
@@ -6523,6 +6595,28 @@ function updateTitleFont(node, title) {
     title.style.setProperty('--title-font-family', family);
   }
   return changed;
+}
+
+function detachedShadowAppearance(shadow) {
+  const source = shadow._source;
+  if (!source) return {};
+  const shape = pillShapeFor(shadow);
+  const font = autoTitleFontFor(shadow);
+  const background = nodeBodyBackground(shadow);
+  const cloud = cloudFor(shadow);
+  return {
+    pillShape: shape, matrixColumnShape: shape,
+    pillColors: Object.fromEntries(PILL_COLOR_FIELDS.map(({ key }) =>
+      [key, pillColorFor(shadow, key) || pillThemeColor(source, key)])),
+    branchFont: font ? {
+      mode: 'auto', startSize: font.size, family: font.family, step: inheritedBranchSetting(source, 'branchFont').step
+    } : { mode: 'plain' },
+    titleHidden: isTitleHidden(shadow),
+    bodyFrameInvisible: !!source.bodyFrameInvisible,
+    frameShadow: !!source.frameShadow,
+    background: background ? { ...background } : null,
+    cloud: cloud ? { ...cloud } : null
+  };
 }
 
 const titleWidthMeasurements = new WeakMap();
@@ -6551,7 +6645,7 @@ function measureTitleWidth(titleEl, text, maxWidth) {
 function calcPillWidth(n, titleEl, { draft = false } = {}) {
   if (n.pillW != null) return n.pillW;
   const editing = n.el.classList.contains('editing');
-  if (n.titleHidden && !editing) return Math.min(MAX_PILL, Math.max(160, n.bodyW || 180));
+  if (isTitleHidden(n) && !editing) return Math.min(MAX_PILL, Math.max(160, n.bodyW || 180));
   const formulaText = !draft && editing ? pillFormulaSource(n) ?? undefined : undefined;
   const shape = pillShapeFor(n);
   const frameWidth = shape === 'unframed' ? 16 : shape === 'ellipse' ? 44 : PILL_FRAME_WIDTH;
@@ -7095,20 +7189,25 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   return n;
 }
 
+function isTitleHidden(node) {
+  return !!(node._source || node).titleHidden;
+}
 function updateNodeAppearance(n) {
-  n.el.classList.toggle('title-hidden', !!n.titleHidden);
-  n.el.classList.toggle('text-label', !!n.titleHidden && hasTextBody(n));
-  n.el.classList.toggle('body-frame-invisible', !!n.bodyFrameInvisible);
-  n.el.classList.toggle('frame-shadow', !!n.frameShadow);
+  const { bodyFrameInvisible, frameShadow } = n._source || n;
+  const titleHidden = isTitleHidden(n);
+  n.el.classList.toggle('title-hidden', titleHidden);
+  n.el.classList.toggle('text-label', titleHidden && hasTextBody(n));
+  n.el.classList.toggle('body-frame-invisible', !!bodyFrameInvisible);
+  n.el.classList.toggle('frame-shadow', !!frameShadow);
   n.el.toggleAttribute('data-read-only', n.bodyMode === 'view');
   if (n.calendar?.length === 10 || n.el.classList.contains('calendar-day')) updateCalendarDay(n);
-  if (n.titleHidden && n.rolledUp) {
+  if (titleHidden && n.rolledUp) {
     const preview = n.el.querySelector(':scope > .compact-note > span');
     preview.textContent = noteText(n.bodyHtml).replace(/\s+/g, ' ').trim() || n.text || 'Empty note';
   }
 }
 function bodyHasContent(n) {
-  if ((n.query && !n.shadowView) || n.bodyType === 'query' || n.calendar === 'index' || n.bodyType === 'canvas' || n.bodyType === 'model3d' || n.titleHidden || n.attachment || n._source?.attachment
+  if ((n.query && !n.shadowView) || n.bodyType === 'query' || n.calendar === 'index' || n.bodyType === 'canvas' || n.bodyType === 'model3d' || isTitleHidden(n) || n.attachment || n._source?.attachment
       || n.children?.some(child => child._inBody && !sharesParentCanvas(child, n))) return true;
   const h = (n.bodyHtml || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, '').trim();
   const hasText = h.length > 0 || /<table|<img|<ul|<ol/i.test(n.bodyHtml || '');
@@ -7458,7 +7557,7 @@ function select(n, { cloud = null, part = null } = {}) {
   selected = n;
   updateMapTaskbarSelection();
   if (n) {
-    n.el.dataset.focusPart = part || n.el.dataset.focusPart || (n.titleHidden && !n.rolledUp ? 'body' : 'title');
+    n.el.dataset.focusPart = part || n.el.dataset.focusPart || (isTitleHidden(n) && !n.rolledUp ? 'body' : 'title');
     setFocus(n, n.el.dataset.focusPart === 'body');
   }
   selectedCloud = cloud;
@@ -7492,7 +7591,7 @@ function selectAndPan(n) {
     await waitForTransitions(n.el, NODE_POSITION_TRANSITIONS);
     if (selected !== n) return;
     if (n._inBody) revealBodyNode(n);
-    else if (!editorMaximized) panToFit(n, { pillOnly: !n.titleHidden, margin: 0 });
+    else if (!editorMaximized) panToFit(n, { pillOnly: !isTitleHidden(n), margin: 0 });
   });
 }
 function toggleMulti(n) {
@@ -7588,15 +7687,16 @@ function pdfOverlayBranch(node) {
 }
 
 function inheritNodeProperties(node, creator) {
-  const oldShape = node.pillShape;
+  const appearance = creator._source || creator;
   const background = node._source ? null : nodeBodyBackground(creator);
+  const cloud = node._source ? null : cloudFor(creator);
   Object.assign(node, {
-    pillShape: creator.pillShape || 'rectangle',
-    titleHidden: !!creator.titleHidden,
-    bodyFrameInvisible: !!creator.bodyFrameInvisible,
-    frameShadow: !!creator.frameShadow,
+    pillShape: appearance.pillShape || 'rectangle',
+    titleHidden: !!appearance.titleHidden,
+    bodyFrameInvisible: !!appearance.bodyFrameInvisible,
+    frameShadow: !!appearance.frameShadow,
     background: background ? { ...background } : null,
-    cloud: creator.cloud ? { ...creator.cloud, board: node.type === 'board' && !!creator.cloud.board } : null,
+    cloud: cloud ? { ...cloud, board: node.type === 'board' && !!cloud.board } : null,
     layoutMode: creator.layoutMode || 'flow',
     checkEnabled: !!creator.checkEnabled,
     checkProgress: !!creator.checkProgress,
@@ -7605,7 +7705,6 @@ function inheritNodeProperties(node, creator) {
     context: creator.context,
     tags: creator.tags?.slice()
   });
-  node.el.classList.replace('shape-' + oldShape, 'shape-' + node.pillShape);
   updateNodeAppearance(node);
   applyBoardBackground(node);
   renderContentElements(node);
@@ -8443,7 +8542,7 @@ function showNodeMenu(n, anchor) {
     entry.onclick = () => { hideMenu(); showMatrixEntryForm(n); };
     menu.appendChild(entry);
   }
-  if ((n.titleHidden || CHOICE_FORMULA.test(pillFormulaSource(n) || '')) && !isReadingNote(n)) {
+  if ((isTitleHidden(n) || CHOICE_FORMULA.test(pillFormulaSource(n) || '')) && !isReadingNote(n)) {
     const rename = menuAction('Edit title', MENU_ICONS.title);
     rename.onclick = () => { hideMenu(); openTiptapEditor(n, 'title'); };
     menu.appendChild(rename);
@@ -8670,6 +8769,7 @@ const BODY_BACKGROUND_PATTERNS = {
 const DEFAULT_CLOUD_STYLE = { shape: 'convex', border: '#90CAF9', fill: 'rgba(144,202,249,0.15)' };
 const CLOUD_FILL_OPACITY = 0.18;
 function showNodeSettings(n) {
+  const appearance = n._source || n;
   const previous = document.getElementById('nodeSettings');
   previous?.close();
   previous?.remove();
@@ -8682,6 +8782,7 @@ function showNodeSettings(n) {
       <div role="tablist" aria-label="Property categories"></div>
       <div class="properties-panels">
         <section role="tabpanel" id="nsAppearance">
+          ${n._source ? '<small>Appearance is shared with the source note.</small>' : ''}
           <label>Pill shape
             <select name="shape">
               <option value="rectangle">Rounded</option><option value="sharp">Rectangle</option>
@@ -8711,7 +8812,7 @@ function showNodeSettings(n) {
             <button type="button" name="cloudBorder" class="property-button color-trigger"><span class="color-chip"></span>Cloud line color</button>
           </div>
           <fieldset>
-            <legend>${n._source ? 'Body background (shared with source)' : 'Body background'}</legend>
+            <legend>Body background</legend>
             <div class="property-colors">
               <button type="button" name="bodyColor" class="property-button color-trigger"><span class="color-chip"></span>Color</button>
               <button type="button" name="transparent" class="property-button">Transparent</button>
@@ -8832,17 +8933,17 @@ function showNodeSettings(n) {
   };
 
   fields.shape.value = pillShapeFor(n);
-  fields.showTitle.checked = !n.titleHidden;
-  fields.showTitle.closest('label').hidden = n === nodes[0] || n.type === 'board';
-  fields.bodyFrameInvisible.checked = !!n.bodyFrameInvisible;
-  fields.frameShadow.checked = !!n.frameShadow;
-  const pillColors = { ...n.pillColors };
+  fields.showTitle.checked = !isTitleHidden(n);
+  fields.showTitle.closest('label').hidden = appearance === nodes[0] || appearance.type === 'board';
+  fields.bodyFrameInvisible.checked = !!appearance.bodyFrameInvisible;
+  fields.frameShadow.checked = !!appearance.frameShadow;
+  const pillColors = { ...appearance.pillColors };
   for (const { key } of PILL_COLOR_FIELDS) {
     const mode = fields['pill-' + key + '-mode'];
     const picker = fields['pill-' + key + '-picker'];
     const chip = picker.querySelector('.color-chip');
     let custom = pillColors[key] === 'auto' ? undefined : pillColors[key];
-    const effective = () => pillColorFor(n, key, pillColors[key]) || pillThemeColor(n, key);
+    const effective = () => pillColorFor(appearance, key, pillColors[key]) || pillThemeColor(appearance, key);
     const render = () => {
       mode.value = pillColors[key] && pillColors[key] !== 'auto' ? 'custom' : 'auto';
       chip.style.backgroundColor = effective();
@@ -8858,8 +8959,8 @@ function showNodeSettings(n) {
     });
     render();
   }
-  fields.cloud.checked = !!n.cloud;
-  const cloud = { ...(n.cloud || DEFAULT_CLOUD_STYLE) };
+  fields.cloud.checked = !!appearance.cloud;
+  const cloud = { ...(appearance.cloud || DEFAULT_CLOUD_STYLE) };
   const cloudColors = dlg.querySelector('[aria-label="Cloud colors"]');
   const renderCloudColors = () => {
     cloudColors.hidden = !fields.cloud.checked;
@@ -8881,10 +8982,10 @@ function showNodeSettings(n) {
   if (!n.parent) {
     fields.branchLayout.options[0].text = 'Default (horizontal flow)';
     fields.branchEdgeStyle.options[0].text = 'Default (plain)';
-    fields.fontSizing.remove(0);
   }
-  fields.fontSizing.value = n.branchFont?.mode ?? (n.parent ? '' : 'plain');
-  const font = inheritedBranchSetting(n, 'branchFont', DEFAULT_AUTO_FONT);
+  if (!appearance.parent) fields.fontSizing.remove(0);
+  fields.fontSizing.value = appearance.branchFont?.mode ?? (appearance.parent ? '' : 'plain');
+  const font = inheritedBranchSetting(appearance, 'branchFont', DEFAULT_AUTO_FONT);
   fields.fontStart.value = font.startSize ?? DEFAULT_AUTO_FONT.startSize;
   fields.fontStep.value = font.step ?? DEFAULT_AUTO_FONT.step;
   fields.fontFace.value = font.family ?? DEFAULT_AUTO_FONT.family;
@@ -8990,23 +9091,22 @@ function showNodeSettings(n) {
     const edgeStyle = fields.branchEdgeStyle.value || undefined;
     const edgeStyleChanged = n.branchEdgeStyle !== edgeStyle;
     const fontMode = fields.fontSizing.value;
-    const branchFont = fontMode === 'plain' && !n.parent ? undefined : sanitizeBranchFont({
+    const branchFont = fontMode === 'plain' && !appearance.parent ? undefined : sanitizeBranchFont({
       mode: fontMode, startSize: fields.fontStart.valueAsNumber, step: fields.fontStep.valueAsNumber, family: fields.fontFace.value
     });
-    const fontChanged = JSON.stringify(n.branchFont) !== JSON.stringify(branchFont);
+    const fontChanged = JSON.stringify(appearance.branchFont) !== JSON.stringify(branchFont);
     n.branchLayout = branchLayout;
     n.branchEdgeStyle = edgeStyle;
-    n.branchFont = branchFont;
-    if (isMatrixColumn(n)) n.matrixColumnShape = fields.shape.value === 'underline' ? undefined : fields.shape.value;
-    else n.pillShape = fields.shape.value;
-    updatePillShape(n);
-    n.titleHidden = !fields.showTitle.checked;
-    n.bodyFrameInvisible = fields.bodyFrameInvisible.checked;
-    n.frameShadow = fields.frameShadow.checked;
-    n.pillColors = sanitizePillColors(pillColors);
-    const cloudColorsChanged = cloud.fill !== n.cloud?.fill || cloud.border !== n.cloud?.border;
-    n.cloud = fields.cloud.checked ? cloud : null;
-    if (n.cloud && cloudColorsChanged) syncBoardCloud(n);
+    appearance.branchFont = branchFont;
+    if (isMatrixColumn(appearance)) {
+      appearance.matrixColumnShape = fields.shape.value === 'underline' ? undefined : fields.shape.value;
+    } else appearance.pillShape = fields.shape.value;
+    appearance.titleHidden = !fields.showTitle.checked;
+    appearance.bodyFrameInvisible = fields.bodyFrameInvisible.checked;
+    appearance.frameShadow = fields.frameShadow.checked;
+    appearance.pillColors = sanitizePillColors(pillColors);
+    const cloudVisibilityChanged = !!appearance.cloud !== fields.cloud.checked;
+    appearance.cloud = fields.cloud.checked ? cloud : null;
     if (background !== originalBackground) setNodeBodyBackground(n, background);
     if (n.layoutMode !== fields.layout.value) setLayoutMode(n, fields.layout.value);
 
@@ -9027,17 +9127,21 @@ function showNodeSettings(n) {
       n.checkSummary = n.checkEnabled && fields.summary.checked;
     }
     n.dueDate = fields.due.value || null;
-    updateNodeAppearance(n);
+    const sourceBranchChanged = fontChanged || (branchLayoutChanged && appearance === n);
+    const shadows = nodes.filter(view => view._source && (view._source === appearance ||
+      (sourceBranchChanged && isDescendantOf(view._source, appearance))));
+    updateRollButtons([appearance, ...shadows]);
     updateCheckDisplay(n);
     // Measure wrapping at the final pill width before placing the branch.
     const transition = n.el.style.transition;
     n.updatePillWidth(false);
     n.updateFoldBtn();
     n.el.style.transition = transition;
-    const reflowBranches = branchLayoutChanged || fontChanged || action === 'reflow';
+    const reflowBranches = branchLayoutChanged || fontChanged || action === 'reflow' || cloudVisibilityChanged;
     const nested = reflowBranches ? nodes.filter(node =>
-      node._inBody && node.isNestedMapRoot && node.el.isConnected && isDescendantOf(node, n)) : [];
-    layoutAffectedBranches([n, ...nested], reflowBranches || edgeStyleChanged);
+      node._inBody && node.isNestedMapRoot && node.el.isConnected &&
+      (isDescendantOf(node, n) || (fontChanged && isDescendantOf(node, appearance)))) : [];
+    layoutAffectedBranches([n, appearance, ...shadows, ...nested], reflowBranches || edgeStyleChanged);
     MindMap.saveLibraryEdit?.();
     dlg.close();
     if (action === 'table') showTableSchemaDialog(n);
@@ -9051,6 +9155,8 @@ function showNodeSettings(n) {
   selectTab(0);
 }
 function showCloudMenu(n, anchor) {
+  const cloud = cloudFor(n);
+  if (!cloud) return;
   const menu = document.getElementById('menu');
   if (menu.parentNode !== document.body) document.body.appendChild(menu);
   const wasOpen = popupIsOpenAt(menu, anchor);
@@ -9059,21 +9165,21 @@ function showCloudMenu(n, anchor) {
   menu.innerHTML = '';
   menu.classList.add('action-menu');
   menu.style.zIndex = '1020';
-  const conv = menuAction('Convex', MENU_ICONS.cloud, n.cloud.shape === 'convex');
-  conv.onclick = () => { n.cloud.shape = 'convex'; syncBoardCloud(n); hideMenu(); drawClouds(); };
-  const rect = menuAction('Rectangle', MENU_ICONS.rectangle, n.cloud.shape === 'rect');
-  rect.onclick = () => { n.cloud.shape = 'rect'; syncBoardCloud(n); hideMenu(); drawClouds(); };
+  const conv = menuAction('Convex', MENU_ICONS.cloud, cloud.shape === 'convex');
+  conv.onclick = () => { cloud.shape = 'convex'; hideMenu(); saveCloudAppearance(); };
+  const rect = menuAction('Rectangle', MENU_ICONS.rectangle, cloud.shape === 'rect');
+  rect.onclick = () => { cloud.shape = 'rect'; hideMenu(); saveCloudAppearance(); };
   const borderBtn = menuAction('Border color', MENU_ICONS.strokeColor);
-  borderBtn.querySelector('svg').style.color = n.cloud.border || DEFAULT_CLOUD_STYLE.border;
+  borderBtn.querySelector('svg').style.color = cloud.border || DEFAULT_CLOUD_STYLE.border;
   borderBtn.onclick = event => {
     event.stopPropagation();
-    showColorPicker(borderBtn, n.cloud.border || DEFAULT_CLOUD_STYLE.border, color => { n.cloud.border = color; syncBoardCloud(n); drawClouds(); });
+    showColorPicker(borderBtn, cloud.border || DEFAULT_CLOUD_STYLE.border, color => { cloud.border = color; saveCloudAppearance(); });
   };
   const fillBtn = menuAction('Fill color', MENU_ICONS.background);
-  fillBtn.querySelector('svg').style.color = toHex(n.cloud.fill || DEFAULT_CLOUD_STYLE.fill);
+  fillBtn.querySelector('svg').style.color = toHex(cloud.fill || DEFAULT_CLOUD_STYLE.fill);
   fillBtn.onclick = event => {
     event.stopPropagation();
-    showColorPicker(fillBtn, n.cloud.fill || DEFAULT_CLOUD_STYLE.fill, color => { n.cloud.fill = hexToRgba(color, CLOUD_FILL_OPACITY); syncBoardCloud(n); drawClouds(); });
+    showColorPicker(fillBtn, cloud.fill || DEFAULT_CLOUD_STYLE.fill, color => { cloud.fill = hexToRgba(color, CLOUD_FILL_OPACITY); saveCloudAppearance(); });
   };
   menu.appendChild(conv); menu.appendChild(rect); menu.appendChild(borderBtn); menu.appendChild(fillBtn);
   if (n.type === 'board') {
@@ -9084,8 +9190,8 @@ function showCloudMenu(n, anchor) {
       { p: 'dots', icon: MENU_ICONS.dots, tip: 'Dotted' }
     ];
     papers.forEach(pp => {
-      const b = menuAction(pp.tip, pp.icon, n.cloud.paper === pp.p);
-      b.onclick = () => { n.cloud.paper = pp.p; n.cloud.wallpaper = null; syncBoardCloud(n); hideMenu(); drawClouds(); };
+      const b = menuAction(pp.tip, pp.icon, cloud.paper === pp.p);
+      b.onclick = () => { cloud.paper = pp.p; cloud.wallpaper = null; hideMenu(); saveCloudAppearance(); };
       menu.appendChild(b);
     });
     const imgBtn = menuAction('Wallpaper image', MENU_ICONS.image);
@@ -9103,11 +9209,10 @@ function showCloudMenu(n, anchor) {
         if (!file) return;
         const reader = new FileReader();
         reader.onload = () => {
-          n.cloud.wallpaper = reader.result;
-          n.cloud.paper = null;
-          syncBoardCloud(n);
+          cloud.wallpaper = reader.result;
+          cloud.paper = null;
           hideMenu();
-          drawClouds();
+          saveCloudAppearance();
         };
         reader.readAsDataURL(file);
       };
@@ -9328,20 +9433,12 @@ function placeMenu(menu, anchor) {
   });
   positionPopup(menu, anchor, { gap: extraTop > 0 ? extraTop - anchor.getBoundingClientRect().bottom + 10 : 6 });
 }
-function syncBoardCloud(n) {
-  if (!n || n.type !== 'board') return;
-  const targets = n._isShadow && n._source
-    ? [n._source, ...nodes.filter(sh => sh._isShadow && sh._source === n._source && sh !== n)]
-    : nodes.filter(sh => sh._isShadow && sh._source === n);
-  targets.forEach(t => {
-    if (!t.cloud) t.cloud = {};
-    t.cloud.fill = n.cloud.fill;
-    t.cloud.border = n.cloud.border;
-    t.cloud.paper = n.cloud.paper;
-    t.cloud.wallpaper = n.cloud.wallpaper;
-    t.cloud.shape = n.cloud.shape;
-    t.cloud.board = n.cloud.board;
-  });
+function cloudFor(node) {
+  return (node._source || node).cloud;
+}
+function saveCloudAppearance() {
+  drawClouds();
+  MindMap.saveLibraryEdit?.();
 }
 function hideMenu() {
   const m = document.getElementById('menu');
@@ -9424,7 +9521,7 @@ function updateCloudSelection() {
     const cloudSelected = node === selectedCloud;
     button.hidden = !cloudSelected && !selection.some(n => n === node || isDescendantOf(n, node));
     path.classList.toggle('cloud-selected', cloudSelected);
-    if (node.cloud?.board || node.type === 'board') {
+    if (cloudFor(node)?.board || node.type === 'board') {
       const boardSelected = cloudSelected || multi.has(node);
       path.setAttribute('stroke-dasharray', boardSelected ? 'none' : (node._isShadow ? '8 2 2 2' : '8 4'));
       path.setAttribute('stroke-width', boardSelected ? '3' : '2');
@@ -9445,7 +9542,8 @@ function drawClouds() {
   svg.innerHTML = '';
   let lanesByColumn;
   nodes.forEach(n => {
-    if (!n.cloud || !hasVisibleNodeElement(n)) return;
+    const cloud = cloudFor(n);
+    if (!cloud || !hasVisibleNodeElement(n)) return;
     const pad = BRANCH_CLOUD_PADDING;
     let pathD, topX, topY;
     if (n.type === 'board') {
@@ -9455,15 +9553,15 @@ function drawClouds() {
       pathD = `M ${x+r} ${y} H ${x+w-r} Q ${x+w} ${y} ${x+w} ${y+r} V ${y+h-r} Q ${x+w} ${y+h} ${x+w-r} ${y+h} H ${x+r} Q ${x} ${y+h} ${x} ${y+h-r} V ${y+r} Q ${x} ${y} ${x+r} ${y} Z`;
       topX = left ? x + 8 : x + w - 28;
       topY = y + 4;
-      if (n.cloud.wallpaper) {
+      if (cloud.wallpaper) {
         const img = document.createElementNS('http://www.w3.org/2000/svg', 'image');
-        img.setAttribute('href', n.cloud.wallpaper);
+        img.setAttribute('href', cloud.wallpaper);
         img.setAttribute('x', x); img.setAttribute('y', y);
         img.setAttribute('width', w); img.setAttribute('height', h);
         img.setAttribute('preserveAspectRatio', 'xMidYMid slice');
         svg.appendChild(img);
       }
-    } else if (n.cloud.shape === 'rect') {
+    } else if (cloud.shape === 'rect') {
       if (!n._inBody) {
         lanesByColumn ??= new Map(visibleMatrixLaneFrames(nodes.filter(node => !node._inBody && hasVisibleNodeElement(node)))
           .map(frame => [frame.column, frame]));
@@ -9474,9 +9572,9 @@ function drawClouds() {
       const h = b.maxY - b.minY + pad * 2;
       pathD = `M ${x+6} ${y} H ${x+w-6} Q ${x+w} ${y} ${x+w} ${y+6} V ${y+h-6} Q ${x+w} ${y+h} ${x+w-6} ${y+h} H ${x+6} Q ${x} ${y+h} ${x} ${y+h-6} V ${y+6} Q ${x} ${y} ${x+6} ${y} Z`;
       topX = x + w - 28; topY = y + 4;
-      if (n.cloud.wallpaper) {
+      if (cloud.wallpaper) {
         const img = document.createElementNS('http://www.w3.org/2000/svg', 'image');
-        img.setAttribute('href', n.cloud.wallpaper);
+        img.setAttribute('href', cloud.wallpaper);
         img.setAttribute('x', x); img.setAttribute('y', y);
         img.setAttribute('width', w); img.setAttribute('height', h);
         img.setAttribute('preserveAspectRatio', 'xMidYMid slice');
@@ -9491,9 +9589,9 @@ function drawClouds() {
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     path.dataset.cloudNode = n.id;
     path.setAttribute('d', pathD);
-    const fill = n.cloud.fill || DEFAULT_CLOUD_STYLE.fill;
+    const fill = cloud.fill || DEFAULT_CLOUD_STYLE.fill;
     path.setAttribute('fill', fill);
-    path.setAttribute('stroke', n.cloud.border || DEFAULT_CLOUD_STYLE.border);
+    path.setAttribute('stroke', cloud.border || DEFAULT_CLOUD_STYLE.border);
     path.setAttribute('stroke-width', '2');
     path.style.cursor = 'pointer';
     path.style.pointerEvents = mode === 'annotate' ? 'all' : 'fill';
@@ -9507,24 +9605,24 @@ function drawClouds() {
       const annBar = document.getElementById('annBar');
       if (annBar) { annBar.style.display = 'flex'; annBar.classList.add('open'); }
     };
-    if (n.type === 'board' && n.cloud.paper && n.cloud.paper !== 'plain') {
+    if (n.type === 'board' && cloud.paper && cloud.paper !== 'plain') {
       const pat = document.createElementNS('http://www.w3.org/2000/svg', 'pattern');
       const pid = 'paper' + n.id;
       pat.setAttribute('id', pid);
       pat.setAttribute('patternUnits', 'userSpaceOnUse');
-      const sz = n.cloud.paper === 'dots' ? 16 : 24;
+      const sz = cloud.paper === 'dots' ? 16 : 24;
       pat.setAttribute('width', sz); pat.setAttribute('height', sz);
       const background = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
       background.setAttribute('width', sz);
       background.setAttribute('height', sz);
       background.setAttribute('fill', fill);
       pat.appendChild(background);
-      if (n.cloud.paper === 'lined') {
+      if (cloud.paper === 'lined') {
         const ln = document.createElementNS('http://www.w3.org/2000/svg', 'line');
         ln.setAttribute('x1', 0); ln.setAttribute('y1', sz); ln.setAttribute('x2', sz); ln.setAttribute('y2', sz);
         ln.setAttribute('stroke', 'rgba(144,202,249,0.3)'); ln.setAttribute('stroke-width', '1');
         pat.appendChild(ln);
-      } else if (n.cloud.paper === 'grid') {
+      } else if (cloud.paper === 'grid') {
         const h = document.createElementNS('http://www.w3.org/2000/svg', 'line');
         h.setAttribute('x1', 0); h.setAttribute('y1', sz); h.setAttribute('x2', sz); h.setAttribute('y2', sz);
         h.setAttribute('stroke', 'rgba(144,202,249,0.25)'); h.setAttribute('stroke-width', '1');
@@ -9532,7 +9630,7 @@ function drawClouds() {
         v.setAttribute('x1', sz); v.setAttribute('y1', 0); v.setAttribute('x2', sz); v.setAttribute('y2', sz);
         v.setAttribute('stroke', 'rgba(144,202,249,0.25)'); v.setAttribute('stroke-width', '1');
         pat.appendChild(h); pat.appendChild(v);
-      } else if (n.cloud.paper === 'dots') {
+      } else if (cloud.paper === 'dots') {
         const d = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
         d.setAttribute('cx', 1); d.setAttribute('cy', 1); d.setAttribute('r', 1);
         d.setAttribute('fill', 'rgba(144,202,249,0.4)');
@@ -10705,12 +10803,12 @@ function drawEdges() {
     // Attach to visible boundary: board frame if unrolled, pill if rolled
     const pBody = p.el.querySelector(':scope > .body');
     const pUnrolled = pBody && pBody.classList.contains('open');
-    const pVisibleH = pUnrolled || p.titleHidden ? p.el.offsetHeight : (tb ? tb.offsetHeight : p.el.offsetHeight);
+    const pVisibleH = pUnrolled || isTitleHidden(p) ? p.el.offsetHeight : (tb ? tb.offsetHeight : p.el.offsetHeight);
     const pVisibleW = pUnrolled ? p.el.offsetWidth : layoutNodeWidth(p);
     const x1 = goLeft ? p.x : p.x + pVisibleW;
     const y1 = p.y + pVisibleH / 2;
     const x2 = goLeft ? n.x + layoutNodeWidth(n) : n.x;
-    const y2 = n.y + (tb2 && !n.titleHidden ? tb2.offsetHeight / 2 : n.el.offsetHeight / 2);
+    const y2 = n.y + (tb2 && !isTitleHidden(n) ? tb2.offsetHeight / 2 : n.el.offsetHeight / 2);
     const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     const { start, end, d } = treeEdgeGeometry(p, n, { x: x1, y: y1 }, { x: x2, y: y2 });
     path.setAttribute('d', d);
@@ -11384,7 +11482,7 @@ document.addEventListener('pointerup', (e) => {
   if (panStart?.pointerId === e.pointerId) {
     if (gesture === 'idle' && Math.hypot(e.clientX - panStart.x, e.clientY - panStart.y) < panStart.threshold) {
       clearAllFocus();
-      select(null, { cloud: nodes.find(node => node.id === panStart.cloudId && node.cloud) || null });
+      select(null, { cloud: nodes.find(node => node.id === panStart.cloudId && cloudFor(node)) || null });
     }
     endPanMode();
   }
@@ -11980,9 +12078,8 @@ function nodeDepth(n) {
 }
 function applyDepthColors(targets = nodes) {
   targets.forEach(n => {
-    const c = depthColors[nodeDepth(n) % depthColors.length];
-    n.depthColor = c;
-    n.el.style.setProperty('--node-depth-color', c);
+    n.depthColor = pillThemeColor(n, 'outline');
+    n.el.style.setProperty('--node-depth-color', n._source ? pillThemeColor(n._source, 'outline') : n.depthColor);
     updatePillColors(n);
   });
 }
@@ -12048,7 +12145,7 @@ function layoutBranchModes(root, isNestedLayout, savedGeometry) {
   }
 
   function branchCloudPadding(node) {
-    return node.cloud && node.type !== 'board' ? BRANCH_CLOUD_PADDING : 0;
+    return cloudFor(node) && node.type !== 'board' ? BRANCH_CLOUD_PADDING : 0;
   }
 
   function includeBranchCloud(plan) {
@@ -15141,7 +15238,7 @@ function inkHost() {
   if (bodyAnnotationNode) return bodyAnnotationNode.el.querySelector(':scope > .body > .body-content');
   if (editingField === 'title' && tiptapEditor) return editingNode.el.querySelector(':scope > .titlebar');
   // For boards, use the entire node element to cover the board area
-  if (editingNode.type === 'board' || editingNode.cloud) {
+  if (editingNode.type === 'board' || cloudFor(editingNode)) {
     return editingNode.el;
   }
   // Full screen hides the titlebar, so the only drawable surface is the body.
@@ -23161,11 +23258,6 @@ function createShadowNode(source, parent, attachmentOverlay = false, { includeCh
   sh.text = source.text;
   sh.bodyHtml = source.bodyHtml;
   sh.bodyType = source.bodyType;
-  sh.pillShape = source.pillShape;
-  if (source.pillColors) sh.pillColors = { ...source.pillColors };
-  sh.el.classList.replace('shape-rectangle', 'shape-' + sh.pillShape);
-  sh.titleHidden = source.titleHidden;
-  sh.bodyFrameInvisible = source.bodyFrameInvisible;
   sh.bodyW = source.bodyW;
   sh.bodyH = source.bodyH;
   sh.pillW = source.pillW;
@@ -23196,7 +23288,6 @@ function createShadowNode(source, parent, attachmentOverlay = false, { includeCh
     sh.type = 'board';
     sh.boardW = source.boardW || BOARD_MIN_W;
     sh.boardH = 0;
-    sh.cloud = source.cloud ? { ...source.cloud } : { shape: 'rect', border: '#90CAF9', fill: 'rgba(144,202,249,0.08)', board: true };
     sh.el.classList.add('board');
     addBoardHandle(sh);
     // Copy existing annotations from source board
@@ -23228,6 +23319,8 @@ function createShadowNode(source, parent, attachmentOverlay = false, { includeCh
     };
   }
   updateTaskStatus(sh);
+  applyDepthColors([sh]);
+  updateNodeAppearance(sh);
   if (sh.updatePillWidth) sh.updatePillWidth();
   if (sh.updateFoldBtn) sh.updateFoldBtn();
   fadeIn(sh);
@@ -23241,7 +23334,7 @@ function createShadowNode(source, parent, attachmentOverlay = false, { includeCh
   return sh;
 }
 
-function restorePdfOverlayChild(source, parent, savedGeometry) {
+function restorePdfOverlayChild(source, parent, savedGeometry, repairLegacyPlacement) {
   const projected = parent.children.find(child => child._source === source);
   if (!projected) {
     createShadowNode(source, parent, true);
@@ -23250,7 +23343,7 @@ function restorePdfOverlayChild(source, parent, savedGeometry) {
   const nestedRoot = !!(source._inBody && source.isNestedMapRoot);
   const inBody = nestedRoot || !!parent._inBody;
   // Older shadows could save an inner body rolled up at a position in the wrong canvas.
-  const misplacedInnerBody = savedGeometry && nestedRoot && !source.attachmentAnchor
+  const misplacedInnerBody = repairLegacyPlacement && nestedRoot && !source.attachmentAnchor
     && !source.rolledUp && projected.rolledUp && (projected.x !== source.x || projected.y !== source.y);
   let changed = false;
   if (!!projected._inBody !== inBody || !!projected.isNestedMapRoot !== nestedRoot ||
@@ -23265,28 +23358,28 @@ function restorePdfOverlayChild(source, parent, savedGeometry) {
       const saved = savedGeometry?.get(projected.id);
       if (saved) Object.assign(saved, { x: source.x, y: source.y });
     }
-    projected.bodyW = source.bodyW;
-    projected.bodyH = source.bodyH;
+    projected.bodyW ??= source.bodyW;
+    projected.bodyH ??= source.bodyH;
     projected.bodyHtml = source.bodyHtml;
     inheritNodeProperties(projected, source);
     mountBranchNode(projected);
-    projected.setRolled(source.rolledUp, { animate: false });
+    projected.setRolled(repairLegacyPlacement ? source.rolledUp : projected.rolledUp, { animate: false });
     setNodePos(projected);
     changed = true;
   }
   for (const child of source.children) {
-    if (!child._isShadow && restorePdfOverlayChild(child, projected, savedGeometry)) changed = true;
+    if (!child._isShadow && restorePdfOverlayChild(child, projected, savedGeometry, repairLegacyPlacement)) changed = true;
   }
   return changed;
 }
 
-function restorePdfShadowLabels(shadow, savedGeometry) {
+function restorePdfShadowLabels(shadow, savedGeometry, repairLegacyPlacement = false) {
   const source = shadow._source;
   if (!source || !MindMap.isPdfNode(shadow)) return false;
   let changed = false;
   for (const label of source.children) {
     if (!label.attachmentAnchor?.page || label._isShadow) continue;
-    if (restorePdfOverlayChild(label, shadow, savedGeometry)) changed = true;
+    if (restorePdfOverlayChild(label, shadow, savedGeometry, repairLegacyPlacement)) changed = true;
   }
   return changed;
 }
@@ -23925,13 +24018,13 @@ function guardedObserver(name, callback, maxCalls = 50) {
   const useNativeJmmSave = location.protocol === 'file:' && location.pathname === ANDROID_ASSET;
   window.setWallpaperFromAndroid = function(dataUrl) {
     const n = window._pendingWallpaperNode;
-    if (!n) return;
-    n.cloud.wallpaper = dataUrl;
-    n.cloud.paper = null;
-    syncBoardCloud(n);
-    hideMenu();
-    drawClouds();
     window._pendingWallpaperNode = null;
+    const cloud = n && cloudFor(n);
+    if (!cloud) return;
+    cloud.wallpaper = dataUrl;
+    cloud.paper = null;
+    hideMenu();
+    saveCloudAppearance();
   };
   window.loadJsonFromAndroid = function(jsonStr, filename) {
     try {
@@ -23964,7 +24057,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   window.loadJsonData = loadJsonData;
   window.MindMap.copyNodeContent = (source, copy) => {
     const { id, parentId, inBody, boardInk, ...fields } = sanitizeMapNode({
-      ...source, background: nodeBodyBackground(source)
+      ...source, ...detachedShadowAppearance(source)
     });
     Object.assign(copy, fields);
     copy.bodyW = source.bodyW;
@@ -24196,7 +24289,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.166';
+  const MINDNOTE_VERSION = '1.0.167';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -27248,7 +27341,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   }
 
   function visiblePdfNodeTitle(node) {
-    return node.titleHidden ? '' : pdfNodeName(node);
+    return isTitleHidden(node) ? '' : pdfNodeName(node);
   }
 
   function hasDocumentPdfContents(node) {
@@ -27261,7 +27354,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       }
     }
     return pdfExportChildren(node).some(child => sharesParentCanvas(child, node)
-      && (!child.titleHidden || hasDocumentPdfContents(child)));
+      && (!isTitleHidden(child) || hasDocumentPdfContents(child)));
   }
 
   window.MindMap.sharePdf = node => {
@@ -27393,7 +27486,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     view.querySelector(':scope > .compact-note')?.remove();
     Object.assign(view.style, { position: 'relative', width: width + 'px' });
     const body = view.querySelector(':scope > .body');
-    if (node.titleHidden) body.style.marginTop = '0';
+    if (isTitleHidden(node)) body.style.marginTop = '0';
     body.style.boxSizing = 'border-box';
     body.style.height = height + 'px';
     body.style.maxHeight = height + 'px';
@@ -27484,7 +27577,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const surface = document.createElement('article');
     surface.className = 'document-pdf-export';
     surface.style.width = width + 'px';
-    if (!root.titleHidden) {
+    if (!isTitleHidden(root)) {
       const title = document.createElement('h1');
       title.className = 'document-pdf-title';
       title.textContent = visiblePdfNodeTitle(root) || 'MindNote document';
@@ -27530,7 +27623,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
           image.alt = file.filename;
           figure.append(image);
         }
-        if (!node.titleHidden && !figure.querySelector('.document-pdf-excerpt')) {
+        if (!isTitleHidden(node) && !figure.querySelector('.document-pdf-excerpt')) {
           const caption = document.createElement('figcaption');
           caption.textContent = title || (node._source || node).attachment.name;
           figure.prepend(caption);
@@ -27839,11 +27932,11 @@ function guardedObserver(name, callback, maxCalls = 50) {
       for (const child of pdfExportChildren(current)) {
         if (sharesParentCanvas(child, current)) children.push(...await appendBranch(child));
       }
-      if (current.titleHidden) return children;
+      if (isTitleHidden(current)) return children;
       return [{ title: visiblePdfNodeTitle(current) || 'Untitled note', page: pdf.getPage(start), children }];
     }
     const entries = await appendBranch(node);
-    if (node.titleHidden ? entries.length : entries[0].children.length) {
+    if (isTitleHidden(node) ? entries.length : entries[0].children.length) {
       if (includeContents) await insertDocumentContents(pdf, entries, font, writer);
       addDocumentBookmarks(pdf, entries, writer);
     }
@@ -27856,7 +27949,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const entries = [];
     walkTree(root, (node, depth) => {
       const owner = node._source || node;
-      const title = node.titleHidden ? '' : noteText(node.titleHtml || node.text || '').trim();
+      const title = isTitleHidden(node) ? '' : noteText(node.titleHtml || node.text || '').trim();
       entries.push({ owner, depth, title, body: noteExportBody(node),
         attachments: [owner.attachment, ...owner.inlineAttachments || []].filter(Boolean) });
     }, 0, { omitAttachmentAnnotations: true });
@@ -29890,7 +29983,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
         n.setRolled(false, { animate: false });
       }
     }
-    for (const node of [...nodes]) restorePdfShadowLabels(node, savedGeometry);
+    const repairLegacyShadowPlacement = mapString(data.appVersion).localeCompare('1.0.167', 'en', { numeric: true }) < 0;
+    for (const node of [...nodes]) restorePdfShadowLabels(node, savedGeometry, repairLegacyShadowPlacement);
     for (const n of nodes) {
       for (let parent = n.parent; parent; parent = parent.parent) {
         if (parent.folded) {
@@ -31446,7 +31540,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     const measure = node => hasNodeBox(node) ? [layoutNodeWidth(node), nodeH(node)] : null;
     const measured = new Set([...pills, ...mounts]);
     for (const { node, keys } of changes) {
-      if (keys.includes('bodyHtml') && (!node.rolledUp || node.titleHidden)) measured.add(node);
+      if (keys.includes('bodyHtml') && (!node.rolledUp || isTitleHidden(node))) measured.add(node);
     }
     const beforeSize = new Map([...measured].map(node => [node, measure(node)]));
     let needsLayout = removed.some(hasNodeBox) || reordered.some(node => !node.folded && hasNodeBox(node));
@@ -31487,7 +31581,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
         node.el.querySelector(':scope > .titlebar > .title').innerHTML = node.titleHtml;
       }
       if (keys.includes('titleHtml') || keys.includes('titlePlaceholder') ||
-          (keys.includes('bodyHtml') && (!node.rolledUp || node.titleHidden || bodyPresenceChanged.has(node))) ||
+          (keys.includes('bodyHtml') && (!node.rolledUp || isTitleHidden(node) || bodyPresenceChanged.has(node))) ||
           keys.some(key => driveTaskFields.includes(key))) visible ||= nodeInViewport(node);
     }
     for (const { id, parentId } of added) live.get(id).parent = live.get(parentId);
@@ -31518,8 +31612,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       if (keys.includes('bodyHtml')) {
         if (node.bodyHtml.includes('formula')) node.bodyHtml = normalizeFormulaHtml(node.bodyHtml, node, named);
         if (!node.rolledUp) node.setRolled(false, { animate: false, reflow: false });
-        else if (node.titleHidden || bodyPresenceChanged.has(node)) updateRollButtons([node]);
-      } else if (node.titleHidden && changedTitles.has(node)) updateNodeAppearance(node);
+        else if (isTitleHidden(node) || bodyPresenceChanged.has(node)) updateRollButtons([node]);
+      } else if (isTitleHidden(node) && changedTitles.has(node)) updateNodeAppearance(node);
     }
     if (formulaPills.length || changedTitles.size) {
       for (const node of evaluateFormulas()) visible ||= nodeInViewport(node);
@@ -33937,13 +34031,16 @@ function resolveCrossLink(target) {
 
 function convertShadow(shadow) {
   if (!shadow || !shadow._isShadow || !shadow._source) return;
-  const background = nodeBodyBackground(shadow);
-  shadow.background = background ? { ...background } : null;
+  Object.assign(shadow, detachedShadowAppearance(shadow));
   shadow._isShadow = false;
   shadow._convertible = false;
   if (shadow.el) shadow.el.classList.remove('shadow');
   // Detach from source updates
   shadow._source = null;
+  applyDepthColors([shadow]);
+  updateRollButtons([shadow]);
+  shadow.updatePillWidth(false);
+  MindMap.saveLibraryEdit?.();
 }
 
 // =============================================================================
