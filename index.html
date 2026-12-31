@@ -4033,7 +4033,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .formula-table-row { display: table-row; }
   .formula-table-cell { display: table-cell; border: 1px solid #9caaba; padding: 4px 7px; overflow-wrap: anywhere; }
   .formula-table-header { background: #edf1f6; font-weight: 600; }
-  .formula-value, .formula-span, .formula-editing,
+  .formula-value, .formula-span,
   .body-content :is(td, th)[data-formula],
   .ProseMirror p.has-formula { 
     text-decoration: underline wavy #1565C0 !important; 
@@ -4041,7 +4041,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   }
   .formula-value { color: #1565C0; }
   .titlebar > .title.formula-value { color: var(--pill-text-color, #1565C0); }
-  .body-content :is(td, th)[data-formula] { font-style: italic; }
+  .body-content :is(td, th):is([data-formula], .editing-formula-cell:has(.formula-editing, .formula-value)) { font-style: italic; }
   .formula-editing { background: rgba(21,101,192,0.1); }
   .formula-autocomplete { position: fixed; z-index: 1000; max-height: 200px; max-width: calc(100vw - 8px); overflow: auto; overscroll-behavior: contain; border: 1px solid #ccc; border-radius: 4px; background: #fff; color: #222; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
   .formula-autocomplete [role="option"] { padding: 8px 14px; cursor: pointer; font-family: monospace; }
@@ -5192,6 +5192,9 @@ window.TiptapBundle = {
       this.pm.addEventListener('input', event => {
         this._finishSelectedFontSize();
         this._onInput(!event.isComposing);
+        // Some mobile keyboards deliver the separator in a non-cancelable input.
+        if (!event.isComposing && /^(insertText|insertReplacementText)$/.test(event.inputType) &&
+            /[ \u00a0]$/.test(event.data || '')) this._closeComposedFormula();
         this._cleanupFormulaSpaces();
       });
       this.pm.addEventListener('keydown', (e) => this._onKeyDown(e), true); // capture phase
@@ -5241,8 +5244,9 @@ window.TiptapBundle = {
         cell: () => editorTableCell(this),
         replace: (text, start, end) => {
           const { span } = this._typingFormula;
-          span.textContent = span.textContent.slice(0, start) + text + span.textContent.slice(end);
-          window.getSelection().collapse(span.firstChild, start + text.length);
+          const format = formulaTextContainer(span);
+          format.textContent = span.textContent.slice(0, start) + text + span.textContent.slice(end);
+          window.getSelection().collapse(format.firstChild, start + text.length);
           this._formulaAssist.showHelp(span.textContent, span, start + text.length);
           this._checkFormulaError(span);
         }
@@ -5340,7 +5344,8 @@ window.TiptapBundle = {
         if (e.cancelable) this._handleFormulaBreak(e, command);
         return;
       }
-      if (e.inputType !== 'insertText' || !e.data) return;
+      const space = /^[ \u00a0]$/.test(e.data || '');
+      if (!e.data || (e.inputType !== 'insertText' && !(e.inputType === 'insertReplacementText' && space))) return;
       const sel = window.getSelection();
       const anchor = sel?.anchorNode;
       const valueSpan = this._formulaAt(anchor, '.formula-value');
@@ -5361,14 +5366,14 @@ window.TiptapBundle = {
         return;
       }
       // Let the IME finish editing its text before handling the separator.
-      if (!e.cancelable || e.isComposing || !sel?.isCollapsed || e.data !== ' ') return;
+      if (!e.cancelable || e.isComposing || !sel?.isCollapsed || !space) return;
       const span = this._formulaAt(anchor) || this._editingFormulaAfterCaret(sel);
       if (!span) return;
       if (!this._formulaPrefix(span) && this._closeFormulaSpan(span, e.data, { before: true })) {
         e.preventDefault();
         return;
       }
-      if (this._isEditingTableFormula(span) || !this._caretAtFormulaEnd(sel, span)) return;
+      if (!this._caretAtFormulaEnd(sel, span)) return;
       const trailing = (span.textContent.match(/\s+$/)?.[0] || '') + e.data;
       if (this._closeFormulaSpan(span, trailing)) e.preventDefault();
     }
@@ -5429,8 +5434,9 @@ window.TiptapBundle = {
       if (before === '=') inserted = inserted.replace(/^\s*=(?!=)/, '');
       const updated = before + inserted + raw.slice(end);
       const marker = updated.startsWith('=') ? '' : '=';
-      span.textContent = marker + updated;
-      window.getSelection().collapse(span.firstChild, marker.length + before.length + inserted.length);
+      const format = formulaTextContainer(span);
+      format.textContent = marker + updated;
+      window.getSelection().collapse(format.firstChild, marker.length + before.length + inserted.length);
       this._onInput();
     }
 
@@ -5498,7 +5504,7 @@ window.TiptapBundle = {
       if (!span || !this.pm.contains(span)) return;
       const leading = span.textContent.match(/^\s+(?==)/)?.[0];
       if (leading && this._closeFormulaSpan(span, leading, { before: true })) return;
-      if (this._isEditingTableFormula(span)) return;
+      if (this._formulaPrefix(span) !== span.textContent) return;
       const trailing = span.textContent.match(/\s+$/);
       if (trailing) this._closeFormulaSpan(span, trailing[0]);
     }
@@ -5546,7 +5552,7 @@ window.TiptapBundle = {
       if (!val || text === val) return;
       if (text.startsWith(val) && /^\s+$/.test(text.slice(val.length))) {
         const extra = text.slice(val.length);
-        span.textContent = val;
+        formulaTextContainer(span).textContent = val;
         let after = span.nextSibling;
         if (!after || after.nodeType !== 3) {
           after = document.createTextNode(extra);
@@ -5613,7 +5619,7 @@ window.TiptapBundle = {
       span.dataset.formula = formula;
       span.dataset.formulaValue = formulaDisplayText(value);
       span.removeAttribute('data-typing');
-      span.replaceChildren(this._isFormulaBody ? formulaDisplayContent(value) : formulaDisplayText(value));
+      formulaTextContainer(span).replaceChildren(this._isFormulaBody ? formulaDisplayContent(value) : formulaDisplayText(value));
       span.className = 'formula-value';
       span.classList.toggle('formula-error', !!span.dataset.formulaDiagnostic);
       this._lockValue(span);
@@ -5662,12 +5668,8 @@ window.TiptapBundle = {
       }
       this._syncTableFormulaCell();
       const hit = e.target.closest && e.target.closest('.formula-value');
-      if (!hit || !this.pm.contains(hit)) return;
+      if (!hit || !this.pm.contains(hit) || this.selectionRange()?.collapsed === false) return;
       this._enterFormulaEdit(hit);
-    }
-
-    _isEditingTableFormula(span) {
-      return this._formulaCell?.contains(span) && tableFormulaSource(this._formulaCell);
     }
 
     _syncTableFormulaCell() {
@@ -5680,6 +5682,7 @@ window.TiptapBundle = {
       const previous = this._formulaCell;
       this._formulaCell = cell;
       if (previous && this.pm.contains(previous)) {
+        previous.classList.remove('editing-formula-cell');
         const source = tableFormulaSource(previous);
         if (source) this._showFormulaCell(previous, source);
         else delete previous.dataset.formulaChoice;
@@ -5687,10 +5690,19 @@ window.TiptapBundle = {
       if (!cell) return;
       const source = tableFormulaSource(cell);
       if (!source) return;
+      cell.classList.add('editing-formula-cell');
+      delete cell.dataset.formula;
+      this.editWholeFormula(cell, source);
+    }
+
+    editWholeFormula(root, source) {
       const span = document.createElement('span');
       span.dataset.formula = source;
-      delete cell.dataset.formula;
-      replaceTableFormulaText(cell, span);
+      if (root === this.pm) {
+        const key = root.querySelector('[data-formula-choice]')?.dataset.formulaChoice;
+        if (key !== undefined) span.dataset.formulaChoice = key;
+      }
+      replaceWholeFormulaText(root, span);
       this._enterFormulaEdit(span);
     }
     
@@ -5714,23 +5726,15 @@ window.TiptapBundle = {
       const formula = span.dataset.formula;
       if (!formula) return;
       span.removeAttribute('contenteditable');
-      span.textContent = formula;
+      const format = formulaTextContainer(span);
+      format.textContent = formula;
       span.className = 'formula-editing';
       span.dataset.typing = 'true';
       this._typingFormula = { span };
       // Refresh completion for whatever token the caret is in
       requestAnimationFrame(() => this._updateTypingFormula());
       // Place cursor at end of formula
-      const range = document.createRange();
-      if (span.firstChild) {
-        range.setStart(span.firstChild, span.textContent.length);
-      } else {
-        range.setStart(span, 0);
-      }
-      range.collapse(true);
-      const sel = window.getSelection();
-      sel.removeAllRanges();
-      sel.addRange(range);
+      window.getSelection().collapse(format.firstChild, formula.length);
     }
     
     _onKeyDown(e) {
@@ -6007,9 +6011,25 @@ window.TiptapBundle = {
     }
 
     runCommand(command, value = null, range = this.selectionRange()) {
+      if (['bold', 'italic', 'underline', 'fontName', 'foreColor'].includes(command)) {
+        range = this.formulaFormattingRange(range);
+      }
       if (!this.focusSelection(range)) return false;
       document.execCommand('styleWithCSS', false, true);
       return document.execCommand(command, false, value);
+    }
+
+    formulaFormattingRange(range) {
+      if (!range) return range;
+      const anchor = range.commonAncestorContainer;
+      const element = anchor.nodeType === Node.TEXT_NODE ? anchor.parentElement : anchor;
+      const field = this._isFormulaBody ? element.closest('td, th') : this.pm;
+      const formula = field?.querySelector('.formula-editing, .formula-value, .formula-span');
+      if (!formula || field.textContent.trim() !== formula.textContent.trim()) return range;
+      // A standalone result has one style, even when the caret is inside its source.
+      const whole = document.createRange();
+      whole.selectNodeContents(formula);
+      return whole;
     }
 
     pendingFontSizeAt(range) {
@@ -6055,7 +6075,7 @@ window.TiptapBundle = {
     }
 
     setFontSize(size) {
-      const range = this.selectionRange();
+      const range = this.formulaFormattingRange(this.selectionRange());
       if (!range) return;
       if (!range.collapsed) {
         if (!range.toString()) return;
@@ -6093,10 +6113,11 @@ window.TiptapBundle = {
     getText() { return this.pm.textContent || ''; }
     getHTML() {
       const controls = '#tableCellActions, .row-grip, .col-grip, .table-editor-control';
-      if (!this.pm.querySelector(controls + ', .formula-choice')) return this.pm.innerHTML || '';
+      if (!this.pm.querySelector(controls + ', .formula-choice, .editing-formula-cell')) return this.pm.innerHTML || '';
       const copy = this.pm.cloneNode(true);
       copy.querySelectorAll(controls).forEach(control => control.remove());
       copy.querySelectorAll('.formula-choice').forEach(control => control.replaceWith(control.dataset.choiceText || ''));
+      copy.querySelectorAll('.editing-formula-cell').forEach(cell => cell.classList.remove('editing-formula-cell'));
       return copy.innerHTML;
     }
     destroy() {
@@ -6462,7 +6483,7 @@ function calcPillWidth(n, titleEl, { draft = false } = {}) {
   if (n.pillW != null) return n.pillW;
   const editing = n.el.classList.contains('editing');
   if (n.titleHidden && !editing) return Math.min(MAX_PILL, Math.max(160, n.bodyW || 180));
-  const formulaText = !draft ? (editing ? pillFormulaSource(n) ?? undefined : n._formulaValue) : undefined;
+  const formulaText = !draft && editing ? pillFormulaSource(n) ?? undefined : undefined;
   const shape = pillShapeFor(n);
   const frameWidth = shape === 'unframed' ? 16 : shape === 'ellipse' ? 44 : PILL_FRAME_WIDTH;
   const controlWidth = n.checkProgress ? PILL_PROGRESS_WIDTH : n.checkEnabled ? PILL_CHECKBOX_WIDTH : 0;
@@ -12391,7 +12412,7 @@ function normalizeFormulaHtml(html, owner, importedNames) {
     span.dataset.formula = formula;
     if (!CHOICE_FORMULA.test(formula)) delete span.dataset.formulaChoice;
     span.dataset.formulaValue = formulaDisplayText(val);
-    span.replaceChildren(formulaDisplayContent(val));
+    formulaTextContainer(span).replaceChildren(formulaDisplayContent(val));
   });
   return tmp.innerHTML;
 }
@@ -12472,12 +12493,32 @@ function tableFormulaSource(cell) {
   return value?.dataset.formula.startsWith('=') && text === trim(value.textContent) ? value.dataset.formula : null;
 }
 
-function replaceTableFormulaText(cell, content) {
-  // Keep the formatting of a cell's single text block.
-  const block = cell.firstElementChild;
-  const container = cell.childElementCount === 1 && block.matches('p, div') &&
-    block.textContent.trim() === cell.textContent.trim() ? block : cell;
+function formulaTextContainer(root) {
+  let container = root;
+  while (container.firstElementChild) {
+    const children = [...container.children].filter(child => child.id !== 'tableCellActions');
+    if (children.length !== 1) break;
+    const [child] = children;
+    if (!child.matches('p, div, span, font, b, strong, i, em, u, s, strike, del, mark, sub, sup') ||
+        child.matches('.formula-table-result, .formula-choice') ||
+        [...container.childNodes].some(node => node !== child && /[^\s\u200b]/.test(node.textContent))) break;
+    container = child;
+  }
+  return container;
+}
+
+function replaceWholeFormulaText(root, content) {
+  const container = formulaTextContainer(root);
+  const source = container.closest('span:is(.formula-editing, .formula-value, .formula-span)');
   container.replaceChildren(content);
+  // The cell or title display already carries the formula marker.
+  if (!source || !root.contains(source) || source === root) return;
+  if (source.style.length) {
+    const wrapper = document.createElement('span');
+    wrapper.style.cssText = source.style.cssText;
+    wrapper.append(...source.childNodes);
+    source.replaceWith(wrapper);
+  } else source.replaceWith(...source.childNodes);
 }
 
 function showTableFormulaValue(cell, source, evaluate, onChoice) {
@@ -12491,7 +12532,7 @@ function showTableFormulaValue(cell, source, evaluate, onChoice) {
   }
   if (!CHOICE_FORMULA.test(source)) delete cell.dataset.formulaChoice;
   if (cell.textContent !== formulaDisplayText(value) || cell.querySelector('.formula-editing, .formula-value, .formula-span, .formula-table-result, .formula-choice')) {
-    replaceTableFormulaText(cell, formulaDisplayContent(value));
+    replaceWholeFormulaText(cell, formulaDisplayContent(value));
   }
 }
 
@@ -12899,7 +12940,10 @@ function openTiptapEditor(n, field, draft = null) {
   const startingText = editor.getText();
   requestAnimationFrame(() => {
     if (editor !== tiptapEditor) return;
-    if (field === 'title' && !draft && (n._source || n).titlePlaceholder && editor.getText() === startingText) {
+    if (isFormula && !draft && editor.getText() === startingText) {
+      editor.commands.focus();
+      editor.editWholeFormula(editor.view.dom, isFormula);
+    } else if (field === 'title' && !draft && (n._source || n).titlePlaceholder && editor.getText() === startingText) {
       editor.focusSelection(titleEditRange(editor, n));
     } else editor.commands.focus('end');
   });
@@ -13359,7 +13403,7 @@ function trackTableFormulaOffsets(table, editor, grid, mapColumn = index => inde
       if (updated === source) continue;
       const editing = cell.querySelector('.formula-editing');
       if (editing) {
-        editing.textContent = updated;
+        formulaTextContainer(editing).textContent = updated;
         editing.dataset.formula = updated;
         delete cell.dataset.formula;
       } else {
@@ -22246,7 +22290,7 @@ function showMultipleChoice(picker, value, onChoice, label) {
 }
 
 function renderFormulaChoice(host, value, onChoice, label = value.multiple ? 'Choose options' : 'Choose a value') {
-  let picker = host.querySelector(':scope > .formula-choice, :scope > :is(p, div) > .formula-choice');
+  let picker = formulaTextContainer(host).querySelector(':scope > .formula-choice');
   const tag = value.multiple ? 'BUTTON' : 'SELECT';
   if (picker?.tagName !== tag) {
     picker?.remove();
@@ -22259,7 +22303,7 @@ function renderFormulaChoice(host, value, onChoice, label = value.multiple ? 'Ch
     for (const type of ['pointerdown', 'pointerup', 'keydown', 'click', 'dblclick']) {
       picker.addEventListener(type, event => event.stopPropagation());
     }
-    if (host.matches('td, th')) replaceTableFormulaText(host, picker);
+    if (host.matches('td, th')) replaceWholeFormulaText(host, picker);
     else host.replaceChildren(picker);
   }
   picker.setAttribute('aria-label', label);
@@ -22305,7 +22349,7 @@ function saveBodyFormulaChoice(view, root, element, key, label) {
   const previous = target.dataset.formulaChoice;
   target.dataset.formula = source;
   target.dataset.formulaChoice = key;
-  if (inCell) replaceTableFormulaText(target, label);
+  if (inCell) replaceWholeFormulaText(target, label);
   else target.textContent = label;
   const after = markup.innerHTML;
   const apply = (html, state) => {
@@ -22356,7 +22400,7 @@ function updateTableFormulas() {
       if (dateFormula || value instanceof FormulaTableDisplay || Array.isArray(value) || span.querySelector('.formula-table-result')
         || CHOICE_FORMULA.test(source) || /\bGETVALUE\s*\(/i.test(source)) {
         span.dataset.formulaValue = formulaDisplayText(value);
-        span.replaceChildren(formulaDisplayContent(value));
+        formulaTextContainer(span).replaceChildren(formulaDisplayContent(value));
       }
     }
   }
@@ -23069,6 +23113,7 @@ function evaluateFormulas() {
       const valueChanged = value !== node._formulaValue;
       if (valueChanged) changed.push(node);
       node._formulaValue = value;
+      let markupChanged = false;
       if (result.value instanceof FormulaChoiceDisplay) {
         const sourceNode = node._source || node;
         renderFormulaChoice(display, result.value, !isReadingNote(node) && ((key, label) => {
@@ -23088,13 +23133,19 @@ function evaluateFormulas() {
           apply(after);
           pushHistory({ undo: () => apply(before), redo: () => apply(after) });
         }), node.name?.replace(/^@/, '').replaceAll('_', ' ') || undefined);
-      } else display.textContent = value;
+      } else {
+        const title = document.createElement('div');
+        title.innerHTML = (node._source || node).titleHtml || '';
+        replaceWholeFormulaText(title, value);
+        markupChanged = display.innerHTML !== title.innerHTML;
+        if (markupChanged) display.replaceChildren(...title.childNodes);
+      }
       display.classList.add('formula-value');
       display.classList.toggle('formula-error', !!result.diagnostic);
       display.dataset.formula = result.source;
       if (result.diagnostic) display.dataset.formulaDiagnostic = result.diagnostic;
       else delete display.dataset.formulaDiagnostic;
-      if (valueChanged) node.updatePillWidth?.(false);
+      if (valueChanged || markupChanged) node.updatePillWidth?.(false);
     } else if (node._formulaValue !== undefined) {
       delete node._formulaValue;
       display.innerHTML = node.titleHtml || '';
@@ -23866,7 +23917,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.155';
+  const MINDNOTE_VERSION = '1.0.156';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
