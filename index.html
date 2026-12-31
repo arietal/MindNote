@@ -3091,7 +3091,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     display: inline-flex; align-items: center; flex: 0 0 auto;
     max-width: min(22ch, 48vw); height: 34px; padding: 0 10px;
     border: 1px solid #9aafc2; border-radius: 6px; background: #fff; color: #233952;
-    font: 600 13px system-ui, sans-serif; cursor: pointer;
+    font: 600 13px system-ui, sans-serif; cursor: pointer; user-select: none; -webkit-touch-callout: none;
   }
   .map-taskbar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #mapTaskbar > button[data-state="minimized"] {
@@ -4068,6 +4068,11 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .tooltip { position: fixed; background: #333; color: #fff; padding: 4px 8px; border-radius: 4px; font-size: 12px; z-index: 300; pointer-events: none; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,0.3); opacity: 0; transform: scale(0.95); animation: tooltipIn 0.12s ease-out forwards; }
   .tooltip.formula-source { z-index: 1010; max-width: min(440px, calc(100vw - 8px)); box-sizing: border-box; white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace; }
   .tooltip.formula-source::after { display: none; }
+  .tooltip.map-taskbar-tooltip {
+    max-width: min(360px, calc(100vw - 16px)); box-sizing: border-box;
+    white-space: normal; overflow-wrap: anywhere; font-size: 14px;
+  }
+  .tooltip.map-taskbar-tooltip::after { display: none; }
   .tooltip::after { content: ''; position: absolute; top: 100%; left: 50%; transform: translateX(-50%); border: 4px solid transparent; border-top-color: #333; }
   @keyframes tooltipIn { to { opacity: 1; transform: scale(1); } }
   @media (prefers-reduced-motion: reduce) { .tooltip { animation: none; opacity: 1; transform: none; } }
@@ -8738,13 +8743,17 @@ function showNodeSettings(n) {
   fields.query.value = n.query || '';
   fields.shadowView.checked = !!n.shadowView;
   fields.checkbox.checked = !!n.checkEnabled;
-  fields.progress.checked = !!n.checkProgress;
-  fields.summary.checked = !!n.checkSummary;
+  fields.progress.checked = fields.checkbox.checked && !!n.checkProgress;
+  fields.summary.checked = fields.checkbox.checked && !!n.checkSummary;
   fields.due.value = n.dueDate || '';
   fields.context.value = n.context || '';
   fields.tags.value = (n.tags || []).join(', ');
   const enableTaskOptions = () => { fields.progress.disabled = fields.summary.disabled = !fields.checkbox.checked; };
-  fields.checkbox.onchange = enableTaskOptions;
+  let checkboxEdited = false;
+  fields.checkbox.onchange = () => {
+    checkboxEdited = true;
+    enableTaskOptions();
+  };
   enableTaskOptions();
 
   let background = n.background;
@@ -8830,8 +8839,11 @@ function showNodeSettings(n) {
     n.context = fields.context.value.trim() || null;
     n.tags = fields.tags.value.split(',').map(tag => tag.trim()).filter(Boolean);
     n.checkEnabled = fields.checkbox.checked;
-    n.checkProgress = fields.progress.checked;
-    n.checkSummary = fields.summary.checked;
+    // Preserve older progress-only nodes when applying unrelated properties.
+    if (n.checkEnabled || checkboxEdited) {
+      n.checkProgress = n.checkEnabled && fields.progress.checked;
+      n.checkSummary = n.checkEnabled && fields.summary.checked;
+    }
     n.dueDate = fields.due.value || null;
     updateNodeAppearance(n);
     updateCheckDisplay(n);
@@ -9515,6 +9527,7 @@ function syncMapNodeVisibility(node) {
 }
 
 function renderMapTaskbar() {
+  hideMapTaskbarName();
   const roots = getRootNodes().filter(root => !root._inBody);
   const shown = roots.length > 1 ? roots : roots.filter(root => root.minimized);
   mapTaskbar.hidden = !shown.length;
@@ -9558,6 +9571,62 @@ function updateMapTaskbarSelection() {
     else button.removeAttribute('aria-current');
   }
 }
+
+let mapTaskbarPress, mapTaskbarName;
+function hideMapTaskbarName() {
+  mapTaskbarName?.remove();
+  mapTaskbarName = null;
+}
+function showMapTaskbarName(press) {
+  if (press !== mapTaskbarPress || press.shown || !press.button.getClientRects().length) return;
+  clearTimeout(press.timer);
+  press.shown = true;
+  mapTaskbarName = document.createElement('div');
+  mapTaskbarName.className = 'tooltip map-taskbar-tooltip';
+  mapTaskbarName.setAttribute('role', 'tooltip');
+  mapTaskbarName.textContent = press.button.title;
+  document.body.append(mapTaskbarName);
+  registerPopup(mapTaskbarName, press.button, hideMapTaskbarName);
+  positionPopup(mapTaskbarName, press.button, { gap: 8 });
+}
+
+mapTaskbar.addEventListener('pointerdown', event => {
+  hideMapTaskbarName();
+  clearTimeout(mapTaskbarPress?.timer);
+  mapTaskbarPress = null;
+  const button = event.target.closest('button[data-root-id]');
+  if (!button || event.pointerType !== 'touch' || !event.isPrimary || event.button !== 0) return;
+  const press = { button, id: event.pointerId, x: event.clientX, y: event.clientY, shown: false };
+  press.timer = setTimeout(() => showMapTaskbarName(press), 450);
+  mapTaskbarPress = press;
+});
+function finishMapTaskbarPress(event) {
+  if (event.pointerId !== mapTaskbarPress?.id) return;
+  clearTimeout(mapTaskbarPress.timer);
+  if (!mapTaskbarPress.shown) mapTaskbarPress = null;
+}
+mapTaskbar.addEventListener('pointerup', finishMapTaskbarPress);
+mapTaskbar.addEventListener('pointercancel', finishMapTaskbarPress);
+mapTaskbar.addEventListener('pointermove', event => {
+  const press = mapTaskbarPress;
+  if (event.pointerId !== press?.id || Math.hypot(event.clientX - press.x, event.clientY - press.y) <= 8) return;
+  finishMapTaskbarPress(event);
+  hideMapTaskbarName();
+});
+mapTaskbar.addEventListener('contextmenu', event => {
+  const button = event.target.closest('button[data-root-id]');
+  if (!button || (event.pointerType !== 'touch' && mapTaskbarPress?.button !== button)) return;
+  event.preventDefault();
+  if (mapTaskbarPress?.button === button) showMapTaskbarName(mapTaskbarPress);
+});
+mapTaskbar.addEventListener('click', event => {
+  // Some Android WebViews still send a click after a recognized long press.
+  if (!mapTaskbarPress?.shown || !event.detail || !mapTaskbarPress.button.contains(event.target)) return;
+  mapTaskbarPress = null;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}, true);
+mapTaskbar.addEventListener('scroll', hideMapTaskbarName, { passive: true });
 
 mapTaskbar.addEventListener('wheel', event => {
   if (event.ctrlKey || event.deltaX || mapTaskbar.scrollWidth <= mapTaskbar.clientWidth) return;
@@ -23696,7 +23765,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.148';
+  const MINDNOTE_VERSION = '1.0.150';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
