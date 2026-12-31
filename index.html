@@ -3934,7 +3934,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #noteImageClipBottom::before { align-self: end; }
   #noteImageControls button:focus-visible { outline: 2px solid #173e65; }
   .ProseMirror table { border-collapse: collapse; table-layout: auto; width: auto; overflow: visible; position: relative; }
-  .ProseMirror[contenteditable="true"] table { margin: 25px 28px 28px 25px; }
+  .ProseMirror[contenteditable="true"] table { margin: 54px 28px 28px 25px; }
   .ProseMirror td, .ProseMirror th, .body-content td, .body-content th {
     border: 1px solid #555; padding: 10px 6px; min-width: 22px;
     position: relative; box-sizing: border-box; width: auto; vertical-align: middle;
@@ -3943,7 +3943,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .body-content table[data-table-sizing="content"] :is(td, th) { overflow-wrap: anywhere; }
   #tableCellActions {
     position: absolute;
-    top: 1px;
+    bottom: calc(100% + 2px);
     right: 3px;
     z-index: 6;
     display: grid;
@@ -3958,6 +3958,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     cursor: pointer;
     touch-action: manipulation;
   }
+  #tableCellActions[data-first-row] { bottom: calc(100% + 27px); }
   #tableCellActions::before {
     content: '';
     width: 3px;
@@ -13863,6 +13864,8 @@ function closeTableCellMenu() {
 
 function updateTableCellActions() {
   const cell = editingField === 'body' && !editorAnnotating ? editorTableCell() : null;
+  // The column reorder handles occupy the first row's upper margin.
+  if (cell) tableCellActions.toggleAttribute('data-first-row', cell.parentElement.rowIndex === 0);
   if (cell === tableCellActions.parentElement) return;
   closeTableCellMenu();
   if (cell) cell.appendChild(tableCellActions);
@@ -23863,7 +23866,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.154';
+  const MINDNOTE_VERSION = '1.0.155';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
