@@ -3136,8 +3136,8 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     border: 1px solid #afbfce; border-radius: 8px; background: white; color: #16344f;
     box-shadow: 0 2px 8px rgba(0,0,0,.16); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
     max-width: min(240px, calc(100vw - 12px)); max-height: var(--popup-available-height, 50vh); overflow: auto; }
-  .node.has-bg .body.open { background-size: cover; background-position: center; }
-  .node.bg-transparent .body.open { background: transparent; }
+  .node.has-bg > .body.open { background-size: cover; background-position: center; }
+  .node.bg-transparent > .body.open { background: transparent; }
   .node.has-body > .titlebar { border-bottom-width: 8px; }
   .node.selected.rolled.has-body > .titlebar { border-bottom-color: var(--pill-outline-color, var(--node-depth-color, #4CAF50)); }
   .node.dragging { z-index: 8; }
@@ -7589,12 +7589,13 @@ function pdfOverlayBranch(node) {
 
 function inheritNodeProperties(node, creator) {
   const oldShape = node.pillShape;
+  const background = node._source ? null : nodeBodyBackground(creator);
   Object.assign(node, {
     pillShape: creator.pillShape || 'rectangle',
     titleHidden: !!creator.titleHidden,
     bodyFrameInvisible: !!creator.bodyFrameInvisible,
     frameShadow: !!creator.frameShadow,
-    background: creator.background ? { ...creator.background } : null,
+    background: background ? { ...background } : null,
     cloud: creator.cloud ? { ...creator.cloud, board: node.type === 'board' && !!creator.cloud.board } : null,
     layoutMode: creator.layoutMode || 'flow',
     checkEnabled: !!creator.checkEnabled,
@@ -7606,7 +7607,7 @@ function inheritNodeProperties(node, creator) {
   });
   node.el.classList.replace('shape-' + oldShape, 'shape-' + node.pillShape);
   updateNodeAppearance(node);
-  if (node.background) applyBoardBackground(node);
+  applyBoardBackground(node);
   renderContentElements(node);
   updateCheckDisplay(node);
   updateTaskStatus(node);
@@ -8710,7 +8711,7 @@ function showNodeSettings(n) {
             <button type="button" name="cloudBorder" class="property-button color-trigger"><span class="color-chip"></span>Cloud line color</button>
           </div>
           <fieldset>
-            <legend>Body background</legend>
+            <legend>${n._source ? 'Body background (shared with source)' : 'Body background'}</legend>
             <div class="property-colors">
               <button type="button" name="bodyColor" class="property-button color-trigger"><span class="color-chip"></span>Color</button>
               <button type="button" name="transparent" class="property-button">Transparent</button>
@@ -8939,7 +8940,8 @@ function showNodeSettings(n) {
   };
   enableTaskOptions();
 
-  let background = n.background;
+  const originalBackground = nodeBodyBackground(n);
+  let background = originalBackground;
   const renderBackground = () => {
     const pattern = Object.keys(BODY_BACKGROUND_PATTERNS).find(key => BODY_BACKGROUND_PATTERNS[key] === background?.pattern);
     if (background?.pattern && !pattern && !fields.pattern.querySelector('[value="custom"]')) {
@@ -9005,10 +9007,7 @@ function showNodeSettings(n) {
     const cloudColorsChanged = cloud.fill !== n.cloud?.fill || cloud.border !== n.cloud?.border;
     n.cloud = fields.cloud.checked ? cloud : null;
     if (n.cloud && cloudColorsChanged) syncBoardCloud(n);
-    if (background !== n.background) {
-      n.background = background;
-      applyBoardBackground(n);
-    }
+    if (background !== originalBackground) setNodeBodyBackground(n, background);
     if (n.layoutMode !== fields.layout.value) setLayoutMode(n, fields.layout.value);
 
     n.name = variableName();
@@ -10005,9 +10004,16 @@ function nextBoardBackground(background, type, value) {
   next.type = type === 'image' ? 'image' : next.color ? (next.pattern ? 'both' : 'color') : 'pattern';
   return next;
 }
-function setBoardBackground(n, type, value) {
-  n.background = nextBoardBackground(n.background, type, value);
-  applyBoardBackground(n);
+function nodeBodyBackground(node) {
+  return (node._source || node).background;
+}
+function setNodeBodyBackground(node, background) {
+  const source = node._source || node;
+  source.background = background;
+  applyBoardBackground(source);
+  for (const view of nodes) {
+    if (view._source === source) applyBoardBackground(view);
+  }
 }
 function paintBoardBackground(surface, background) {
   const transparent = !background || background.type === 'transparent';
@@ -10021,10 +10027,11 @@ function paintBoardBackground(surface, background) {
 function applyBoardBackground(n) {
   const body = n.el.querySelector(':scope > .body');
   if (!body) return;
-  const transparent = !n.background || n.background.type === 'transparent';
+  const background = nodeBodyBackground(n);
+  const transparent = background?.type === 'transparent';
   n.el.classList.toggle('bg-transparent', transparent);
-  n.el.classList.toggle('has-bg', !transparent);
-  paintBoardBackground(body, n.background);
+  n.el.classList.toggle('has-bg', !!background && !transparent);
+  paintBoardBackground(body, background);
 }
 let canvasBackground = null;
 function setCanvasBackground(type, value) {
@@ -19220,7 +19227,7 @@ function saveCurrentMap(name, folder, tags) {
       contentElements: n.contentElements || [],
       layoutMode: n.layoutMode || 'flow',
       crossEdges: n.crossEdges || [],
-      background: n.background || null,
+      background: nodeBodyBackground(n) || null,
       checkEnabled: n.checkEnabled, checked: n.checked,
       dueDate: n.dueDate, context: n.context,
       parentId: n.parent?.id || null,
@@ -23173,7 +23180,7 @@ function createShadowNode(source, parent, attachmentOverlay = false, { includeCh
       sh.y = source.y;
     }
     inheritNodeProperties(sh, source);
-  }
+  } else applyBoardBackground(sh);
   mountBranchNode(sh);
   const bodyContent = sh.el.querySelector('.body-content');
   if (source.bodyHtml) bodyContent.innerHTML = source.bodyHtml;
@@ -23956,7 +23963,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
   }
   window.loadJsonData = loadJsonData;
   window.MindMap.copyNodeContent = (source, copy) => {
-    const { id, parentId, inBody, boardInk, ...fields } = sanitizeMapNode(source);
+    const { id, parentId, inBody, boardInk, ...fields } = sanitizeMapNode({
+      ...source, background: nodeBodyBackground(source)
+    });
     Object.assign(copy, fields);
     copy.bodyW = source.bodyW;
     copy.bodyH = source.bodyH;
@@ -24187,7 +24196,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.165';
+  const MINDNOTE_VERSION = '1.0.166';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -27411,7 +27420,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const surface = document.createElement('div');
     surface.className = dedicated ? 'model-node-view document-model-preview' : 'document-model-preview';
     surface.style.height = height + 'px';
-    paintBoardBackground(surface, node.background);
+    paintBoardBackground(surface, nodeBodyBackground(node));
     excerpt.append(surface);
     const modeler = await loadCanvasModeler().catch(() => null);
     if (modeler) for (const record of records) {
@@ -29827,7 +29836,6 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       nextId = Math.max(nextId, n.id + 1);
       n.el.classList.remove('shape-rectangle');
       n.el.classList.add('shape-' + n.pillShape);
-      if (n.background) applyBoardBackground(n);
       fadeIn(n);
     }
     for (const record of map.nodes) {
@@ -29865,6 +29873,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       n.bodyHtml = updateInlineValues(n.bodyHtml);
       n.pages?.forEach(page => { page.html = updateInlineValues(page.html); });
       n.contentElements.forEach(element => { element.content = updateInlineValues(element.content); });
+      applyBoardBackground(n);
       if (n._inBody) {
         const container = nodeContainer(n);
         container.appendChild(n.el);
@@ -33928,6 +33937,8 @@ function resolveCrossLink(target) {
 
 function convertShadow(shadow) {
   if (!shadow || !shadow._isShadow || !shadow._source) return;
+  const background = nodeBodyBackground(shadow);
+  shadow.background = background ? { ...background } : null;
   shadow._isShadow = false;
   shadow._convertible = false;
   if (shadow.el) shadow.el.classList.remove('shadow');
