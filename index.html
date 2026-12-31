@@ -3584,6 +3584,21 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .chart-editor-fields details { padding:6px 0; border-top:1px solid #d6e0e9; }
   .chart-editor-fields details label { margin-top:8px; }
   .chart-editor-fields summary { cursor:pointer; font-size:14px; font-weight:600; }
+  .chart-editor-fields h3 { font-size:14px; margin:0; }
+  .chart-series-header, .chart-series-actions { display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; }
+  .chart-series-list { list-style:none; display:grid; gap:4px; padding:0; margin:0; }
+  .chart-series-list li { display:flex; gap:4px; align-items:stretch; }
+  .chart-series-list .chart-series-select { flex:1; min-width:0; display:flex; align-items:center; justify-content:space-between; gap:8px; text-align:left; }
+  .chart-series-select span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .chart-series-select small { flex:none; }
+  #chartEditor .chart-series-select[aria-expanded="true"] { border-color:#285ea8; background:#edf4fd; }
+  .chart-series-grip { cursor:grab; touch-action:none; }
+  .chart-series-list .dragged { opacity:.5; }
+  .chart-series-list [data-drop="before"] { box-shadow:0 -2px #285ea8; }
+  .chart-series-list [data-drop="after"] { box-shadow:0 2px #285ea8; }
+  .chart-series-panel { display:grid; gap:8px; padding:9px; border:1px solid #d6e0e9; border-radius:6px; }
+  .chart-series-settings { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px 9px; }
+  .chart-editor-fields [hidden] { display:none; }
   @media (max-width:680px) {
     .chart-editor-content { grid-template-columns:minmax(0, 1fr); gap:10px; padding:10px; }
     .chart-editor-preview { max-height:30dvh; }
@@ -7827,6 +7842,12 @@ const MindNoteCharts = (() => {
   };
   const cartesian = ['line', 'bar', 'histogram', 'box'];
   const fields = ['type', 'data', 'axes', 'grid', 'legend', 'appearance'];
+  const seriesOptions = {
+    name: 'Label', type: 'Draw as', color: 'Plot color', lineStyle: 'Line style',
+    marker: 'Marker', legendColor: 'Legend color', legendLineStyle: 'Legend line style', bins: 'Histogram bins'
+  };
+  const lineStyles = { solid: [], dashed: [7, 4], dotted: [2, 4] };
+  const maxSeries = 12;
   const width = 640, height = 400;
   const colors = ['#285ea8', '#b24928', '#16715b', '#7851a1', '#936519', '#ad3e6c'];
   const defaultStyle = {
@@ -7857,13 +7878,39 @@ const MindNoteCharts = (() => {
       const text = typeof value === 'string' ? value : JSON.stringify(value);
       if (text?.length <= 48000 && text.trim()) result[key] = text;
     }
+    const defaults = sourceFields(raw?.seriesDefaults, Object.keys(seriesOptions));
+    if (Object.keys(defaults).length) result.seriesDefaults = defaults;
+    const labels = sourceFields(raw, ['labels']).labels;
+    if (labels) result.labels = labels;
+    if (Array.isArray(raw?.series)) {
+      result.series = raw.series.slice(0, maxSeries).map(item => sourceFields(item,
+        ['data', 'format', 'xAxis', 'yAxis', ...Object.keys(seriesOptions)]));
+      delete result.data;
+    }
     return result;
   }
 
-  function read(key, source, evaluate) {
+  function sourceFields(raw, keys) {
+    const result = {};
+    for (const key of keys) {
+      const value = raw?.[key];
+      if (typeof value === 'string' && value.length <= 48000 && value.trim()) result[key] = value;
+    }
+    return result;
+  }
+
+  function formulaSources(chart) {
+    return [
+      ...fields.map(key => chart?.[key]), chart?.labels, ...Object.values(chart?.seriesDefaults || {}),
+      ...(chart?.series || []).flatMap(item => Object.values(item))
+    ].filter(value => typeof value === 'string' && rawFormula(value));
+  }
+
+  function read(key, source, evaluate, literalText = false) {
     const text = source[key]?.trim();
     if (!text) return undefined;
     if (!rawFormula(text)) {
+      if (literalText) return text;
       if (key === 'type' && /^[a-z]+$/i.test(text)) return text.toLowerCase();
       try { return JSON.parse(text); }
       catch { throw new Error('Use a JSON constant or start a MindNote formula with =.'); }
@@ -7878,7 +7925,15 @@ const MindNoteCharts = (() => {
     return value;
   }
 
+  function seriesSettings(source, evaluate) {
+    return Object.fromEntries(Object.keys(seriesOptions).flatMap(key => {
+      const value = read(key, source, evaluate, true);
+      return value == null || value === '' ? [] : [[key, formulaScalar(value)]];
+    }));
+  }
+
   function number(value) {
+    value = formulaScalar(value);
     if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
     if (typeof value !== 'string' || !value.trim()) return NaN;
     if (formulaRadixText.test(value.trim())) return Number(formulaScalar(formulaLiteralNumber(value.trim())));
@@ -7887,7 +7942,7 @@ const MindNoteCharts = (() => {
   }
 
   const list = value => Array.isArray(value) ? value.slice(0, 2000) : [];
-  const label = value => typeof value === 'string' || typeof value === 'number' ? String(value).slice(0, 100) : '';
+  const label = value => ['string', 'number'].includes(typeof formulaScalar(value)) ? String(formulaScalar(value)).slice(0, 100) : '';
   const color = (value, fallback) => typeof value === 'string' && value.length <= 40 &&
     CSS.supports('color', value) && !/\b(?:var|env|attr|currentcolor)\b/i.test(value) ? value : fallback;
 
@@ -7934,10 +7989,11 @@ const MindNoteCharts = (() => {
 
   function seriesFor(type, data, style) {
     const { labels, series } = seriesInputs(type, data);
-    return series.slice(0, 12).map((source, index) => {
+    return series.slice(0, maxSeries).map((source, index) => {
       if (!record(source)) throw new Error('Each series needs an object with a values list.');
-      const kind = type === 'combo' ? label(source.type).toLowerCase() || (index ? 'line' : 'bar') : type;
-      if (type === 'combo' && !cartesian.includes(kind)) throw new Error('Combine line, bar, histogram, and box series on shared axes.');
+      const kind = (type === 'combo' || data.managed && cartesian.includes(type))
+        ? label(source.type).toLowerCase() || (type === 'combo' ? (index ? 'line' : 'bar') : type) : type;
+      if (kind !== type && !cartesian.includes(kind)) throw new Error('Choose line, bar, histogram, or box for each series on shared axes.');
       const raw = list(source.points ?? source.values);
       const values = kind === 'box'
         ? !source.points && !raw.some(Array.isArray) ? [raw] : raw.slice(0, 64)
@@ -7949,8 +8005,13 @@ const MindNoteCharts = (() => {
           ? { x, samples: list(value).slice(0, 256).map(number).filter(Number.isFinite) }
           : { x, y: number(value) };
       });
+      const plotColor = color(source.color, style.colors[index % style.colors.length]);
+      const lineStyle = Object.hasOwn(lineStyles, source.lineStyle) ? source.lineStyle : 'solid';
       return { kind, points, values, name: label(source.name) || 'Series ' + (index + 1),
-        color: color(source.color, style.colors[index % style.colors.length]),
+        color: plotColor, lineStyle, marker: source.marker, customColor: source.color,
+        legendColor: color(source.legendColor, plotColor),
+        legendLineStyle: source.legendLineStyle === 'swatch' || Object.hasOwn(lineStyles, source.legendLineStyle)
+          ? source.legendLineStyle : kind === 'line' && data.managed ? lineStyle : 'swatch',
         xAxis: label(source.xAxis) || 'x', yAxis: label(source.yAxis) || 'y',
         bins: Math.min(50, Math.max(0, Math.floor(number(source.bins) || 0))) };
     });
@@ -8001,8 +8062,37 @@ const MindNoteCharts = (() => {
       show: config.legend !== false && config.legend?.show !== false,
       color: color(config.legend?.color, style.textColor), position: config.legend?.position === 'right' ? 'right' : 'bottom'
     };
+    if (source.series?.length) {
+      return { type, data: managedData(type, source, evaluate), style, axes, grid, legend, sample: false };
+    }
     const data = config.data ?? samples[type];
     return { type, data, style, axes, grid, legend, sample: config.data === undefined };
+  }
+
+  function managedData(type, source, evaluate) {
+    if (['pie', 'surface'].includes(type) && source.series.length !== 1) {
+      throw new Error(types[type] + ' uses one series. Choose a Cartesian chart to show multiple series.');
+    }
+    const defaults = seriesSettings(source.seriesDefaults || {}, evaluate);
+    const labels = read('labels', source, evaluate);
+    if (labels != null && !Array.isArray(labels)) throw new Error('Axis categories must be a list.');
+    const series = source.series.map((item, index) => {
+      try {
+        const data = read('data', item, evaluate);
+        const settings = { ...defaults, ...seriesSettings(item, evaluate) };
+        const kind = type === 'combo' || cartesian.includes(type) ? settings.type || (type === 'combo' ? 'line' : type) : type;
+        if (type === 'surface') return { values: data };
+        if (!Array.isArray(data)) throw new Error('Data must return a list. Use a table column or COLLECT to select the values.');
+        const pairs = item.format === 'points' || !item.format && kind !== 'box' && Array.isArray(data[0]);
+        if (pairs && data.some(point => !Array.isArray(point) || point.length !== 2)) {
+          throw new Error('Use pairs like [["Jan", 10], ["Feb", 20]], or return a single list of values.');
+        }
+        return { ...settings, type: kind, xAxis: item.xAxis, yAxis: item.yAxis, [pairs ? 'points' : 'values']: data };
+      } catch (error) {
+        throw new Error('Series ' + (index + 1) + ' — ' + error.message, { cause: error });
+      }
+    });
+    return type === 'surface' ? series[0].values ?? [] : { managed: true, labels, series };
   }
 
   function makeCanvas(scale = 1) {
@@ -8107,8 +8197,16 @@ const MindNoteCharts = (() => {
       const x = right ? (layout.legendX ?? layout.x + layout.w + 14) : layout.x + index % slots * max;
       const y = right ? layout.y + 9 + index * rowHeight : height - 13 -
         (Math.min(2, Math.ceil(entries.length / slots)) - 1 - Math.floor(index / slots)) * rowHeight;
-      ctx.fillStyle = entry.color;
-      ctx.fillRect(x, y - 5, 10, 10);
+      const line = Object.hasOwn(lineStyles, entry.legendLineStyle);
+      ctx.fillStyle = entry.legendColor || entry.color;
+      if (line) {
+        ctx.save();
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.lineWidth = 2;
+        ctx.setLineDash(lineStyles[entry.legendLineStyle]);
+        stroke(ctx, x, y, x + 12, y);
+        ctx.restore();
+      } else ctx.fillRect(x, y - 5, 10, 10);
       ctx.fillStyle = legend.color;
       const remaining = entries.length - slots * maxRows;
       write(ctx, index === slots * maxRows - 1 && remaining > 0 ? '+' + (remaining + 1) + ' more' : entry.name,
@@ -8190,6 +8288,7 @@ const MindNoteCharts = (() => {
       const baseline = y + h * (1 - item.vertical.range.baseline);
       ctx.fillStyle = ctx.strokeStyle = item.color;
       ctx.lineWidth = item.kind === 'line' ? 2.6 : 1.5;
+      ctx.setLineDash(lineStyles[item.lineStyle]);
       let previous;
       for (const point of item.points) {
         const px = atX(point.x), py = atY(point.y);
@@ -8221,7 +8320,9 @@ const MindNoteCharts = (() => {
             ctx.fillRect(px + offset - barWidth * .46, Math.min(py, baseline), barWidth * .92, Math.abs(py - baseline));
           } else {
             if (previous) stroke(ctx, ...previous, px, py);
-            if (item.points.length < 80) {
+            const marker = item.marker || (item.points.length < 80 ? 'circle' : 'none');
+            if (marker === 'square') ctx.fillRect(px - 3, py - 3, 6, 6);
+            else if (marker === 'circle') {
               ctx.beginPath();
               ctx.arc(px, py, 3, 0, Math.PI * 2);
               ctx.fill();
@@ -8269,8 +8370,11 @@ const MindNoteCharts = (() => {
   }
 
   function piePlot(ctx, { type, data, style, legend }) {
-    const points = seriesFor(type, data, style)[0]?.points.filter(point => point.y > 0) || [];
-    const entries = points.slice(0, 20).map((point, i) => ({ name: point.x, value: point.y, color: style.colors[i % style.colors.length] }));
+    const series = seriesFor(type, data, style)[0];
+    const points = series?.points.filter(point => point.y > 0) || [];
+    const entries = points.slice(0, 20).map((point, i) => ({
+      name: point.x, value: point.y, color: i === 0 ? color(series.customColor, style.colors[0]) : style.colors[i % style.colors.length]
+    }));
     if (points.length > 20) {
       entries[19] = { name: 'Other', value: points.slice(19).reduce((total, point) => total + point.y, 0), color: style.colors[19 % style.colors.length] };
     }
@@ -8466,6 +8570,186 @@ const MindNoteCharts = (() => {
     return frame;
   }
 
+  function seriesOptionInputs(prefix) {
+    const lists = { type: 'type', lineStyle: 'line', legendLineStyle: 'legend', marker: 'marker' };
+    const placeholder = prefix === 'series' ? 'Chart default' : 'Automatic';
+    return Object.entries(seriesOptions).map(([key, title]) =>
+      `<label>${title}<input name="${prefix}-${key}" data-formula-options placeholder="${placeholder}"${lists[key] ? ` list="chart-series-${lists[key]}"` : ''}></label>`).join('');
+  }
+
+  function editableSeries(type, data) {
+    if (type === 'surface') return { series: [{ data: JSON.stringify(data) }], labels: [] };
+    const { labels, series } = seriesInputs(type, data);
+    return { labels, series: series.slice(0, maxSeries).map((item, index) => ({
+      ...Object.fromEntries([...Object.keys(seriesOptions), 'xAxis', 'yAxis']
+        .filter(key => item[key] != null).map(key => [key, String(item[key])])),
+      ...(type === 'combo' ? { type: item.type || (index ? 'line' : 'bar') } : {}),
+      data: JSON.stringify(item.points ?? item.values ?? []),
+      format: item.points ? 'points' : 'values'
+    })) };
+  }
+
+  function editSeriesList(dialog, inputs, original, update) {
+    const rows = dialog.querySelector('.chart-series-list');
+    const panel = dialog.querySelector('.chart-series-panel');
+    const legacy = dialog.querySelector('.chart-legacy-data');
+    const categories = dialog.querySelector('.chart-categories');
+    const overrides = Object.keys(seriesOptions);
+    const dataFields = { seriesData: 'data', seriesFormat: 'format', ...Object.fromEntries(overrides.map(key => ['series-' + key, key])) };
+    let series = original.series?.map(item => ({ ...item })) || [];
+    let selectedIndex = -1;
+    inputs.labels.value = original.labels || '';
+    legacy.open = !!original.data;
+    for (const key of overrides) inputs['default-' + key].value = original.seriesDefaults?.[key] || '';
+
+    function select(index) {
+      selectedIndex = index;
+      const item = series[index];
+      panel.hidden = !item;
+      if (item) for (const [field, key] of Object.entries(dataFields)) inputs[field].value = item[key] || '';
+      [...rows.children].forEach((row, i) => row.lastElementChild.setAttribute('aria-expanded', String(i === index)));
+    }
+
+    function render() {
+      rows.replaceChildren(...series.map((item, index) => {
+        const row = document.createElement('li');
+        row.innerHTML = '<button type="button" class="chart-series-grip">⠿</button><button type="button" class="chart-series-select"><span></span><small></small></button>';
+        const [grip, button] = row.children;
+        grip.title = 'Drag to reorder or press Up or Down';
+        grip.setAttribute('aria-label', 'Reorder series ' + (index + 1));
+        grip.onkeydown = event => {
+          if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+          event.preventDefault();
+          move(index, index + (event.key === 'ArrowUp' ? -1 : 1));
+        };
+        button.onclick = () => select(selectedIndex === index ? -1 : index);
+        return row;
+      }));
+      legacy.hidden = !!series.length;
+      categories.hidden = !series.length;
+      select(selectedIndex);
+    }
+
+    function move(from, to) {
+      if (to < 0 || to >= series.length || to === from) return;
+      const current = series[selectedIndex];
+      const [item] = series.splice(from, 1);
+      series.splice(to, 0, item);
+      selectedIndex = series.indexOf(current);
+      render();
+      rows.children[to].firstElementChild.focus({ preventScroll: true });
+      update();
+    }
+
+    let drag;
+    rows.onpointerdown = event => {
+      const grip = event.target.closest('.chart-series-grip');
+      if (!grip || drag || !event.isPrimary || event.button !== 0) return;
+      event.preventDefault();
+      const row = grip.parentElement;
+      drag = { id: event.pointerId, row, start: event.clientY };
+      grip.setPointerCapture(event.pointerId);
+    };
+    function markDrop(y) {
+      drag.marker?.removeAttribute('data-drop');
+      const others = [...rows.children].filter(row => row !== drag.row);
+      const before = others.findIndex(row => {
+        const rect = row.getBoundingClientRect();
+        return y < rect.top + rect.height / 2;
+      });
+      drag.to = before < 0 ? others.length : before;
+      drag.marker = others[before] || others.at(-1);
+      drag.marker?.setAttribute('data-drop', before < 0 ? 'after' : 'before');
+    }
+    rows.onpointermove = event => {
+      if (drag?.id !== event.pointerId || drag.to == null && Math.abs(drag.start - event.clientY) < 4) return;
+      drag.row.classList.add('dragged');
+      markDrop(event.clientY);
+    };
+    function endDrag(event) {
+      if (drag?.id !== event.pointerId) return;
+      const { row, marker, to } = drag;
+      drag = undefined;
+      marker?.removeAttribute('data-drop');
+      row.classList.remove('dragged');
+      if (event.type === 'pointerup' && to != null) move([...rows.children].indexOf(row), to);
+    }
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) rows.addEventListener(event, endDrag);
+
+    let chartType = 'line';
+    const activate = index => {
+      selectedIndex = index;
+      render();
+      update();
+      if (index >= 0) inputs.seriesData.focus();
+      else inputs.addSeries.focus();
+    };
+    inputs.addSeries.onclick = () => {
+      if (inputs.addSeries.disabled) return;
+      const sample = editableSeries(chartType, samples[chartType]);
+      const item = sample.series[series.length % sample.series.length];
+      series.push({ data: item.data });
+      activate(series.length - 1);
+    };
+    inputs.convertSeries.onclick = () => {
+      const converted = editableSeries(chartType, read('data', { data: inputs.data.value }));
+      series = converted.series;
+      inputs.labels.value = converted.labels.length ? JSON.stringify(converted.labels) : '';
+      inputs.data.value = '';
+      activate(series.length ? 0 : -1);
+    };
+    inputs.resetSeries.onclick = () => {
+      const item = series[selectedIndex];
+      for (const key of overrides) delete item[key];
+      select(selectedIndex);
+      update();
+    };
+    inputs.duplicateSeries.onclick = () => {
+      series.splice(selectedIndex + 1, 0, { ...series[selectedIndex] });
+      activate(selectedIndex + 1);
+    };
+    inputs.removeSeries.onclick = () => {
+      series.splice(selectedIndex, 1);
+      activate(Math.min(series.length - 1, selectedIndex));
+    };
+
+    render();
+    return {
+      source: () => ({
+        series: series.length ? series : undefined,
+        labels: series.length ? inputs.labels.value : undefined,
+        seriesDefaults: Object.fromEntries(overrides.map(key => [key, inputs['default-' + key].value]))
+      }),
+      onInput(input) {
+        if (series[selectedIndex] && Object.hasOwn(dataFields, input.name)) {
+          series[selectedIndex][dataFields[input.name]] = input.value;
+          return true;
+        }
+        return input === inputs.labels || input.name?.startsWith('default-');
+      },
+      refresh(config) {
+        chartType = config?.type ?? (hasOwn(types, inputs.type.value) ? inputs.type.value : 'line');
+        const single = ['pie', 'surface'].includes(chartType);
+        const legacyData = !!inputs.data.value.trim();
+        inputs.addSeries.disabled = legacyData || series.length >= (single ? 1 : maxSeries);
+        inputs.addSeries.title = legacyData ? 'Clear or convert the chart-wide data first' : '';
+        inputs.duplicateSeries.disabled = inputs.addSeries.disabled;
+        inputs.convertSeries.disabled = !legacyData || rawFormula(inputs.data.value);
+        if (!inputs.convertSeries.disabled) {
+          try { inputs.convertSeries.disabled = !editableSeries(chartType, read('data', { data: inputs.data.value })).series.length; }
+          catch { inputs.convertSeries.disabled = true; }
+        }
+        const plotted = config?.data?.managed ? seriesFor(chartType, config.data, config.style) : [];
+        [...rows.children].forEach((row, index) => {
+          const [name, type] = row.lastElementChild.children;
+          const item = series[index], effective = plotted[index];
+          name.textContent = effective?.name || (item.name && !rawFormula(item.name) ? item.name : 'Series ' + (index + 1));
+          type.textContent = types[effective?.kind || chartType];
+        });
+      }
+    };
+  }
+
   function open(node) {
     if (isReadingNote(node)) return;
     document.querySelector('#chartEditor')?.close();
@@ -8484,19 +8768,44 @@ const MindNoteCharts = (() => {
           </div>
           <div class="chart-editor-fields">
             <label>Type <input name="type" data-formula-options placeholder="line"></label>
-            <label>Data <textarea name="data" data-formula-options rows="5" placeholder="Sample data"></textarea></label>
-            <small>Enter a list, table, or formula, for example <code>=$table</code> or <code>=[[1, 10], [2, 20]]</code>. Select a chart type for its data example.</small>
-            <button type="button" name="example">Use example data</button>
+            <div class="chart-series-header"><h3>Series</h3><button type="button" name="addSeries">+ Add series</button></div>
+            <ul class="chart-series-list" aria-label="Chart series"></ul>
+            <section class="chart-series-panel" aria-label="Series settings" hidden>
+              <h3 class="chart-series-title">Series settings</h3>
+              <label>Series data <textarea name="seriesData" data-formula-options rows="3" placeholder="[12, 18, 9]"></textarea></label>
+              <small>Enter a list, X/Y pairs, or a formula like <code>=TAIL($measurements.GETCOLUMN("Count"))</code> to read a column below its header.</small>
+              <div class="chart-series-settings">
+                ${seriesOptionInputs('series')}
+                <label>Data layout <select name="seriesFormat"><option value="">Auto</option><option value="values">Values</option><option value="points">X/Y pairs</option></select></label>
+              </div>
+              <div class="chart-series-actions">
+                <button type="button" name="resetSeries">Use chart defaults</button>
+                <button type="button" name="duplicateSeries">Duplicate</button>
+                <button type="button" name="removeSeries">Remove</button>
+              </div>
+            </section>
+            <details class="chart-legacy-data">
+              <summary>Chart-wide data</summary>
+              <label>Data <textarea name="data" data-formula-options rows="4" placeholder="Sample data"></textarea></label>
+              <small>Use a whole-chart expression like <code>=$measurements</code> when the source defines multiple series together.</small>
+              <button type="button" name="convertSeries">Edit as separate series</button>
+            </details>
             <details>
               <summary>Axes and grid</summary>
               <div class="chart-quick-options">
-                <label>X scale <select name="xScale"><option value="">Auto</option><option value="linear">Linear</option><option value="log">Logarithmic</option></select></label>
+                <label>X scale <select name="xScale"><option value="">Auto</option><option value="linear">Linear</option><option value="log">Logarithmic</option><option value="category">Category</option></select></label>
                 <label>Y scale <select name="yScale"><option value="">Auto</option><option value="linear">Linear</option><option value="log">Logarithmic</option></select></label>
                 <label class="chart-toggle"><input name="showGrid" type="checkbox"> Show grid</label>
               </div>
-              <label>Axes <textarea name="axes" data-formula-options rows="3" placeholder='{"x":{"label":"Time"},"y":{"scale":"log","ticks":5}}'></textarea></label>
-              <small>Use <code>x</code>, <code>y</code>, and <code>z</code> (surface). Give each additional axis an <code>id</code> and refer to it with <code>xAxis</code> or <code>yAxis</code> in a series.</small>
-              <label>Grid lines <input name="grid" data-formula-options placeholder="true"></label>
+              <div class="chart-series-settings">
+                <label>X axis label <input name="xLabel" placeholder="X"></label>
+                <label>Y axis label <input name="yLabel" placeholder="Y"></label>
+              </div>
+              <label class="chart-categories">Axis categories <input name="labels" data-formula-options placeholder='["January", "February", "March"]'></label>
+              <details><summary>Axis and grid expressions</summary>
+                <label>Axes <textarea name="axes" data-formula-options rows="3" placeholder='{"x":{"label":"Time"},"y":{"scale":"log","ticks":5}}'></textarea></label>
+                <label>Grid lines <input name="grid" data-formula-options placeholder="true"></label>
+              </details>
             </details>
             <details>
               <summary>Legend and appearance</summary>
@@ -8506,7 +8815,14 @@ const MindNoteCharts = (() => {
               </div>
               <label>Legend <textarea name="legend" data-formula-options rows="2" placeholder='{"show":true,"position":"bottom","color":"#233548"}'></textarea></label>
               <label>Appearance <textarea name="appearance" data-formula-options rows="3" placeholder='{"fontSize":14,"fontWeight":"bold","textColor":"#233548","colors":["#285ea8","#b24928"]}'></textarea></label>
+              <details><summary>Series defaults</summary>
+                <div class="chart-series-settings">${seriesOptionInputs('default')}</div>
+              </details>
             </details>
+            <datalist id="chart-series-type">${cartesian.map(type => `<option value="${type}">${types[type]}</option>`).join('')}</datalist>
+            <datalist id="chart-series-line"><option value="solid"><option value="dashed"><option value="dotted"></datalist>
+            <datalist id="chart-series-legend"><option value="swatch"><option value="solid"><option value="dashed"><option value="dotted"></datalist>
+            <datalist id="chart-series-marker"><option value="none"><option value="circle"><option value="square"></datalist>
           </div>
         </div>
         <footer><button type="button" name="cancel">Cancel</button><button type="submit" name="apply">Apply</button></footer>
@@ -8529,14 +8845,18 @@ const MindNoteCharts = (() => {
     });
     let raf;
     let pending;
-    const draftSource = () => sanitize(Object.fromEntries(fields.map(key => [key, inputs[key].value])));
+    const seriesEditor = editSeriesList(dialog, inputs, original, updateDraft);
+    const draftSource = () => sanitize({ ...Object.fromEntries(fields.map(key => [key, inputs[key].value])),
+      ...seriesEditor.source() });
     const draftContext = () => namedFormulaNodes(nodes, owner, undefined, undefined, draftSource());
     // The shortcuts edit constants. Formula fields remain editable in their own controls.
+    const axisControls = ['x', 'y'].flatMap(dimension => ['scale', 'label'].map(property => ({
+      key: dimension + property[0].toUpperCase() + property.slice(1), field: 'axes',
+      get: value => (Array.isArray(value?.[dimension]) ? value[dimension][0] : value?.[dimension])?.[property],
+      set: (value, control) => setAxisOption(value, dimension, property, control.value.trim())
+    })));
     const controls = [
-      { key: 'xScale', field: 'axes', get: value => (Array.isArray(value?.x) ? value.x[0] : value?.x)?.scale,
-        set: (value, control) => setScale(value, 'x', control.value) },
-      { key: 'yScale', field: 'axes', get: value => (Array.isArray(value?.y) ? value.y[0] : value?.y)?.scale,
-        set: (value, control) => setScale(value, 'y', control.value) },
+      ...axisControls,
       { key: 'showGrid', field: 'grid', get: value => value !== false && (value?.x !== false || value?.y !== false),
         set: (value, control) => control.checked },
       { key: 'showLegend', field: 'legend', get: value => value !== false && value?.show !== false,
@@ -8544,11 +8864,11 @@ const MindNoteCharts = (() => {
       { key: 'textSize', field: 'appearance', get: value => value?.fontSize || defaultStyle.fontSize,
         set: (value, control) => ({ ...value, fontSize: control.valueAsNumber }) }
     ];
-    function setScale(value, dimension, scale) {
+    function setAxisOption(value, dimension, property, option) {
       const initial = value?.[dimension];
       const axis = { ...(Array.isArray(initial) ? initial[0] : initial) };
-      if (scale) axis.scale = scale;
-      else delete axis.scale;
+      if (option) axis[property] = option;
+      else delete axis[property];
       return { ...value, [dimension]: Array.isArray(initial) ? [axis, ...initial.slice(1)] : axis };
     }
     for (const { key, field, set } of controls) {
@@ -8573,6 +8893,7 @@ const MindNoteCharts = (() => {
         preview.replaceChildren(canvas);
         pending = source;
       } catch (error) {
+        config = undefined;
         const message = document.createElement('p');
         message.className = 'chart-note-error';
         message.setAttribute('role', 'status');
@@ -8580,6 +8901,7 @@ const MindNoteCharts = (() => {
         preview.replaceChildren(message);
       }
       inputs.apply.disabled = !pending;
+      seriesEditor.refresh(config);
       for (const { key, field, get } of controls) {
         const control = inputs[key];
         let value;
@@ -8598,15 +8920,9 @@ const MindNoteCharts = (() => {
       }
     }
     form.oninput = event => {
-      if (!fields.includes(event.target.name)) return;
+      if (!seriesEditor.onInput(event.target) && !fields.includes(event.target.name)) return;
       cancelAnimationFrame(raf);
       raf = requestAnimationFrame(updateDraft);
-    };
-    inputs.example.onclick = () => {
-      const type = cards.find(card => card.button.getAttribute('aria-pressed') === 'true')?.type || 'line';
-      inputs.data.value = JSON.stringify(samples[type], null, 2);
-      updateDraft();
-      inputs.data.focus();
     };
     form.onsubmit = event => {
       event.preventDefault();
@@ -8642,7 +8958,7 @@ const MindNoteCharts = (() => {
     node.setRolled(false, { animate: false });
   }
 
-  return { sanitize, open, initialize, update, refresh, excerpt };
+  return { sanitize, formulaSources, open, initialize, update, refresh, excerpt };
 })();
 
 const NEW_NODE_LABELS = { canvas: 'New map', document: 'New document', query: 'New query', model3d: '3D Model', calendar: 'Calendar', chart: 'Chart' };
@@ -22064,9 +22380,7 @@ function formulaBindings(nodeList, readBody, readChart) {
         for (const { formula } of inlineFormulaMatches(leaf.textContent)) add(formula);
       }
     }
-    for (const field of Object.values(readChart(owner) || {})) {
-      if (typeof field === 'string' && /^[=$]/.test(field.trimStart())) add(field);
-    }
+    for (const field of MindNoteCharts.formulaSources(readChart(owner))) add(field);
     function scanModelInputs(value, unit = true) {
       if (typeof value === 'string' && /^[=$]/.test(value.trim())) {
         add(unit ? value.replace(/\s+(mm|cm|m|in|ft|deg|rad|°)$/i, '') : value);
@@ -25196,8 +25510,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
-  const SCHEMA_VERSION = 14;
-  const MINDNOTE_VERSION = '1.0.170';
+  const SCHEMA_VERSION = 15;
+  const MINDNOTE_VERSION = '1.0.171';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -25264,6 +25578,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
 
   function jmmSchemaVersion(records) {
+    if (records.some(node => node.bodyType === 'chart' && (node.chart?.series || node.chart?.seriesDefaults))) return 15;
     if (records.some(node => node.bodyType === 'chart')) return 14;
     if (mapUsesCaretXor(records)) return 13;
     let version = 4;
@@ -25838,9 +26153,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     // The records are already sanitized. Scan their text without changing the snapshot.
     mapJmmNoteMarkup(record, scan);
     if (record.choiceOptionsFormula) addFormula(record.choiceOptionsFormula);
-    for (const field of Object.values(record.chart || {})) {
-      if (/^[=$]/.test(field.trimStart())) addFormula('=' + field.trim().replace(/^=/, ''));
-    }
+    for (const field of MindNoteCharts.formulaSources(record.chart)) addFormula('=' + field.trim().replace(/^=/, ''));
     function scanDimensions(value) {
       if (typeof value === 'string' && /^[=$]/.test(value.trim())) {
         addFormula('=' + value.trim().replace(/^=/, '').replace(/\s+(mm|cm|m|in|ft|deg|rad|°)$/i, ''));
