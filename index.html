@@ -3155,6 +3155,13 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node.reparent-drag-source { opacity: 0 !important; }
   .reparent-drag-preview { position: fixed; z-index: 350; transform-origin: 0 0; }
   .reparent-drag-preview, .reparent-drag-preview * { pointer-events: none !important; }
+  .node.multi-reparenting > :is(.titlebar, .compact-note, .body.open) { outline-color: #e1a923; }
+  .group-reparent-preview {
+    left: 0; top: 0; max-width: min(230px, calc(100vw - 16px)); padding: 6px 10px; border: 1px solid #e1a923;
+    border-radius: 8px; background: #fff6d8; color: #482f00; box-shadow: 0 2px 8px #0002; font-size: 13px;
+  }
+  .group-reparent-preview ol { margin: 4px 0 0; padding-inline-start: 20px; }
+  .group-reparent-preview li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .drop-highlight { outline: 3px solid #e1a923; outline-offset: 2px; }
   .matrix-lane.drop-highlight { outline: none; stroke: #a96a13; stroke-opacity: 1; stroke-width: 2; }
   .matrix-drop-marker { stroke: #a96a13; stroke-width: 3; stroke-linecap: round; pointer-events: none; }
@@ -7165,7 +7172,13 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       document.removeEventListener('pointercancel', onCancel);
     };
     const timer = setTimeout(() => {
-      if (editingNode || resizing || ptrs.size > 1 || gesture !== 'idle' || selectingNodes) return;
+      if (editingNode || resizing || ptrs.size > 1 || gesture !== 'idle') return;
+      if (selectingNodes) {
+        if (!multi.has(n)) return;
+        stopWaiting();
+        startSelectedNodeDrag(n, e);
+        return;
+      }
       held = true;
       if (!canMove) return;
       stopWaiting();
@@ -12941,8 +12954,47 @@ function showReparentDragPreview(layer, group) {
   return preview;
 }
 
-function startDrag(n, e, reparentMode, firstMove, matrixMove = false, selectOnRelease = false) {
-  if (pointerAnnotation && selected !== n) select(n);
+function canReparentSelectedNode(node) {
+  return node !== nodes[0] && !isReadingNote(node) && !calendarMonthForDay(node) && !queryShadowOwner(node);
+}
+
+function startSelectedNodeDrag(n, event) {
+  const sources = [...multi].filter(node => {
+    for (let ancestor = node.parent; ancestor; ancestor = ancestor.parent) {
+      if (multi.has(ancestor)) return false;
+    }
+    return true;
+  });
+  if (!sources.length || sources.some(node => !canReparentSelectedNode(node))) {
+    announceNoteAction('This selection contains a branch that cannot be moved.');
+    return;
+  }
+  hideMenu();
+  gesture = 'nodeDrag';
+  const from = sources.find(node => node === n || isDescendant(node, n));
+  startDrag(from, event, true, undefined, false, false, sources);
+}
+
+function showGroupReparentPreview(sources) {
+  const preview = document.createElement('div');
+  preview.className = 'reparent-drag-preview group-reparent-preview';
+  preview.setAttribute('aria-hidden', 'true');
+  preview.hidden = true;
+  const title = document.createElement('strong');
+  title.textContent = 'Move ' + sources.length + (sources.length === 1 ? ' branch' : ' branches');
+  const order = document.createElement('ol');
+  for (const node of sources.slice(0, 4)) {
+    const item = document.createElement('li');
+    item.textContent = noteText(node.titleHtml).trim() || 'Untitled note';
+    order.append(item);
+  }
+  preview.append(title, order);
+  document.body.append(preview);
+  return preview;
+}
+
+function startDrag(n, e, reparentMode, firstMove, matrixMove = false, selectOnRelease = false, sources = null) {
+  if (!sources && pointerAnnotation && selected !== n) select(n);
   const group = [];
   function collect(nd) {
     group.push({ n: nd, ox: nd.x, oy: nd.y });
@@ -12950,27 +13002,45 @@ function startDrag(n, e, reparentMode, firstMove, matrixMove = false, selectOnRe
       if (!!child._inBody === !!nd._inBody && !(child._inBody && child.isNestedMapRoot)) collect(child);
     });
   }
-  collect(n);
+  if (!sources) collect(n);
   const matrixFrames = reparentMode ? matrixLaneFrames(nodes.filter(node =>
     node.el.isConnected && node.el.style.display !== 'none' && !node.el.hasAttribute('data-hidden-layer'))) : null;
   const redrawDragClouds = !reparentMode && !n._inBody && cloudControls.size > 0;
-  drag = { n, sx: e.clientX, sy: e.clientY, group, reparentMode, matrixMove, matrixFrames, selectOnRelease, pointerId: e.pointerId };
+  drag = { n, sx: e.clientX, sy: e.clientY, group, reparentMode, matrixMove, matrixFrames, selectOnRelease,
+    sources, pointerId: e.pointerId };
   n.el.style.transition = 'none';
   n.el.classList.add('dragging');
   group.forEach(g => g.n.el.style.transition = 'none');
-  if (reparentMode && n._inBody && n.el.parentElement?.classList.contains('body-canvas')) {
+  if (sources) {
+    drag.preview = showGroupReparentPreview(sources);
+    for (const node of sources) node.el.classList.add('multi-reparenting');
+  } else if (reparentMode && n._inBody && n.el.parentElement?.classList.contains('body-canvas')) {
     drag.preview = showReparentDragPreview(n.el.parentElement, group);
   }
   document.getElementById('btnAddChild').style.display = 'none';
   document.getElementById('btnAddSibling').style.display = 'none';
   const onMove = (ev) => {
     if (!drag || ev.pointerId !== drag.pointerId) return;
+    const screenX = ev.clientX - drag.sx;
+    const screenY = ev.clientY - drag.sy;
+    if (sources) {
+      if (drag.preview.hidden) {
+        if (Math.hypot(screenX, screenY) <= 12) return;
+        drag.preview.hidden = false;
+        drawEdges();
+        drawBodyEdges();
+      }
+      const x = Math.max(8, Math.min(ev.clientX + 18, innerWidth - drag.preview.offsetWidth - 8));
+      const y = ev.clientY + drag.preview.offsetHeight + 22 < innerHeight
+        ? ev.clientY + 16 : Math.max(8, ev.clientY - drag.preview.offsetHeight - 16);
+      drag.preview.style.translate = `${x}px ${y}px`;
+      highlightDropTarget(ev, n, sources);
+      return;
+    }
     const layer = n._inBody ? n.el.parentElement : null;
     const s = layer?.classList.contains('body-canvas')
       ? layer.getBoundingClientRect().width / layer.offsetWidth || 1
       : pinchScale || 1;
-    const screenX = ev.clientX - drag.sx;
-    const screenY = ev.clientY - drag.sy;
     if (drag.selectOnRelease) {
       if (Math.hypot(screenX, screenY) <= 12) return;
       drag.selectOnRelease = false;
@@ -12998,15 +13068,23 @@ function startDrag(n, e, reparentMode, firstMove, matrixMove = false, selectOnRe
     gesture = 'idle';
     endDrag();
   };
+  const onEscape = event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    onBlur();
+  };
   document.addEventListener('pointermove', onMove);
   document.addEventListener('pointerup', onUp);
   document.addEventListener('pointercancel', onUp);
   if (drag.preview) window.addEventListener('blur', onBlur);
+  if (sources) document.addEventListener('keydown', onEscape, true);
   drag._cleanup = () => {
     document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', onUp);
     document.removeEventListener('pointercancel', onUp);
     window.removeEventListener('blur', onBlur);
+    document.removeEventListener('keydown', onEscape, true);
   };
   if (firstMove) onMove(firstMove);
 }
@@ -13022,6 +13100,23 @@ function endDrag(ev) {
   });
   d.n.el.classList.remove('dragging');
   drag = null;
+  if (d.sources) {
+    d.n.el.style.transition = '';
+    for (const node of d.sources) node.el.classList.remove('multi-reparenting');
+    clearDropHighlight();
+    if (ev?.type === 'pointerup' && !d.preview.hidden) {
+      const target = dropDestination(ev, d.n, false, d.sources);
+      if (canDropSelectedNodes(d.sources, target)) {
+        moveSelectedNodes(d.sources, target);
+        return;
+      }
+    }
+    if (!d.preview.hidden) {
+      drawEdges();
+      drawBodyEdges();
+    }
+    return;
+  }
   const destination = d.reparentMode && ev?.type === 'pointerup' ? dropDestination(ev, d.n, d.matrixMove) : null;
   if (d.reparentMode) {
     clearDropHighlight();
@@ -13098,10 +13193,11 @@ function endDrag(ev) {
   queueJmmLayoutSave();
 }
 
-function highlightDropTarget(event, dragged) {
+function highlightDropTarget(event, dragged, sources = null) {
   clearDropHighlight();
-  const destination = dropDestination(event, dragged);
-  if (!destination || destination.type === 'reposition' || dependencyReaches(dragged, destination.parent)) return;
+  const destination = dropDestination(event, dragged, drag?.matrixMove, sources);
+  if (!destination || destination.type === 'reposition') return;
+  if (sources ? !canDropSelectedNodes(sources, destination) : dependencyReaches(dragged, destination.parent)) return;
   if (destination.type === 'matrix') {
     const svg = destination.element.ownerSVGElement;
     const transform = svg?.getScreenCTM()?.inverse();
@@ -13124,11 +13220,11 @@ function clearDropHighlight() {
   const line = document.getElementById('dropZone');
   if (line) line.style.display = 'none';
 }
-function siblingDropZone(ev, dragged) {
+function siblingDropZone(ev, moving, allowed) {
   for (const parent of nodes) {
-    if (parent === dragged || isDescendant(dragged, parent)) continue;
     if (!parent.el.isConnected || parent.folded) continue;
-    const sibs = parent.children.filter(c => c !== dragged && !(c._inBody && c.isNestedMapRoot)
+    if (!parent.children.length || !allowed(parent)) continue;
+    const sibs = parent.children.filter(c => !moving.has(c) && !(c._inBody && c.isNestedMapRoot)
       && c.el.isConnected && c.el.style.display !== 'none');
     if (sibs.length < 1) continue;
     const shadowStart = sibs.findIndex(c => c._isShadow);
@@ -13181,13 +13277,13 @@ function dependencyReaches(source, target) {
   return false;
 }
 
-function matrixDropDestination(element, point, dragged) {
+function matrixDropDestination(element, point, dragged, sources = [dragged]) {
   const column = nodes.find(node => node.id === Number(element.dataset.matrixColumn));
   if (!isMatrixColumn(column) || isReadingNote(column)) return null;
   const lane = element.getBoundingClientRect();
   if (isMatrixColumn(dragged)) {
     const parent = column.parent;
-    if (dragged === column || dragged.parent !== parent) return null;
+    if (sources.includes(column) || sources.some(node => node.parent !== parent || !isMatrixColumn(node))) return null;
     const after = point.x >= lane.left + lane.width / 2;
     const x = after ? lane.right + 4 : lane.left - 4;
     return {
@@ -13195,8 +13291,8 @@ function matrixDropDestination(element, point, dragged) {
       marker: [{ x, y: lane.top + 4 }, { x, y: lane.bottom - 4 }]
     };
   }
-  if (dependencyReaches(dragged, column)) return null;
-  const rows = column.children.filter(row => row !== dragged && isMatrixRow(row) && row.el.isConnected
+  if (sources.some(node => dependencyReaches(node, column))) return null;
+  const rows = column.children.filter(row => !sources.includes(row) && isMatrixRow(row) && row.el.isConnected
     && row.el.style.display !== 'none' && !row.el.hasAttribute('data-hidden-layer'));
   const titles = rows.map(row => row.el.querySelector(':scope > .titlebar').getBoundingClientRect());
   const index = titles.findIndex(rect => point.y < rect.top + rect.height / 2);
@@ -13209,19 +13305,27 @@ function matrixDropDestination(element, point, dragged) {
   };
 }
 
-function dropDestination(event, dragged, matrixMove = drag?.matrixMove) {
+function dropDestination(event, dragged, matrixMove = drag?.matrixMove, sources = null) {
   const point = { x: event.clientX, y: event.clientY };
-  const allowed = node => node && node !== dragged && !isDescendant(dragged, node);
-  const currentBody = dragged._inBody ? dragged.el.parentElement?.parentElement : null;
+  const moving = sources || [dragged];
+  const moved = new Set(moving);
+  const allowed = node => {
+    if (!node) return false;
+    for (let ancestor = node; ancestor; ancestor = ancestor.parent) {
+      if (moved.has(ancestor)) return false;
+    }
+    return true;
+  };
+  const currentBody = !sources && dragged._inBody ? dragged.el.parentElement?.parentElement : null;
   const targets = document.elementsFromPoint(point.x, point.y);
   if (matrixMove) {
     const lane = targets.find(element => element.hasAttribute('data-matrix-column'));
-    const destination = lane && matrixDropDestination(lane, point, dragged);
+    const destination = lane && matrixDropDestination(lane, point, dragged, moving);
     if (destination) return destination;
   }
   for (const element of targets) {
     if (element.hasAttribute('data-matrix-column')) {
-      const destination = matrixDropDestination(element, point, dragged);
+      const destination = matrixDropDestination(element, point, dragged, moving);
       if (destination) return destination;
     }
     const crumb = element.closest('#breadcrumbBar button[data-node-id]');
@@ -13232,7 +13336,10 @@ function dropDestination(event, dragged, matrixMove = drag?.matrixMove) {
     const item = element.closest('.node');
     if (!item) continue;
     const parent = nodes.find(n => n.el === item);
-    if (!allowed(parent)) continue;
+    if (!allowed(parent)) {
+      if (sources && parent) return null;
+      continue;
+    }
     const body = element.closest('.body');
     if (body?.parentElement === item) {
       if (body === currentBody) return { type: 'reposition' };
@@ -13241,7 +13348,7 @@ function dropDestination(event, dragged, matrixMove = drag?.matrixMove) {
     const title = element.closest('.titlebar, .compact-note');
     if (title?.parentElement === item) return { type: 'title', parent, point, element: title };
   }
-  const gap = siblingDropZone(event, dragged);
+  const gap = siblingDropZone(event, moved, allowed);
   return gap ? { ...gap, type: 'gap', point } : null;
 }
 
@@ -13393,6 +13500,66 @@ function queryShadowOwner(node) {
   let parent = node.parent;
   while (parent?._isShadow) parent = parent.parent;
   return parent?.query && parent.shadowView ? parent : null;
+}
+
+function canDropSelectedNodes(sources, target) {
+  const parent = target?.parent;
+  return !!parent && nodes.includes(parent) && !isReadingNote(parent) && !queryShadowOwner(parent)
+    && sources.every(node => nodes.includes(node) && canReparentSelectedNode(node) && !dependencyReaches(node, parent)
+      && !(node._isShadow && parent.query && parent.shadowView));
+}
+
+function moveSelectedNodes(sources, target) {
+  const moving = new Set(sources);
+  const { parent } = target;
+  const before = sources.map(dropNodePlacement);
+  const insertAt = parent.children.slice(0, target.insertAt ?? parent.children.length)
+    .filter(node => !moving.has(node)).length;
+  const body = target.type === 'body' ? target.element : null;
+  const layer = body && (body.querySelector(':scope > .body-canvas') || body);
+  const zoom = layer ? inkHostScale(layer, layer.getBoundingClientRect())[1] : 1;
+  let offset = 0;
+  const after = sources.map((node, index) => {
+    const location = placementForDrop(node, target);
+    location.insertAt = insertAt + index;
+    location.y += offset;
+    if (location.attachmentAnchor && offset) {
+      location.attachmentAnchor = attachmentAnchorAt(parent, {
+        x: target.point.x, y: target.point.y + offset * zoom
+      }, location.attachmentAnchor);
+    }
+    offset += nodeH(node) + 12;
+    return location;
+  });
+
+  function apply(from, to) {
+    if (sources.some((node, i) => !nodes.includes(node) || node.parent !== from[i].parent
+        || !canReparentSelectedNode(node) || (to[i].parent &&
+          (!nodes.includes(to[i].parent) || isReadingNote(to[i].parent) || dependencyReaches(node, to[i].parent))))) {
+      announceNoteAction('The group move could not be applied because a branch or destination changed.');
+      return false;
+    }
+    const affected = new Set([nodes[0]]);
+    for (const { parent } of from) if (parent) affected.add(parent);
+    // Remove the entire moving block first so all insertion indexes refer to
+    // the same sibling list, including when moves stay under one parent.
+    for (const parent of new Set(sources.map(node => node.parent))) {
+      if (parent) parent.children = parent.children.filter(node => !moving.has(node));
+    }
+    const placements = to.map((location, index) => ({ location, node: sources[index] }));
+    placements.sort((a, b) => (a.location.insertAt ?? -1) - (b.location.insertAt ?? -1));
+    for (const { location, node } of placements) {
+      attachDroppedNode(node, location, { keepFolded: true });
+      affected.add(node);
+    }
+    layoutAffectedBranches([...affected], true);
+    refreshNodeSelection(parent);
+    queueJmmLayoutSave();
+    MindMap.saveLibraryEdit?.();
+    return true;
+  }
+
+  if (apply(before, after)) pushHistory({ undo: () => apply(after, before), redo: () => apply(before, after) });
 }
 
 function applyDropAction(action, source, target) {
@@ -25725,7 +25892,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 15;
-  const MINDNOTE_VERSION = '1.0.172';
+  const MINDNOTE_VERSION = '1.0.173';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
