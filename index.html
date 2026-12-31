@@ -3210,19 +3210,19 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node.shadow .body.open { border-style: dotted; }
   .node.shadow.board .titlebar { border-style: dashed; }
   .node.rolled .titlebar { width: 100%; box-sizing: border-box; }
-  .node.rolled .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: clip; }
   .title {
     flex: 1;
     min-width: 0;
     font-size: 15px;
     line-height: 1.3;
-    white-space: normal;
+    white-space: nowrap;
     overflow: hidden;
-    word-wrap: break-word;
-    overflow-wrap: break-word;
+    text-overflow: ellipsis;
   }
   .title p { margin: 0; display: block; }
-  .title { white-space: normal; word-wrap: break-word; overflow-wrap: break-word; }
+  .title > :is(p, div, h1, h2, h3, h4, h5, h6, pre, blockquote) {
+    white-space: inherit; overflow: hidden; text-overflow: ellipsis;
+  }
   .title .variable-choice {
     width: 100%;
     min-height: 28px;
@@ -3707,7 +3707,8 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node.selected.shape-underline:not(.title-hidden, .maximized) > .titlebar { background: var(--pill-background-color, #1976d217); }
   .node.editing > .body, .body.open { overflow: hidden; }
   .node.editing > .body > .body-content { min-height: 0; height: 100%; overflow: auto; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; }
-  .node.editing > .titlebar > .title > .ProseMirror,
+  .node.editing > .titlebar > .title > .ProseMirror { min-height: 0; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
+  .node.editing > .titlebar > .title > .ProseMirror pre { white-space: inherit; }
   .node.editing > .body > .body-content > .ProseMirror { min-height: 0; overflow: visible; touch-action: pan-x pan-y; white-space: pre-wrap; word-wrap: break-word; }
   .node.maximized { margin: 0 !important; box-shadow: none; position: relative !important; transform: none !important; transition: none !important; left: auto !important; top: auto !important; width: 100% !important; height: 100% !important; z-index: auto; background: #fff; pointer-events: auto; box-sizing: border-box; flex: 1; display: flex !important; flex-direction: column; }
   .node.maximized[hidden] { display: none !important; }
@@ -5196,6 +5197,7 @@ window.TiptapBundle = {
       this._formulaOwner = opts.formulaOwner;
       this._originalTitleFormula = opts.originalTitleFormula;
       this._isFormulaBody = opts.trailingLine || opts.editable === false;
+      this._singleLine = opts.singleLine;
       this.element.innerHTML = '<div class="ProseMirror"></div>';
       this.pm = this.element.querySelector('.ProseMirror');
       this.pm.contentEditable = opts.editable === false ? 'false' : 'true';
@@ -5212,6 +5214,8 @@ window.TiptapBundle = {
       
       this.pm.addEventListener('beforeinput', (e) => this._onBeforeInput(e), true);
       this.pm.addEventListener('input', event => {
+        if (this._singleLine && isEditorLineBreak(event) &&
+            handleNodeCreationShortcut(event, this._formulaOwner, { titleEditor: true, key: 'Enter' })) return;
         this._finishSelectedFontSize();
         this._onInput(!event.isComposing);
         // Some mobile keyboards deliver the separator in a non-cancelable input.
@@ -5221,7 +5225,16 @@ window.TiptapBundle = {
       });
       this.pm.addEventListener('keydown', (e) => this._onKeyDown(e), true); // capture phase
       for (const type of ['cut', 'copy', 'paste']) {
-        this.pm.addEventListener(type, event => this._onFormulaClipboard(event));
+        this.pm.addEventListener(type, event => {
+          this._onFormulaClipboard(event);
+          if (!this._singleLine || type !== 'paste' || event.defaultPrevented || !event.clipboardData) return;
+          const html = event.clipboardData.getData('text/html');
+          const text = event.clipboardData.getData('text/plain');
+          if (!html && !text) return;
+          event.preventDefault();
+          if (html) this.runCommand('insertHTML', MindMap.sanitizePillTitle(html));
+          else this.runCommand('insertText', text);
+        });
       }
       this.pm.addEventListener('compositionend', () => {
         this._updateTypingFormula(true);
@@ -5359,11 +5372,19 @@ window.TiptapBundle = {
     
     _onBeforeInput(e) {
       if (e.inputType?.startsWith('delete')) this._stripDeletedFormulaStyle(e);
-      const lineBreak = e.inputType === 'insertParagraph' || e.inputType === 'insertLineBreak'
-        || (e.inputType === 'insertText' && (e.data === '\n' || e.data === '\r\n' || e.data === '\r'));
-      if (lineBreak) {
+      if (isEditorLineBreak(e)) {
+        if (this._singleLine) {
+          if (e.cancelable) handleNodeCreationShortcut(e, this._formulaOwner, { titleEditor: true, key: 'Enter' });
+          return;
+        }
         const command = e.inputType === 'insertLineBreak' ? 'insertLineBreak' : 'insertParagraph';
         if (e.cancelable) this._handleFormulaBreak(e, command);
+        return;
+      }
+      if (this._singleLine && e.cancelable && !e.isComposing && e.inputType === 'insertText' &&
+          e.data && /[\r\n\u2028\u2029]/.test(e.data)) {
+        e.preventDefault();
+        this.runCommand('insertText', e.data);
         return;
       }
       const space = /^[ \u00a0]$/.test(e.data || '');
@@ -5447,6 +5468,7 @@ window.TiptapBundle = {
           inserted = template.content.textContent;
         }
         if (!inserted) return;
+        if (this._singleLine) inserted = singleLinePillText(inserted);
       } else {
         clipboard.setData('text/plain', raw.slice(start, end));
         if (event.type === 'copy') return;
@@ -5699,7 +5721,7 @@ window.TiptapBundle = {
       const anchor = range?.commonAncestorContainer;
       const candidate = (anchor?.nodeType === Node.ELEMENT_NODE ? anchor : anchor?.parentElement)?.closest('td, th');
       const cell = this.pm.contains(candidate) ? candidate : null;
-      if (range && !range.collapsed && !cell) return;
+      if (range && !range.collapsed) return;
       if (cell === this._formulaCell) return;
       const previous = this._formulaCell;
       this._formulaCell = cell;
@@ -5744,7 +5766,7 @@ window.TiptapBundle = {
       return previous?.matches?.(selector) ? previous : null;
     }
     
-    _enterFormulaEdit(span) {
+    _enterFormulaEdit(span, offset) {
       const formula = span.dataset.formula;
       if (!formula) return;
       span.removeAttribute('contenteditable');
@@ -5755,14 +5777,15 @@ window.TiptapBundle = {
       this._typingFormula = { span };
       // Refresh completion for whatever token the caret is in
       requestAnimationFrame(() => this._updateTypingFormula());
-      // Place cursor at end of formula
-      window.getSelection().collapse(format.firstChild, formula.length);
+      window.getSelection().collapse(format.firstChild, Math.min(offset ?? formula.length, formula.length));
     }
     
     _onKeyDown(e) {
+      cancelAnimationFrame(this._formulaArrowFrame);
       if (e.target.closest('.table-editor-control')) return;
       // Handle autocomplete navigation
       if (this._formulaAssist.handleKey(e)) return;
+      if (this._singleLine && handleNodeCreationShortcut(e, this._formulaOwner, { titleEditor: true })) return;
       if (handleTableKeys(this, e)) {
         e.preventDefault();
         e.stopPropagation();
@@ -5772,6 +5795,11 @@ window.TiptapBundle = {
       // Keyboards without a keydown event use the same guard in beforeinput.
       if (e.key === 'Enter' && !e.isComposing &&
           this._handleFormulaBreak(e, e.shiftKey ? 'insertLineBreak' : 'insertParagraph')) return;
+
+      if (!e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && e.keyCode !== 229 &&
+          ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key) && !e.target.closest('.formula-choice')) {
+        this._followFormulaCaret(e.key);
+      }
       
       // Backspace immediately right of an evaluated value: enter formula edit first
       if (e.key === 'Backspace') {
@@ -5788,6 +5816,23 @@ window.TiptapBundle = {
       if ((e.key === 'Backspace' || e.key === 'Delete') && this._formulaAt(window.getSelection()?.anchorNode)) {
         requestAnimationFrame(() => this._updateTypingFormula());
       }
+    }
+
+    _followFormulaCaret(key) {
+      const before = this.selectionRange();
+      if (!before) return;
+      // Wait for the browser to finish moving or collapsing the selection.
+      this._formulaArrowFrame = requestAnimationFrame(() => {
+        if (!this.pm.isConnected || !this.pm.contains(document.activeElement)) return;
+        const caret = this.selectionRange();
+        if (!caret?.collapsed || (before.collapsed && before.startContainer === caret.startContainer &&
+            before.startOffset === caret.startOffset)) return;
+        const value = this._formulaAt(caret.startContainer, ':is(.formula-value, .formula-span)[data-formula]');
+        if (!value || value.querySelector('.formula-choice')) return;
+        const enteredFromOutside = before.collapsed && !value.contains(before.startContainer);
+        const offset = enteredFromOutside ? (key === 'ArrowRight' ? 0 : undefined) : this._formulaPrefix(value)?.length;
+        this._enterFormulaEdit(value, offset);
+      });
     }
     
     _formulaPrefix(span) {
@@ -5988,8 +6033,7 @@ window.TiptapBundle = {
         if (!formula) return;
         span.removeAttribute('contenteditable');
         
-        // Never reopen from selectionchange or input. Backspace and a confirmed
-        // inside tap are the only reopen paths.
+        // Selection changes alone do not reopen formulas.
         if (!(anchor && (span.contains(anchor) || span === anchorEl)) && span.className !== 'formula-value') {
           span.textContent = val;
           span.className = 'formula-value';
@@ -6036,6 +6080,8 @@ window.TiptapBundle = {
       if (['bold', 'italic', 'underline', 'fontName', 'foreColor'].includes(command)) {
         range = this.formulaFormattingRange(range);
       }
+      if (this._singleLine && command === 'insertText') value = singleLinePillText(value);
+      if (this._singleLine && command === 'insertHTML') value = singleLinePillHtml(value);
       if (!this.focusSelection(range)) return false;
       document.execCommand('styleWithCSS', false, true);
       return document.execCommand(command, false, value);
@@ -6155,6 +6201,7 @@ window.TiptapBundle = {
       return copy.innerHTML;
     }
     destroy() {
+      cancelAnimationFrame(this._formulaArrowFrame);
       this._formulaAssist?.clear();
       this._formulaErrors?.destroy();
       if (this._onSelectionChange) document.removeEventListener('selectionchange', this._onSelectionChange);
@@ -6479,12 +6526,12 @@ function updateTitleFont(node, title) {
 }
 
 const titleWidthMeasurements = new WeakMap();
-function measureTitleWidth(titleEl, text, maxWidth, fitWrapped) {
+function measureTitleWidth(titleEl, text, maxWidth) {
   const markup = text ?? titleEl.innerHTML;
   const style = titleEl.style.cssText + titleEl.classList.contains('matrix-column-title');
   const cached = titleWidthMeasurements.get(titleEl);
   if (cached?.markup === markup && cached.text === text && cached.style === style &&
-      cached.maxWidth === maxWidth && cached.fitWrapped === fitWrapped) return cached.width;
+      cached.maxWidth === maxWidth) return cached.width;
 
   const probe = titleEl.cloneNode(false);
   probe.style.position = 'absolute';
@@ -6493,33 +6540,11 @@ function measureTitleWidth(titleEl, text, maxWidth, fitWrapped) {
   if (text != null) probe.textContent = markup;
   else probe.innerHTML = markup;
   document.body.appendChild(probe);
-  const naturalWidth = probe.getBoundingClientRect().width;
-  let width = Math.min(Math.ceil(naturalWidth), maxWidth);
-  if (fitWrapped && naturalWidth > maxWidth) {
-    probe.style.width = `${maxWidth}px`;
-    const wrappedHeight = probe.offsetHeight;
-    const textNodes = document.createTreeWalker(probe, NodeFilter.SHOW_TEXT);
-    const range = document.createRange();
-    let left = Infinity;
-    let right = -Infinity;
-    for (let node = textNodes.nextNode(); node; node = textNodes.nextNode()) {
-      range.selectNodeContents(node);
-      const rect = range.getBoundingClientRect();
-      if (!rect.width) continue;
-      left = Math.min(left, rect.left);
-      right = Math.max(right, rect.right);
-    }
-    // Block boxes fill the probe. Measure the rendered text so wrapped lines can fit more closely.
-    const compactWidth = Math.ceil(right - left);
-    if (compactWidth > 0 && compactWidth < maxWidth) {
-      probe.style.width = `${compactWidth}px`;
-      if (probe.offsetHeight === wrappedHeight && probe.scrollWidth <= compactWidth) width = compactWidth;
-    }
-  }
+  const width = Math.min(Math.ceil(probe.getBoundingClientRect().width), maxWidth);
   probe.remove();
   // An image can acquire its intrinsic width after this measurement.
   if (probe.querySelector('img')) titleWidthMeasurements.delete(titleEl);
-  else titleWidthMeasurements.set(titleEl, { markup, text, style, maxWidth, fitWrapped, width });
+  else titleWidthMeasurements.set(titleEl, { markup, text, style, maxWidth, width });
   return width;
 }
 
@@ -6535,18 +6560,19 @@ function calcPillWidth(n, titleEl, { draft = false } = {}) {
   if ((n.choiceOptionsFormula || titleEl.querySelector(':scope > .formula-choice')) && !editing) {
     return Math.max(MIN_PILL, 144 + chrome);
   }
-  // A checkbox changes the frame's width without changing the title's wrapping limit.
+  // The checkbox adds width to the frame while the title keeps its own width limit.
   const maxWidth = Math.min(MAX_TITLE_LINE_WIDTH, MAX_PILL - chrome);
-  const width = measureTitleWidth(titleEl, formulaText, maxWidth, !editing);
+  const width = measureTitleWidth(titleEl, formulaText, maxWidth);
   return Math.max(MIN_PILL, width + chrome);
 }
 
 function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
+  const titleHtml = singleLinePillHtml(text);
   const n = {
     id,
-    text: text,
-    html: text,
-    titleHtml: text,
+    text: titleHtml === text ? text : noteText(titleHtml),
+    html: titleHtml,
+    titleHtml,
     bodyHtml: '',
     rolledUp: true,
     x: x, y: y,
@@ -8206,6 +8232,61 @@ function noteText(html) {
   const template = document.createElement('template');
   template.innerHTML = html;
   return template.content.textContent;
+}
+
+function singleLinePillText(text) {
+  return String(text ?? '').replace(/[ \t]*(?:\r\n|[\r\n\u2028\u2029])+[ \t]*/g, ' ');
+}
+
+function singleLinePillHtml(html) {
+  if (!html || !/[<&\r\n\u2028\u2029]/.test(html)) return html;
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const { content } = template;
+  const blocks = [...content.querySelectorAll('p, div, h1, h2, h3, h4, h5, h6, blockquote, pre, ol, ul, li, table, tbody, thead, tfoot, tr, td, th')];
+  const singleBlock = blocks.length === 1 && [...content.childNodes].every(node =>
+    node === blocks[0] || node.matches?.('svg.title-ink') ||
+    (node.nodeType === Node.TEXT_NODE && !node.data.trim()));
+  if (!singleBlock) {
+    for (const block of blocks.reverse()) {
+      const inline = document.createElement('span');
+      for (const { name, value } of block.attributes) inline.setAttribute(name, value);
+      inline.append(...block.childNodes);
+      block.replaceWith(document.createElement('br'), inline, document.createElement('br'));
+    }
+  }
+  const walker = document.createTreeWalker(content, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  const items = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.matches?.('br, hr, img') || (node.nodeType === Node.TEXT_NODE && !node.parentElement?.closest('svg'))) {
+      items.push(node);
+    }
+  }
+  let separator = null;
+  let endsWithSpace = true;
+  for (const item of items) {
+    if (item.matches?.('br, hr')) {
+      if (separator) item.remove();
+      else separator = item;
+      continue;
+    }
+    const text = item.nodeType === Node.TEXT_NODE ? singleLinePillText(item.data) : '\ufffc';
+    if (!text) continue;
+    if (item.nodeType === Node.TEXT_NODE && item.data !== text) item.data = text;
+    if (separator) {
+      if (endsWithSpace || /^\s/.test(text)) separator.remove();
+      else separator.replaceWith(' ');
+      separator = null;
+    }
+    endsWithSpace = /\s$/.test(text);
+  }
+  separator?.remove();
+  return template.innerHTML;
+}
+
+function isEditorLineBreak(event) {
+  return event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak' ||
+    (event.inputType === 'insertText' && /^(?:\r\n|[\r\n\u2028\u2029])$/.test(event.data || ''));
 }
 function hasOwn(record, key) {
   return Object.prototype.hasOwnProperty.call(record, key);
@@ -11795,9 +11876,30 @@ function finishDropLayout(node, { reflow = true, selectMoved = true } = {}) {
   queueJmmLayoutSave();
 }
 
+function queryShadowOwner(node) {
+  if (!node._isShadow) return null;
+  let parent = node.parent;
+  while (parent?._isShadow) parent = parent.parent;
+  return parent?.query && parent.shadowView ? parent : null;
+}
+
 function applyDropAction(action, source, target) {
   if (!nodes.includes(source) || !nodes.includes(target.parent)
       || isReadingNote(target.parent) || dependencyReaches(source, target.parent)) return;
+  const query = action === 'move' && queryShadowOwner(source);
+  if (query && query === queryShadowOwner(target.parent) && target.type !== 'body') {
+    const parent = target.parent._source;
+    const next = target.insertAt == null ? null :
+      target.parent.children.slice(target.insertAt).find(child => child._source?.parent === parent)?._source;
+    const from = target.parent.el.getBoundingClientRect();
+    const to = parent.el.getBoundingClientRect();
+    const moved = applyDropAction(action, source._source, {
+      ...target, parent, insertAt: next ? parent.children.indexOf(next) : undefined,
+      point: { x: to.left + (target.point.x < from.left + from.width / 2 ? 0 : to.width), y: target.point.y }
+    });
+    if (moved && hasNodeBox(source)) select(source);
+    return moved ? source : undefined;
+  }
   const original = dropNodePlacement(source);
   const originalOrder = action === 'move' && source.parent && !source._inBody && !source._isShadow &&
     target.type !== 'body' && !target.parent._inBody && !target.parent._isShadow
@@ -12276,7 +12378,8 @@ function layoutHierarchical(root, { savedGeometry, reflow = true, reflowSavedLay
     const isNestedLayout = !!(root._inBody || root.isNestedMapRoot);
     const anchorStart = anchor ? { x: anchor.x, y: anchor.y } : null;
     const formulaRoots = evaluateFormulas().map(layoutRootFor);
-    updateQueryNodes();
+    const changedShadowBranches = savedGeometry ? new Set() : undefined;
+    updateQueryNodes({ changedShadowBranches });
     // Task badges and controls can change pill dimensions. Render them before
     // measuring the new tree, including when a Drive update rebuilds its nodes.
     applyDepthColors();
@@ -12297,11 +12400,11 @@ function layoutHierarchical(root, { savedGeometry, reflow = true, reflowSavedLay
       }
     }
     if (savedGeometry) restoreMapGeometry(root, savedGeometry);
-    if (savedGeometry && reflowSavedLayout) {
-      layoutNodeGeometry(root, isNestedLayout);
-      for (const nested of nodes.filter(node => node.isNestedMapRoot && node._inBody && node.el.isConnected)) {
-        layoutNodeGeometry(nested, true);
-      }
+    if (savedGeometry) {
+      const rebuilt = reflowSavedLayout
+        ? [root, ...nodes.filter(node => node.isNestedMapRoot && node._inBody && node.el.isConnected)]
+        : new Set([...changedShadowBranches].map(layoutRootFor));
+      for (const branch of rebuilt) layoutNodeGeometry(branch, !!(branch._inBody || branch.isNestedMapRoot));
     }
     if (anchorStart) {
       const dx = anchorStart.x - anchor.x;
@@ -12878,13 +12981,14 @@ function openTiptapEditor(n, field, draft = null) {
   const startHtml = draft?.html ?? (field === 'body'
     ? (n.query ? `<p>${escapeHtml(n.query)}</p>` : (n.bodyHtml || ''))
     : (n.titleHtml || n.html || n.text || ''));
-  const content = draft ? startHtml
+  const content = field === 'title' ? singleLinePillHtml(cleanHtml(startHtml)) : draft ? startHtml
     : window._tableFallback ? tableToFallback(cleanHtml(startHtml)) : seedEmptyCells(cleanHtml(startHtml));
   try {
     tiptapEditor = new T.Editor({
       element: host,
       formulaOwner: n,
       originalTitleFormula: isFormula || undefined,
+      singleLine: field === 'title',
       extensions: exts,
       content: content,
       trailingLine: field === 'body',
@@ -12917,7 +13021,7 @@ function openTiptapEditor(n, field, draft = null) {
               setNodePos(editingNode);
             }
           }
-          // Height follows content (multi-line and annotations)
+          // Formatting and annotations can change the height of a single-line title.
           if (host) {
             const bar = host.closest('.titlebar');
             if (bar) {
@@ -14186,7 +14290,9 @@ function closeTiptapEditor({ reflow = true, keepFullScreen = false } = {}) {
   const field = editingField;
   const host = field === 'body' ? node.el.querySelector('.body-content') : node.el.querySelector('.title');
   const titlebar = field === 'title' ? host.closest('.titlebar') : null;
-  let html = cleanHtml(normalizeFormulaHtml(tiptapEditor.getHTML(), node)) || '';
+  const draftHtml = tiptapEditor.getHTML();
+  const sourceHtml = field === 'title' ? singleLinePillHtml(draftHtml) : draftHtml;
+  let html = cleanHtml(normalizeFormulaHtml(sourceHtml, node)) || '';
   if (inkOverlay && html.includes('-ink')) {
     const markup = document.createElement('template');
     markup.innerHTML = html;
@@ -14196,7 +14302,8 @@ function closeTiptapEditor({ reflow = true, keepFullScreen = false } = {}) {
   }
   html = html.replace(/<p>(\s|&nbsp;|<br\s*\/?>)*<\/p>/gi, '');
   if (field === 'body') html = stampTableSizes(html, host);
-  const text = tiptapEditor.getText() || '';
+  else html = singleLinePillHtml(html);
+  const text = field === 'title' ? noteText(sourceHtml) : tiptapEditor.getText() || '';
   const prev = {
     titleHtml: node.titleHtml, bodyHtml: node.bodyHtml, html: node.html, text: node.text,
     tableSchema: node.tableSchema, tableRows: node.tableRows, titlePlaceholder: titleOwner.titlePlaceholder
@@ -22884,7 +22991,7 @@ function renderQueryResults(host, matches) {
   host.scrollTop = scrollTop;
 }
 
-function updateQueryNodes({ reflow = true, changedTitles } = {}) {
+function updateQueryNodes({ reflow = true, changedTitles, changedShadowBranches } = {}) {
   let nodesById;
   let linksChanged = false;
   nodes.forEach(n => {
@@ -22906,11 +23013,11 @@ function updateQueryNodes({ reflow = true, changedTitles } = {}) {
     const matches = matchedIds.map(id => nodesById.get(id)).filter(Boolean);
     const matchIds = matchedIds.join(',');
     const needsBody = canRender && !hasResults;
-    if (n._lastMatchIds === matchIds) {
-      if (n.shadowView) {
-        const existingShadows = (n.children || []).filter(c => c._isShadow).length;
-        if (existingShadows === matches.length) return;
-      } else if (!needsBody) {
+    const shadowTreeChanged = n.shadowView && syncShadowNodes(n, matches);
+    if (shadowTreeChanged) changedShadowBranches?.add(n);
+    if (n._lastMatchIds === matchIds && !shadowTreeChanged) {
+      if (n.shadowView) return;
+      if (!needsBody) {
         const hasShadows = (n.children || []).some(c => c._isShadow);
         if (!hasShadows) {
           if (canRender && matches.some(match => changedTitles?.has(match))) renderQueryResults(host, matches);
@@ -22920,8 +23027,9 @@ function updateQueryNodes({ reflow = true, changedTitles } = {}) {
     }
     n._lastMatchIds = matchIds;
     if (n.shadowView) {
-      syncShadowNodes(n, matches);
-      if (reflow && !layoutInProgress && initComplete) requestAnimationFrame(() => { if (nodes[0]) layoutHierarchical(nodes[0]); });
+      if (shadowTreeChanged && reflow && !layoutInProgress && initComplete) {
+        requestAnimationFrame(() => { if (nodes[0]) layoutAffectedBranches([n]); });
+      }
     } else {
       clearShadowNodes(n);
       if (canRender) renderQueryResults(host, matches);
@@ -22942,23 +23050,82 @@ function updateQueryNodes({ reflow = true, changedTitles } = {}) {
   return linksChanged;
 }
 function syncShadowNodes(queryNode, matches) {
-  const existing = (queryNode.children || []).filter(c => c._isShadow);
-  const existingIds = new Set(existing.map(c => c._sourceId));
-  const matchIds = new Set(matches.map(m => m.id));
-  const removed = existing.filter(sh => !matchIds.has(sh._sourceId));
-  removed.forEach(sh => {
-    const idx = queryNode.children.indexOf(sh);
-    if (idx >= 0) queryNode.children.splice(idx, 1);
-    const ni = nodes.indexOf(sh);
-    if (ni >= 0) nodes.splice(ni, 1);
-    if (sh.el) sh.el.remove();
-  });
-  if (removed.length) refreshNodeSelection(queryNode);
-  matches.forEach(src => {
-    if (!existingIds.has(src.id)) {
-      createShadowNode(src, queryNode);
+  const sources = matches.filter(source => !source._isShadow);
+  const matched = new Set(sources);
+  const roots = sources.filter(source => {
+    for (let parent = source.parent; parent; parent = parent.parent) {
+      if (parent._isShadow) break;
+      if (matched.has(parent)) return false;
     }
+    return true;
   });
+  const existing = new Map();
+  const unused = new Set();
+  function indexShadows(parent) {
+    for (const child of parent.children) {
+      if (!child._isShadow) continue;
+      if (!existing.has(child._sourceId)) existing.set(child._sourceId, []);
+      existing.get(child._sourceId).push(child);
+      unused.add(child);
+      indexShadows(child);
+    }
+  }
+  indexShadows(queryNode);
+  let changed = false;
+  const orders = new Map();
+  function project(parent, children) {
+    const order = children.map(source => {
+      const candidates = existing.get(source.id) || [];
+      let shadow = candidates.find(child => child.parent === parent) || candidates[0];
+      if (!shadow) {
+        shadow = createShadowNode(source, parent, false, { includeChildren: false });
+        changed = true;
+      } else {
+        unused.delete(shadow);
+        shadow._source = source;
+        const nestedRoot = !!(source._inBody && source.isNestedMapRoot && source.parent === parent._source);
+        const inBody = !!parent._inBody || nestedRoot;
+        if (shadow.parent !== parent || !!shadow.isNestedMapRoot !== nestedRoot || !!shadow._inBody !== inBody) {
+          attachDroppedNode(shadow, {
+            parent, inBody, nestedRoot,
+            x: nestedRoot ? source.x : shadow.x, y: nestedRoot ? source.y : shadow.y,
+            side: parent.side, attachmentAnchor: source.parent === parent._source && source.attachmentAnchor
+              ? { ...source.attachmentAnchor } : undefined
+          }, { keepFolded: true });
+          changed = true;
+        }
+      }
+      project(shadow, source.children.filter(child => !child._isShadow));
+      return shadow;
+    });
+    orders.set(parent, order);
+  }
+  project(queryNode, roots);
+  for (const shadow of unused) {
+    // Preserve any ordinary notes placed in a projection before it was refreshed.
+    for (const child of shadow.children.slice()) {
+      if (child._isShadow) continue;
+      let parent = shadow.parent;
+      while (unused.has(parent)) parent = parent.parent;
+      attachDroppedNode(child, { ...dropNodePlacement(child), parent, insertAt: undefined,
+        inBody: !!parent._inBody, nestedRoot: false, attachmentAnchor: undefined }, { keepFolded: true });
+    }
+    shadow.boardHandle?.remove();
+    shadow.layer?.remove();
+  }
+  for (const shadow of unused) {
+    if (!unused.has(shadow.parent)) removeNode(shadow, { refreshQueries: false });
+    changed = true;
+  }
+  for (const [parent, order] of orders) {
+    const projected = parent.children.filter(child => child._isShadow);
+    if (projected.length === order.length && projected.every((child, index) => child === order[index])) continue;
+    let index = 0;
+    parent.children = parent.children.map(child => child._isShadow ? order[index++] : child);
+    changed = true;
+  }
+  if (changed) refreshNodeSelection(queryNode);
+  return changed;
 }
 function clearShadowNodes(queryNode) {
   function removeShadowTree(n) {
@@ -22973,7 +23140,7 @@ function clearShadowNodes(queryNode) {
   shadows.forEach(removeShadowTree);
   if (shadows.length) refreshNodeSelection(queryNode);
 }
-function createShadowNode(source, parent, attachmentOverlay = false) {
+function createShadowNode(source, parent, attachmentOverlay = false, { includeChildren = true } = {}) {
   if (source._isShadow || source === parent) return null;
   const sh = createNode(source.titleHtml || escapeHtml(source.text), parent.x - 200, parent.y + 40, parent);
   sh._isShadow = true;
@@ -23057,11 +23224,11 @@ function createShadowNode(source, parent, attachmentOverlay = false) {
   if (sh.updatePillWidth) sh.updatePillWidth();
   if (sh.updateFoldBtn) sh.updateFoldBtn();
   fadeIn(sh);
-  (source.children || []).forEach(srcChild => {
-    if (srcChild._isShadow) return;
-    const child = createShadowNode(srcChild, sh, attachmentOverlay);
-    child.side = sh.side;
-  });
+  if (includeChildren) {
+    for (const child of source.children) {
+      if (!child._isShadow) createShadowNode(child, sh, attachmentOverlay);
+    }
+  }
   if (attachmentOverlay && !source.rolledUp) sh.setRolled(false, { animate: false });
   if (attachmentOverlay) setNodePos(sh);
   return sh;
@@ -24020,7 +24187,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.164';
+  const MINDNOTE_VERSION = '1.0.165';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -29266,9 +29433,11 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   };
 
 
+  MindMap.sanitizePillTitle = html => singleLinePillHtml(sanitizeNoteHtml(html));
+
   function sanitizeMapNode(raw) {
     if (!isMapRecord(raw)) throw new Error('Invalid node');
-    const titleHtml = sanitizeNoteHtml(mapString(raw.titleHtml) || mapString(raw.html) || mapString(raw.text));
+    const titleHtml = MindMap.sanitizePillTitle(mapString(raw.titleHtml) || mapString(raw.html) || mapString(raw.text));
     const node = {
       id: mapId(raw.id),
       parentId: raw.parent ?? raw.parentId ?? null,
@@ -33078,6 +33247,24 @@ function navSibling(n, delta) {
   if (next) selectAndPan(next);
 }
 
+function handleNodeCreationShortcut(event, node, { titleEditor = false, key = event.key } = {}) {
+  if (!node || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return false;
+  const child = key === 'Tab' && !event.shiftKey;
+  const sibling = key === 'Enter' && !!node.parent;
+  if (!child && !sibling && !(titleEditor && key === 'Enter')) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  if (titleEditor) {
+    const fullscreen = editorSaved?.node;
+    const keepFullScreen = fullscreen && ((!child && !sibling) ||
+      (node._inBody && isDescendant(fullscreen, node)));
+    closeTiptapEditor({ reflow: !child && !sibling, keepFullScreen: !!keepFullScreen });
+  }
+  if (child) addChildOfType('normal', node);
+  else if (sibling) addSiblingOfType('normal', node, null, { before: !!event.shiftKey });
+  return true;
+}
+
 document.addEventListener('keydown', (e) => {
   if (document.getElementById('mapLibrary').open) return;
   if (e.target.closest?.('#mapTaskbar')) return;
@@ -33121,18 +33308,7 @@ document.addEventListener('keydown', (e) => {
 
   if (!n) return;
 
-  // Tab: insert child
-  if (e.key === 'Tab' && !ctrl && !shift) {
-    e.preventDefault();
-    addChildOfType('normal');
-    return;
-  }
-  // Enter: add sibling after, or before with Shift.
-  if (e.key === 'Enter' && !ctrl && !e.altKey && (!shift || n.parent)) {
-    e.preventDefault();
-    addSiblingOfType('normal', n, null, { before: shift });
-    return;
-  }
+  if (handleNodeCreationShortcut(e, n)) return;
   // Shift+Up/Down: reorder
   if (shift && !ctrl && e.key === 'ArrowUp') { e.preventDefault(); moveSibling(n, -1); return; }
   if (shift && !ctrl && e.key === 'ArrowDown') { e.preventDefault(); moveSibling(n, +1); return; }
