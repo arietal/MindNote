@@ -9534,15 +9534,16 @@ function renderMapTaskbar() {
       mapTaskbar.append(button);
     }
     button.onclick = event => {
+      const minimize = !root.minimized && mainMapRoot(selected) === root;
       if (editingNode || bodyAnnotationNode) closeTiptapEditor({ reflow: false });
       if (pointerAnnotation) setPointerAnnotation(null);
-      selectAndPan(root);
+      if (minimize) setMapMinimized(root, true);
+      else selectAndPan(root);
       if (event.detail) button.blur();
     };
     button.dataset.state = status.toLowerCase();
     button.firstElementChild.textContent = title;
     button.lastElementChild.textContent = status;
-    button.title = (root.minimized ? 'Restore ' : 'Go to ') + title;
     button.setAttribute('aria-label', `${title}, ${button.dataset.state}`);
     buttons.delete(root.id);
   }
@@ -9554,7 +9555,11 @@ function updateMapTaskbarSelection() {
   if (mapTaskbar.hidden) return;
   const root = mainMapRoot(selected);
   for (const button of mapTaskbar.children) {
-    if (root?.id === Number(button.dataset.rootId) && !root.minimized) button.setAttribute('aria-current', 'true');
+    const minimized = button.dataset.state === 'minimized';
+    const current = !minimized && root?.id === Number(button.dataset.rootId);
+    const action = minimized ? 'Restore' : current ? 'Minimize' : 'Go to';
+    button.title = `${action} ${button.firstElementChild.textContent}`;
+    if (current) button.setAttribute('aria-current', 'true');
     else button.removeAttribute('aria-current');
   }
 }
@@ -23696,7 +23701,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.146';
+  const MINDNOTE_VERSION = '1.0.147';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
