@@ -23929,7 +23929,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.158';
+  const MINDNOTE_VERSION = '1.0.159';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -30777,6 +30777,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   async function pollDrivePresence(context) {
     const device = presenceDevice();
     await publishDrivePresence(context, device);
+    const current = presenceContext();
+    if (!current || current.map !== context.map || current.account !== context.account) return;
     const cutoff = new Date(Date.now() - presenceLifetime).toISOString();
     const files = await driveList(presenceProperty('presenceMap', context.map) +
       ' and modifiedTime > ' + driveQuote(cutoff), presenceRequest);
@@ -30796,17 +30798,37 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     presenceSnapshot = { ...context, peers: [...peers.values()].sort((a, b) => a.name.localeCompare(b.name)) };
   }
 
+  async function withdrawDrivePresence(publisher) {
+    try {
+      publisher.file = await driveJson(driveFilePath(publisher.file), 'PATCH', {
+        appProperties: { presenceMap: null, presenceNode: null, presenceState: null }
+      }, presenceRequest);
+    } catch (error) {
+      if (error.status !== 404) throw error;
+      publisher.file = null;
+    }
+    publisher.focus = '';
+    publisher.state = '';
+  }
+
   function scheduleDrivePresence() {
     const context = presenceContext();
     showDrivePresence(context);
-    if (!context || driveConnecting || presenceBusy || Date.now() < presenceRetryAt) return;
+    const publisher = presencePublisher;
+    const leaving = libraryDialog.open && !document.hidden && navigator.onLine &&
+      (driveNative || document.hasFocus()) && publisher?.file && publisher.focus &&
+      publisher.account === driveAccount?.user.permissionId;
+    if ((!context && !leaving) || driveConnecting || presenceBusy || Date.now() < presenceRetryAt) return;
     presenceBusy = true;
-    pollDrivePresence(context).catch(error => {
+    const request = leaving ? withdrawDrivePresence(publisher) : pollDrivePresence(context);
+    request.catch(error => {
       handleDriveSessionError(error);
       presenceRetryAt = Date.now() + presenceHeartbeat;
     }).finally(() => {
       presenceBusy = false;
       showDrivePresence(presenceContext());
+      // Navigation may have happened while the previous Drive request was in flight.
+      if ((context && libraryDialog.open) || (leaving && presenceContext())) scheduleDrivePresence();
     });
   }
 
@@ -31580,6 +31602,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleDriveSync(); });
   setInterval(scheduleDriveSync, 5000);
   document.addEventListener('visibilitychange', scheduleDrivePresence);
+  libraryDialog.addEventListener('close', scheduleDrivePresence);
   setInterval(scheduleDrivePresence, 5000);
 
   function mapLibraryThumbnail() {
@@ -31974,7 +31997,10 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     libraryForm.hidden = true;
     libraryHistory.hidden = true;
     libraryHistory.replaceChildren();
-    if (!libraryDialog.open) libraryDialog.showModal();
+    if (!libraryDialog.open) {
+      libraryDialog.showModal();
+      scheduleDrivePresence();
+    }
     runLibraryTask(refreshLibrary);
   }
   document.getElementById('mapLibraryClose').onclick = () => libraryDialog.close();
