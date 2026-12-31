@@ -3088,12 +3088,19 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #mapTaskbar[hidden], body:has(#maxOverlay.open) #mapTaskbar, [data-map-minimized] { display: none !important; }
   #mapTaskbar:not([hidden]) ~ #canvas { bottom: var(--map-taskbar-height); }
   #mapTaskbar > button {
-    flex: 0 0 auto; max-width: min(220px, 65vw); height: 34px; padding: 0 12px;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto;
+    max-width: min(250px, 72vw); height: 34px; padding: 0 8px 0 12px;
     border: 1px solid #9aafc2; border-radius: 6px; background: #fff; color: #233952;
     font: 600 13px system-ui, sans-serif; cursor: pointer;
   }
-  #mapTaskbar > button:hover, #mapTaskbar > button:focus-visible { background: #dceeff; border-color: #327ab1; }
+  .map-taskbar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .map-taskbar-status {
+    flex: none; border-radius: 5px; padding: 2px 5px; font-size: 11px; background: #e4f1fc; color: #1e5381;
+  }
+  #mapTaskbar > button[data-state="minimized"] { border-style: dashed; }
+  #mapTaskbar > button[data-state="minimized"] .map-taskbar-status { background: #e9edf2; color: #435367; }
+  #mapTaskbar > button:is(:hover, :focus-visible, [aria-current="true"]) { background: #dceeff; border-color: #327ab1; }
+  #mapTaskbar > button[aria-current="true"] { box-shadow: inset 0 -2px #327ab1; }
   #canvas.panning { cursor: grabbing; user-select: none; }
   #content { position: absolute; top: 0; left: 0; width: 4000px; height: 4000px; transform-origin: 0 0; will-change: transform; contain: layout style; backface-visibility: hidden; }
   #scrollSpacer { position: relative; pointer-events: none; }
@@ -4522,7 +4529,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   <button type="button" id="noteImageClipBottom" class="image-clip-grip" data-image-grip="bottom" aria-label="Clip bottom edge" title="Drag to clip or reveal the bottom edge"></button>
   <button type="button" id="noteImageHandle" data-image-grip="resize" aria-label="Resize image" title="Drag to resize the image"></button>
 </div>
-<nav id="mapTaskbar" aria-label="Minimized maps" hidden></nav>
+<nav id="mapTaskbar" aria-label="Canvas maps" hidden></nav>
 <div id="canvas">
   <div id="scrollSpacer"></div>
   <div id="content">
@@ -6201,6 +6208,7 @@ window.onerror = (msg, src, line, col, err) => {
 };
 window.addEventListener('unhandledrejection', (e) => dbg('REJECT ' + (e.reason && e.reason.message || e.reason)));
 const canvas = document.getElementById('canvas');
+const mapTaskbar = document.getElementById('mapTaskbar');
 const content = document.getElementById('content');
 document.getElementById('tbCanvasBg').onclick = (e) => showCanvasBackgroundPicker(e.currentTarget);
 const edgesSvg = document.getElementById('edges');
@@ -6228,6 +6236,7 @@ function syncMulti() {
     if (node !== active) delete node.el.dataset.focusPart;
   }
   selected = active;
+  updateMapTaskbarSelection();
   updateCloudSelection();
   applyDepthColors();
   updateNodeButtons();
@@ -7346,6 +7355,7 @@ function select(n, { cloud = null, part = null } = {}) {
     setFocus(prev, false);
   }
   selected = n;
+  updateMapTaskbarSelection();
   if (n) {
     n.el.dataset.focusPart = part || n.el.dataset.focusPart || (n.titleHidden && !n.rolledUp ? 'body' : 'title');
     setFocus(n, n.el.dataset.focusPart === 'body');
@@ -9488,8 +9498,6 @@ select = function(n, options) {
 function getRootNodes() {
   return nodes.filter(n => !n.parent);
 }
-const mapTaskbar = document.getElementById('mapTaskbar');
-
 function mainMapRoot(node) {
   const root = node && getMapRoot(node);
   return root?._inBody ? null : root;
@@ -9506,25 +9514,49 @@ function syncMapNodeVisibility(node) {
 }
 
 function renderMapTaskbar() {
-  const roots = getRootNodes().filter(root => !root._inBody && root.minimized);
-  mapTaskbar.hidden = !roots.length;
+  const roots = getRootNodes().filter(root => !root._inBody);
+  const shown = roots.length > 1 ? roots : roots.filter(root => root.minimized);
+  mapTaskbar.hidden = !shown.length;
   const buttons = new Map(Array.from(mapTaskbar.children, button => [Number(button.dataset.rootId), button]));
-  for (const root of roots) {
-    const title = noteText(root.titleHtml).replace(/\s+/g, ' ').trim() || 'Untitled map';
+  for (const root of shown) {
+    const title = noteText(root.titleHtml || '').replace(/\s+/g, ' ').trim() || 'Untitled map';
+    const status = root.minimized ? 'Minimized' : 'Open';
     let button = buttons.get(root.id);
     if (!button) {
       button = document.createElement('button');
       button.type = 'button';
       button.dataset.rootId = root.id;
+      const label = document.createElement('span');
+      label.className = 'map-taskbar-title';
+      const state = document.createElement('span');
+      state.className = 'map-taskbar-status';
+      button.append(label, state);
       mapTaskbar.append(button);
     }
-    button.onclick = () => selectAndPan(root);
-    button.textContent = title;
-    button.title = title;
-    button.setAttribute('aria-label', 'Restore ' + title);
+    button.onclick = event => {
+      if (editingNode || bodyAnnotationNode) closeTiptapEditor({ reflow: false });
+      if (pointerAnnotation) setPointerAnnotation(null);
+      selectAndPan(root);
+      if (event.detail) button.blur();
+    };
+    button.dataset.state = status.toLowerCase();
+    button.firstElementChild.textContent = title;
+    button.lastElementChild.textContent = status;
+    button.title = (root.minimized ? 'Restore ' : 'Go to ') + title;
+    button.setAttribute('aria-label', `${title}, ${button.dataset.state}`);
     buttons.delete(root.id);
   }
   for (const button of buttons.values()) button.remove();
+  updateMapTaskbarSelection();
+}
+
+function updateMapTaskbarSelection() {
+  if (mapTaskbar.hidden) return;
+  const root = mainMapRoot(selected);
+  for (const button of mapTaskbar.children) {
+    if (root?.id === Number(button.dataset.rootId) && !root.minimized) button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
+  }
 }
 
 mapTaskbar.addEventListener('wheel', event => {
@@ -14350,7 +14382,7 @@ document.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#editBar')) return;
   if (e.target.closest('#fontDlg, #linkDlg')) return;
   if (e.target.closest('#inkOverlay') || editorAnnotating) return;
-  if (e.target.closest('#mainBar, #breadcrumbBar, #tbMax, #tbDone')) return;
+  if (e.target.closest('#mainBar, #breadcrumbBar, #tbMax, #tbDone, #mapTaskbar')) return;
   if (e.target.closest('#btnAddChild, #btnAddSibling')) return;
   const page = e.target.closest('.pdf-page, .image-page');
   if (page && pausedAttachmentAnnotation?.owner.el.contains(page)) finishTiptapEditor();
@@ -17902,6 +17934,7 @@ function createFloatingAt(spot, type, attachment = null) {
   setNodePos(n);
   fadeIn(n);
   recordAdd(n, { shadows, selection: selectedView });
+  if (!n.parent) renderMapTaskbar();
   if (!body) sizeContent({ preserveView: true });
   if (body) drawBodyEdges();
   select(selectedView);
@@ -21570,6 +21603,7 @@ function removeNode(n, { refreshQueries = true } = {}) {
   subtree.forEach(x => { if (x.el) x.el.remove(); });
   nodes = nodes.filter(x => !ids.has(x.id));
   refreshNodeSelection(parent || nodes[0]);
+  if (!parent) renderMapTaskbar();
   if (refreshQueries) {
     nodes.forEach(q => { if (q.query) q._lastMatchIds = null; });
     if (typeof updateQueryNodes === 'function') updateQueryNodes();
@@ -23662,7 +23696,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.145';
+  const MINDNOTE_VERSION = '1.0.146';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
