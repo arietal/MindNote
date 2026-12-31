@@ -3125,6 +3125,17 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #edgeStyle button { min-height: 32px; padding-inline: 12px; }
   .node.selected { z-index: 5; --node-frame-color: #fff; }
   .node.selected > .titlebar { box-shadow: 0 0 0 4px #333, 0 2px 8px rgba(0,0,0,.4); }
+  .node.multi-selected > :is(.titlebar, .compact-note, .body.open) {
+    outline: 3px solid #2979dc; outline-offset: -2px;
+  }
+  .node.multi-selected > :is(.fold, .pill-resize), .node.multi-selected > .titlebar > :is(.rollup, .chk) { visibility:hidden; }
+  #nodeSelectionBar {
+    position:fixed; z-index:125; top:48px; right:10px; display:flex; gap:4px;
+    padding:4px; border:1px solid #9dbce2; border-radius:8px; background:#edf5ff; color:#173c65;
+    box-shadow:0 2px 8px #21385226;
+  }
+  #nodeSelectionBar[hidden] { display:none; }
+  #nodeSelectionBar button { min-height:32px; padding:3px 8px; font:inherit; color:inherit; background:#fff; border:1px solid #b5cde6; border-radius:5px; }
   .node.selected[data-focus-part="title"] > .titlebar { outline: 2px solid #1976d2; outline-offset: -4px; }
   .node-presence { position: absolute; z-index: 7; top: -11px; right: 12px; display: inline-flex; align-items: center;
     gap: 4px; min-width: 25px; min-height: 24px; padding: 0 6px; border: 1px solid #9cb6cf; border-radius: 14px;
@@ -3309,7 +3320,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #nodeSettings [role="tab"][aria-selected="true"] { border-bottom-color: #1c65a1; background: #eef6fd; color: #174c79; font-weight: 600; }
   #nodeSettings .properties-panels { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; overflow: hidden; }
   #nodeSettings [hidden] { display: none; }
-  #nodeSettings [role="tabpanel"] { grid-area: 1 / 1; padding: 14px 16px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  #nodeSettings :is([role="tabpanel"], .group-style-fields) { grid-area: 1 / 1; padding: 14px 16px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
   #nodeSettings [role="tabpanel"][hidden] { display: block; visibility: hidden; }
   :is(#nodeSettings, #matrixEntryForm) label { display: grid; gap: 5px; margin-bottom: 12px; font-size: 14px; }
   #nodeSettings label.property-check { display: flex; align-items: center; gap: 9px; min-height: 34px; margin-bottom: 2px; }
@@ -4615,6 +4626,10 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   <button type="button" id="noteImageHandle" data-image-grip="resize" aria-label="Resize image" title="Drag to resize the image"></button>
 </div>
 <nav id="mapTaskbar" aria-label="Canvas maps" hidden></nav>
+<div id="nodeSelectionBar" role="group" aria-label="Node selection" hidden>
+  <button type="button" id="nodeSelectionActions" title="Selection actions" aria-haspopup="menu"></button>
+  <button type="button" id="nodeSelectionDone" aria-label="Clear node selection">×</button>
+</div>
 <div id="canvas">
   <div id="scrollSpacer"></div>
   <div id="content">
@@ -6479,6 +6494,21 @@ const JMM_LAYOUT_KEYS = ['x', 'y', 'side', 'folded', 'rolledUp', 'boardW', 'boar
 const NOTE_DRAWING_TOOLS = ['pen', 'highlighter', 'eraser', 'select', 'lasso', 'brush-select', 'fill',
   'rect', 'circle', 'ellipse', 'triangle', 'diamond', 'line', 'arrow'];
 let multi = new Set();
+let selectingNodes = false;
+const nodeSelectionBar = document.getElementById('nodeSelectionBar');
+const nodeSelectionActions = document.getElementById('nodeSelectionActions');
+nodeSelectionActions.onclick = () => showSelectedNodesMenu(nodeSelectionActions);
+document.getElementById('nodeSelectionDone').onclick = () => {
+  hideMenu();
+  select(null);
+};
+
+function refreshNodeSelectionBar() {
+  selectingNodes &&= multi.size > 0;
+  nodeSelectionBar.hidden = !selectingNodes;
+  nodeSelectionActions.textContent = multi.size + ' selected';
+}
+
 function syncMulti() {
   selectedCloud = null;
   for (const node of multi) if (node.el.hasAttribute('data-map-minimized')) multi.delete(node);
@@ -6493,9 +6523,12 @@ function syncMulti() {
   }
   for (const node of nodes) {
     node.el.classList.toggle('selected', multi.has(node));
-    if (node !== active) delete node.el.dataset.focusPart;
+    node.el.classList.toggle('multi-selected', selectingNodes && multi.has(node));
+    if (selectingNodes || node !== active) delete node.el.dataset.focusPart;
   }
   selected = active;
+  refreshNodeSelectionBar();
+  window.MindMap?.markRecoveryChanged?.();
   updateMapTaskbarSelection();
   updateCloudSelection();
   applyDepthColors();
@@ -6885,6 +6918,10 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   }, event => !pinch && !resizing && !event.touches?.length);
   dots.onclick = (e) => {
     e.stopPropagation();
+    if (selectingNodes && multi.has(n)) {
+      showSelectedNodesMenu(dots);
+      return;
+    }
     if (selected !== n) select(n);
     showNodeMenu(n, dots);
   };
@@ -6906,6 +6943,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     setTimeout(() => drawEdges(), 300);
   };
   el.addEventListener('dblclick', e => {
+    if (selectingNodes) return;
     if (e.target.closest('.node') !== el || e.target.closest(NOTE_GESTURE_CONTROLS)) return;
     // Touch taps are handled before opening the editor moves the grid below the editing toolbar.
     if (e.sourceCapabilities?.firesTouchEvents && calendarMonthForDay(n)) {
@@ -7112,13 +7150,14 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     if (crossEdgeSource) return;
     if (mode === 'annotate') return;
     if (n.el.classList.contains('editing')) return;
-    if (e.button !== 0 || e.target.classList.contains('rollup') || e.target.classList.contains('fold') || e.target.classList.contains('dots') || e.target.classList.contains('chk')) return;
+    if (e.button !== 0 || e.target.closest('.rollup, .fold, .dots, .chk')) return;
     if (ptrs.size > 1 || gesture === 'pinch' || resizing) return;
     e.stopPropagation();
     e.preventDefault();
     const part = titlebar.contains(e.target) ? 'title' : 'body';
     const canMove = !isReadingNote(n) && !calendarMonthForDay(n);
     const startX = e.clientX, startY = e.clientY;
+    let held = false;
     const stopWaiting = () => {
       clearTimeout(timer);
       document.removeEventListener('pointermove', onMove);
@@ -7126,12 +7165,14 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       document.removeEventListener('pointercancel', onCancel);
     };
     const timer = setTimeout(() => {
+      if (editingNode || resizing || ptrs.size > 1 || gesture !== 'idle' || selectingNodes) return;
+      held = true;
+      if (!canMove) return;
       stopWaiting();
-      if (!canMove || editingNode || resizing || ptrs.size > 1 || gesture !== 'idle') return;
       const reparent = n !== nodes[0];
       if (reparent) el.style.outline = '2px dashed #FFEB3B';
       gesture = 'nodeDrag';
-      startDrag(n, e, reparent);
+      startDrag(n, e, reparent, undefined, false, !editorMaximized);
     }, 450);
     const onMove = (ev) => {
       if (ptrs.size > 1 || gesture === 'pinch') {
@@ -7141,7 +7182,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       if (ev.pointerId !== e.pointerId) return;
       if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 12) {
         stopWaiting();
-        if (canMove) {
+        if (canMove && !selectingNodes) {
           gesture = 'nodeDrag';
           const matrixMove = isMatrixColumn(n) || isMatrixRow(n);
           startDrag(n, e, matrixMove, ev, matrixMove);
@@ -7151,7 +7192,8 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     const onUp = (ev) => {
       if (ev.pointerId !== e.pointerId) return;
       stopWaiting();
-      if (multi.size > 1) toggleMulti(n);
+      if (selectingNodes || multi.size > 1) toggleMulti(n);
+      else if (held && !editorMaximized) beginNodeSelection(n);
       else tapNotePart(n, part, e, ev);
     };
     const onCancel = (ev) => { if (ev.pointerId === e.pointerId) stopWaiting(); };
@@ -7200,7 +7242,9 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       document.removeEventListener('pointerup', finish);
       document.removeEventListener('pointercancel', finish);
       if (!moved && ev.type === 'pointerup') {
-        if (multi.size > 1) toggleMulti(n);
+        if (selectingNodes) {
+          if (!target.closest(NOTE_GESTURE_CONTROLS)) toggleMulti(n);
+        } else if (multi.size > 1) toggleMulti(n);
         else tapNotePart(n, 'body', e, ev, target);
       }
     };
@@ -7380,7 +7424,8 @@ function refreshNodeSelection(fallback) {
     node.el?.classList.remove('selected');
     changed = true;
   }
-  if (selected && !hasNodeBox(selected)) {
+  if (selectingNodes && changed) syncMulti();
+  else if (selected && !hasNodeBox(selected)) {
     while (fallback && !hasNodeBox(fallback)) fallback = fallback.parent;
     select(fallback || null);
   } else if (changed) syncMulti();
@@ -7396,7 +7441,7 @@ function updateNodeButtons() {
   const addingEvent = !!(n && calendarMonthForDay(n));
   plus.title = addingEvent ? 'Add event' : 'Add child';
   plus.setAttribute('aria-label', plus.title);
-  if (multi.size !== 1 || !hasNodeBox(n)) {
+  if (selectingNodes || multi.size !== 1 || !hasNodeBox(n)) {
     plus.style.display = 'none';
     star.style.display = 'none';
     return;
@@ -7607,6 +7652,7 @@ function select(n, { cloud = null, part = null } = {}) {
   n = next;
   if (selectedCanvasModel && selectedCanvasModel.view !== n) selectCanvasModel(null);
   const prev = selected;
+  selectingNodes = false;
   multi.clear();
   if (n) multi.add(n);
   if (prev && prev !== n) {
@@ -7621,7 +7667,11 @@ function select(n, { cloud = null, part = null } = {}) {
     setFocus(n, n.el.dataset.focusPart === 'body');
   }
   selectedCloud = cloud;
-  nodes.forEach(nd => { if (nd.el) nd.el.classList.toggle('selected', multi.has(nd)); });
+  nodes.forEach(nd => {
+    nd.el.classList.toggle('selected', multi.has(nd));
+    nd.el.classList.remove('multi-selected');
+  });
+  refreshNodeSelectionBar();
   updateCloudSelection();
   const changed = [];
   if (prev && prev !== n && prev.updatePillWidth) { prev.updatePillWidth(); changed.push(prev.el); }
@@ -7657,6 +7707,20 @@ function selectAndPan(n) {
 function toggleMulti(n) {
   if (multi.has(n)) multi.delete(n);
   else multi.add(n);
+  syncMulti();
+  drawEdges();
+}
+
+function beginNodeSelection(n) {
+  if (!hasNodeBox(n) || editorMaximized || editingNode || mode !== 'select') return;
+  hideMenu();
+  if (pointerAnnotation) setPointerAnnotation(null);
+  selectCanvasModel(null);
+  clearAllFocus();
+  lastNoteTouchTap = null;
+  multi.clear();
+  multi.add(n);
+  selectingNodes = true;
   syncMulti();
   drawEdges();
 }
@@ -9136,7 +9200,7 @@ function isMapSurface(target) {
   return target === canvas || target === content || target === edgesSvg || target.matches('#clouds > path[data-cloud-node]');
 }
 function floatingCreationTarget(event) {
-  if (mode !== 'select' || editorAnnotating || resizing || crossEdgeSource) return null;
+  if (mode !== 'select' || editorAnnotating || resizing || crossEdgeSource || selectingNodes) return null;
   const point = { x: event.clientX, y: event.clientY };
   if (isMapSurface(event.target)) {
     if (editorMaximized || !nodes[0]) return null;
@@ -9701,7 +9765,141 @@ function showMatrixEntryForm(board) {
   dialog.showModal();
 }
 
+function applySelectedNodeChanges(changes) {
+  if (!changes.length) return;
+  const render = key => {
+    const owners = new Set();
+    for (const { node, ...states } of changes) {
+      if (!nodes.includes(node)) continue;
+      const { rolledUp, ...style } = states[key];
+      Object.assign(node, style);
+      if (rolledUp !== undefined) node.setRolled(rolledUp, { animate: false, reflow: false });
+      owners.add(node);
+    }
+    const affected = nodes.filter(node => owners.has(node) || owners.has(node._source));
+    if (!affected.length) return;
+    updateRollButtons(affected);
+    for (const node of affected) {
+      node.updatePillWidth(false);
+      node.el.style.transition = '';
+    }
+    applyDepthColors();
+    layoutAffectedBranches(affected, true);
+    refreshNodeSelection();
+    MindMap.saveLibraryEdit?.();
+  };
+  render('after');
+  pushHistory({ undo: () => render('before'), redo: () => render('after') });
+}
+
+function showSelectedNodesMenu(anchor) {
+  if (!selectingNodes) return;
+  const menu = document.getElementById('menu');
+  const wasOpen = popupIsOpenAt(menu, anchor);
+  hideMenu();
+  if (wasOpen) return;
+  const selection = [...multi].filter(hasNodeBox);
+  if (!selection.length) return;
+  document.body.append(menu);
+  menu.replaceChildren();
+  menu.className = 'menu action-menu';
+  menu.style.zIndex = '1020';
+  const action = (label, icon, run) => {
+    const button = menuAction(label, icon);
+    button.onclick = () => { hideMenu(); run(); };
+    menu.append(button);
+  };
+  const owners = [...new Set(selection.map(node => node._source || node))];
+  if (selection.every(node => !isReadingNote(node)) && owners.every(node => !isReadingNote(node))) {
+    action('Style selected nodes', MENU_ICONS.settings, () => showSelectedNodeStyle(owners));
+  }
+  if (selection.every(node => node.setRolled && !calendarMonthForDay(node))) {
+    for (const [rolledUp, label] of [[true, 'Roll up selected bodies'], [false, 'Unroll selected bodies']]) {
+      if (selection.every(node => node.rolledUp === rolledUp)) continue;
+      action(label, MENU_ICONS.document, () => applySelectedNodeChanges(selection
+        .filter(node => node.rolledUp !== rolledUp).map(node => ({
+          node, before: { rolledUp: node.rolledUp }, after: { rolledUp }
+        }))));
+    }
+  }
+  action('Clear selection', '<path d="m6 6 12 12M6 18 18 6"/>', () => select(null));
+  placeMenu(menu, anchor);
+}
+
+function showSelectedNodeStyle(owners) {
+  const dialog = document.createElement('dialog');
+  dialog.id = 'nodeSettings';
+  dialog.setAttribute('aria-labelledby', 'groupStyleTitle');
+  dialog.innerHTML = `<form>
+    <header><h2 id="groupStyleTitle">Style selected nodes</h2><p>${multi.size} selected</p></header>
+    <div class="properties-panels"><section class="group-style-fields">
+      <label>Pill shape <select name="shape">
+        <option value="">Keep current</option><option value="rectangle">Rounded</option><option value="sharp">Rectangle</option>
+        <option value="ellipse">Ellipse</option><option value="underline">Underline</option><option value="unframed">Unframed</option>
+      </select></label>
+      <label>Body frame <select name="frame">
+        <option value="">Keep current</option><option value="visible">Visible</option><option value="invisible">Invisible</option>
+      </select></label>
+      <fieldset><legend>Pill colors</legend>
+        ${PILL_COLOR_FIELDS.map(({ key, label }) => `<div class="pill-color-row">
+          <label for="group-${key}">${label}</label><select id="group-${key}" name="${key}">
+            <option value="">Keep current</option><option value="auto">Match parent</option><option value="custom">Custom</option>
+          </select>
+          <button type="button" class="property-button color-trigger" name="${key}-pick" aria-label="Choose ${label.toLowerCase()}">
+            <span class="color-chip"></span>
+          </button>
+        </div>`).join('')}
+      </fieldset>
+    </section></div>
+    <footer><button class="property-button" name="cancel" type="button">Cancel</button><button class="property-button property-primary" type="submit">Apply</button></footer>
+  </form>`;
+  const form = dialog.querySelector('form');
+  const fields = form.elements;
+  const custom = {};
+  for (const { key } of PILL_COLOR_FIELDS) {
+    const picker = fields[key + '-pick'];
+    picker.onclick = () => showColorPicker(picker, custom[key], value => {
+      custom[key] = value;
+      fields[key].value = 'custom';
+      picker.querySelector('.color-chip').style.background = value;
+    });
+    fields[key].onchange = () => {
+      if (fields[key].value === 'custom' && !custom[key]) {
+        fields[key].value = '';
+        picker.click();
+      }
+    };
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    const colors = Object.fromEntries(PILL_COLOR_FIELDS.filter(({ key }) => fields[key].value)
+      .map(({ key }) => [key, fields[key].value === 'auto' ? 'auto' : custom[key]]));
+    const changes = owners.map(node => {
+      const after = {};
+      if (fields.shape.value) {
+        if (isMatrixColumn(node)) after.matrixColumnShape = fields.shape.value === 'underline' ? undefined : fields.shape.value;
+        else after.pillShape = fields.shape.value;
+      }
+      if (fields.frame.value) after.bodyFrameInvisible = fields.frame.value === 'invisible';
+      if (Object.keys(colors).length) after.pillColors = sanitizePillColors({ ...node.pillColors, ...colors });
+      const before = Object.fromEntries(Object.keys(after).map(key => [key, node[key]]));
+      return { node, before, after };
+    }).filter(({ before, after }) => JSON.stringify(before) !== JSON.stringify(after));
+    applySelectedNodeChanges(changes);
+    dialog.close();
+  };
+  fields.cancel.onclick = () => dialog.close();
+  dialog.onclose = () => dialog.remove();
+  dialog.addEventListener('keydown', event => event.stopPropagation());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function showNodeMenu(n, anchor) {
+  if (selectingNodes && multi.has(n)) {
+    showSelectedNodesMenu(anchor);
+    return;
+  }
   const menu = document.getElementById('menu');
   if (menu.parentNode !== document.body) document.body.appendChild(menu);
   const wasOpen = popupIsOpenAt(menu, anchor);
@@ -9712,6 +9910,11 @@ function showNodeMenu(n, anchor) {
   menu.classList.add('action-menu');
   const gearBtn = menuAction('Node properties', MENU_ICONS.settings);
   gearBtn.onclick = () => { hideMenu(); showNodeSettings(n); };
+  if (!editorMaximized && !editingNode && mode === 'select') {
+    const selectGroup = menuAction('Select multiple nodes', MENU_ICONS.rectangle);
+    selectGroup.onclick = () => beginNodeSelection(n);
+    menu.appendChild(selectGroup);
+  }
   if (!n.parent && n.el.parentElement === content && !editorMaximized) {
     const minimize = menuAction('Minimize map', '<path d="M5 12h14"/>');
     minimize.onclick = () => {
@@ -12738,7 +12941,7 @@ function showReparentDragPreview(layer, group) {
   return preview;
 }
 
-function startDrag(n, e, reparentMode, firstMove, matrixMove = false) {
+function startDrag(n, e, reparentMode, firstMove, matrixMove = false, selectOnRelease = false) {
   if (pointerAnnotation && selected !== n) select(n);
   const group = [];
   function collect(nd) {
@@ -12751,7 +12954,7 @@ function startDrag(n, e, reparentMode, firstMove, matrixMove = false) {
   const matrixFrames = reparentMode ? matrixLaneFrames(nodes.filter(node =>
     node.el.isConnected && node.el.style.display !== 'none' && !node.el.hasAttribute('data-hidden-layer'))) : null;
   const redrawDragClouds = !reparentMode && !n._inBody && cloudControls.size > 0;
-  drag = { n, sx: e.clientX, sy: e.clientY, group, reparentMode, matrixMove, matrixFrames, pointerId: e.pointerId };
+  drag = { n, sx: e.clientX, sy: e.clientY, group, reparentMode, matrixMove, matrixFrames, selectOnRelease, pointerId: e.pointerId };
   n.el.style.transition = 'none';
   n.el.classList.add('dragging');
   group.forEach(g => g.n.el.style.transition = 'none');
@@ -12768,6 +12971,10 @@ function startDrag(n, e, reparentMode, firstMove, matrixMove = false) {
       : pinchScale || 1;
     const screenX = ev.clientX - drag.sx;
     const screenY = ev.clientY - drag.sy;
+    if (drag.selectOnRelease) {
+      if (Math.hypot(screenX, screenY) <= 12) return;
+      drag.selectOnRelease = false;
+    }
     if (drag.preview) drag.preview.style.translate = `${screenX}px ${screenY}px`;
     const dx = screenX / s;
     const dy = screenY / s;
@@ -12819,6 +13026,10 @@ function endDrag(ev) {
   if (d.reparentMode) {
     clearDropHighlight();
     d.n.el.style.outline = '';
+  }
+  if (d.selectOnRelease && ev?.type === 'pointerup') {
+    beginNodeSelection(d.n);
+    return;
   }
   const reposition = destination?.type === 'reposition';
   let reflowed = false;
@@ -25367,6 +25578,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       ...(mapJournal?.id === snapshot.map.documentId ? { journalCheckpoint: captureJournalCheckpoint(mapJournal) } : {}),
       layout: getJmmLayout(snapshot.map.documentId),
       selected: [...multi].filter(node => nodes.includes(node)).map(node => node.id),
+      selectingNodes,
       fullScreen: []
     };
     for (let frame = editorSaved; frame; frame = frame.previous) {
@@ -25427,8 +25639,10 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const visible = node => node?.el.isConnected && (!editorSaved || editorSaved.element.contains(node.el));
     const selection = recovery.selected.map(id => byId.get(id)).filter(visible);
     select(selection.at(-1) || null);
-    if (selection.length > 1) {
+    if (selection.length > 1 || (recovery.selectingNodes === true && selection.length && !editorMaximized)) {
+      selectingNodes = recovery.selectingNodes === true && !editorMaximized;
       multi = new Set(selection);
+      if (selectingNodes) clearAllFocus();
       syncMulti();
     }
     const draft = recovery.draft;
@@ -25511,7 +25725,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 15;
-  const MINDNOTE_VERSION = '1.0.171';
+  const MINDNOTE_VERSION = '1.0.172';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -34632,6 +34846,7 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (inkClipboardMenu?.el.classList.contains('open')) inkClipboardMenu.close();
     else if (attachmentPlacement) cancelAttachmentPlacement();
+    else if (selectingNodes) { hideMenu(); select(null); }
     else if (tiptapEditor) finishTiptapEditor();
     else if (pointerAnnotation) setPointerAnnotation(null);
     else if (editorMaximized) setMaximized(false);
@@ -34650,6 +34865,7 @@ document.addEventListener('keydown', (e) => {
   // Undo / Redo
   if (ctrl && !shift && e.key === 'z') { e.preventDefault(); doUndo(); return; }
   if (ctrl && shift && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); doRedo(); return; }
+  if (selectingNodes) return;
 
   // No selection + arrow: select Root
   if (!n && ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) {
