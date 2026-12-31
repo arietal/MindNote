@@ -3980,7 +3980,9 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .style-menu .seg { display: flex; border: 1px solid #ccc; border-radius: 10px; overflow: hidden; margin-bottom: 6px; }
   .style-menu .seg:last-child { margin-bottom: 0; }
   .style-menu .seg-label { display: flex; align-items: center; padding: 0 8px; border-right: 1px solid #ccc; font-size: 12px; }
-  #styleFontSize .seg-label { display: grid; align-content: center; padding-block: 4px; white-space: nowrap; }
+  :is(#styleFontSize, #styleParagraphDirection) .seg-label {
+    display: grid; align-content: center; padding-block: 4px; white-space: nowrap;
+  }
   .style-menu .seg div { flex: 1; padding: 8px 6px; font-size: 13px; text-align: center; cursor: pointer; color: #333; border-right: 1px solid #ccc; white-space: nowrap; }
   .style-menu .seg svg { stroke: #333; fill: none; stroke-width: 2; stroke-linecap: round; }
   .style-menu .seg button { flex: 1; background: transparent; border: none; border-right: 1px solid #ccc; padding: 6px 4px; display: flex; align-items: center; justify-content: center; }
@@ -16630,7 +16632,7 @@ const styleTB = createToolbar({ id: 'styleMenu', rows: [
     { label: 'Mono', data: { style: 'pre' }, onClick: () => applyStyle('pre') },
   ]},
   ...fontToolbarRows(applyFont, applyFontSize, { sizeRowId: 'styleFontSize' }),
-  { id: 'styleParagraphDirection', label: 'Paragraph direction', exclusive: true, buttons: [
+  { id: 'styleParagraphDirection', label: 'Paragraph direction', buttons: [
     { label: '¶ →', title: 'Left to right', data: { direction: 'ltr' }, onClick: () => applyParagraphDirection('ltr') },
     { label: '← ¶', title: 'Right to left', data: { direction: 'rtl' }, onClick: () => applyParagraphDirection('rtl') },
     { label: 'Auto', title: 'Automatic direction', data: { direction: 'auto' }, onClick: () => applyParagraphDirection('auto') },
@@ -16651,6 +16653,9 @@ const styleTB = createToolbar({ id: 'styleMenu', rows: [
 const fontSizeRow = document.getElementById('styleFontSize');
 const currentFontSize = document.createElement('strong');
 fontSizeRow.querySelector('.seg-label').appendChild(currentFontSize);
+const paragraphDirectionRow = document.getElementById('styleParagraphDirection');
+const currentParagraphDirection = document.createElement('strong');
+paragraphDirectionRow.querySelector('.seg-label').appendChild(currentParagraphDirection);
 const fontLayoutHelp = document.createElement('small');
 fontLayoutHelp.textContent = 'Set the title font in Layout.';
 fontLayoutHelp.hidden = true;
@@ -16687,24 +16692,65 @@ function applyAlign(a) {
   updateToolbarState(tiptapEditor);
 }
 const paragraphBlocks = 'p, h1, h2, h3, h4, h5, h6, pre, li, div';
+function paragraphsInEditorSelection(host, range) {
+  if (range.collapsed) {
+    const { startContainer, startOffset } = range;
+    const element = startContainer.nodeType === Node.ELEMENT_NODE ? startContainer : startContainer.parentElement;
+    const block = element?.closest(paragraphBlocks);
+    if (block && block !== host && host.contains(block)) return [block];
+    if (element !== startContainer) return [];
+    const adjacent = element.childNodes[startOffset] || element.childNodes[startOffset - 1];
+    return adjacent?.matches?.(paragraphBlocks) ? [adjacent] : [];
+  }
+
+  const blocks = [...host.querySelectorAll(paragraphBlocks)].filter(block => range.intersectsNode(block));
+  const ancestors = new Set(blocks.map(block => block.parentElement.closest(paragraphBlocks)));
+  return blocks.filter(block => !ancestors.has(block));
+}
+
 function applyParagraphDirection(direction) {
   const editor = tiptapEditor;
   let range = editor?.selectionRange();
   if (!range || editingField !== 'body') return;
   const host = editor.view.dom;
-  const selectedBlocks = () => [...host.querySelectorAll(paragraphBlocks)].filter(block =>
-    range.intersectsNode(block) && ![...block.children].some(child => child.matches(paragraphBlocks) && range.intersectsNode(child)));
-  let blocks = selectedBlocks();
+  let blocks = paragraphsInEditorSelection(host, range);
   if (!blocks.length) {
     editor.runCommand('formatBlock', 'p', range);
     range = editor.selectionRange();
     if (!range) return;
-    blocks = selectedBlocks();
+    blocks = paragraphsInEditorSelection(host, range);
   }
-  for (const block of blocks) block.dir = direction;
-  host.dispatchEvent(new Event('input', { bubbles: true }));
+  const changed = blocks.filter(block => block.dir !== direction);
+  if (changed.length) {
+    for (const block of changed) block.dir = direction;
+    host.dispatchEvent(new Event('input', { bubbles: true }));
+  }
   updateToolbarState(editor);
 }
+
+function updateParagraphDirectionToolbar(editor, range) {
+  const inBody = editingField === 'body';
+  paragraphDirectionRow.style.display = inBody ? '' : 'none';
+  let direction = '';
+  if (inBody && range) {
+    const host = editor.view.dom;
+    const blocks = paragraphsInEditorSelection(host, range);
+    const directions = new Set(blocks.map(block => {
+      const inherited = block.closest('[dir]');
+      return inherited && host.contains(inherited) && ['rtl', 'ltr', 'auto'].includes(inherited.dir)
+        ? inherited.dir : 'auto';
+    }));
+    direction = directions.size > 1 ? 'mixed' : [...directions][0] || 'auto';
+  }
+  const label = { ltr: 'LTR', rtl: 'RTL', auto: 'Auto', mixed: 'Mixed' }[direction] || '';
+  if (currentParagraphDirection.textContent !== label) currentParagraphDirection.textContent = label;
+  for (const button of paragraphDirectionRow.querySelectorAll('[data-direction]')) {
+    const active = button.dataset.direction === direction;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+}
+
 function applyVAlign(v) {
   const cell = editorTableCell();
   if (!cell) return;
@@ -16722,6 +16768,7 @@ function updateToolbarState(editor) {
   if (currentFontSize.textContent !== sizeText) currentFontSize.textContent = sizeText;
   const font = autoTitle ? getComputedStyle(editor.view.dom).fontFamily : range ? document.queryCommandValue('fontName') || 'sans-serif' : '';
   syncFontToolbar(styleTB.el, font, fontSize, autoTitle);
+  updateParagraphDirectionToolbar(editor, range);
   if (!range) return;
   const commandState = command => document.queryCommandState(command);
   document.querySelectorAll('#editBar button[data-cmd]').forEach(btn => {
@@ -16734,14 +16781,6 @@ function updateToolbarState(editor) {
   const color = document.queryCommandValue('foreColor');
   const selectedColor = color ? toHex(color) : '#000000';
   const cell = editorTableCell(editor);
-  const paragraph = range.startContainer.parentElement?.closest(paragraphBlocks);
-  const direction = paragraph?.getAttribute('dir') || 'auto';
-  document.getElementById('styleParagraphDirection').style.display = editingField === 'body' ? '' : 'none';
-  for (const button of styleTB.el.querySelectorAll('[data-direction]')) {
-    const active = button.dataset.direction === direction;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
-  }
   const vertical = cell?.style.verticalAlign || 'middle';
   document.getElementById('styleCellVAlign').style.display = cell ? '' : 'none';
   styleTB.el.querySelectorAll('[data-style]').forEach(button => button.classList.toggle('active', button.dataset.style === block));
@@ -26095,7 +26134,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 16;
-  const MINDNOTE_VERSION = '1.0.184';
+  const MINDNOTE_VERSION = '1.0.185';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
