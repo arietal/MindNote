@@ -23863,7 +23863,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.153';
+  const MINDNOTE_VERSION = '1.0.154';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -31101,11 +31101,9 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       list.append(empty);
     }
     libraryForm.hidden = true;
-    libraryHistory.replaceChildren(heading, close, list, picker);
-    if (heads.length === 2) {
-      const review = jmmDialogButton(document.createDocumentFragment(), 'Review recovery bundle', () => picker.click());
-      close.after(review);
-    }
+    libraryHistory.replaceChildren(heading, close);
+    jmmDialogButton(libraryHistory, 'Review recovery bundle', () => picker.click());
+    libraryHistory.append(list, picker);
     libraryHistory.hidden = false;
     close.focus();
   }
@@ -31113,6 +31111,71 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   async function driveRecoveryDigest(bytes) {
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
     return Array.from(hash, value => value.toString(16).padStart(2, '0')).join('');
+  }
+
+  function sameRecoveryContent(left, right) {
+    const model = ({ appVersion, schemaVersion, archiveVersion, assets, nextNodeId, ...map }) => map;
+    return sameJmmValue(model(left), model(right));
+  }
+
+  async function planDriveRecovery(id, heads, manifest, map, bytes, changed) {
+    if (!heads.length || heads.length > 2) throw new Error(changed);
+    const snapshots = [];
+    for (const head of heads) {
+      const downloaded = await downloadDriveMap(id, head);
+      snapshots.push({ file: head, map: downloaded.map, digest: await driveRecoveryDigest(downloaded.bytes) });
+    }
+    if (heads.length === 2) {
+      const digests = snapshots.map(item => item.digest).sort();
+      if (!sameJmmValue(digests, [...manifest.sources].sort())) throw new Error(changed);
+      return { map, bytes };
+    }
+
+    const [current] = snapshots;
+    if (current.digest === manifest.recovered || sameRecoveryContent(current.map, map)) return null;
+
+    // Drive can retire a predecessor while leaving it available in revision history.
+    // Verify the original contents before recovering over a single shared version.
+    const query = driveDocumentQuery(id);
+    const versions = [...await driveList(query), ...await driveList(query, { trashed: true }), current.file];
+    const graph = new Map(versions.map(file => [file.id, file]));
+    const ancestors = driveAncestors(current.file, graph);
+    const currentIsSource = manifest.sources.includes(current.digest);
+    const matches = new Map(currentIsSource ? [[current.digest, current]] : []);
+    const candidates = [...graph.values()].filter(file => file.id !== current.file.id &&
+      (currentIsSource || ancestors.has(file.id))).sort((a, b) =>
+      (ancestors.get(a.id) ?? Infinity) - (ancestors.get(b.id) ?? Infinity) || b.modifiedTime.localeCompare(a.modifiedTime));
+    for (const candidate of candidates) {
+      if (matches.size === 2) break;
+      let downloaded;
+      try {
+        downloaded = await downloadDriveMap(id, candidate);
+      } catch (error) {
+        if (error.status === 403 || error.status === 404) continue;
+        throw error;
+      }
+      const digest = await driveRecoveryDigest(downloaded.bytes);
+      if (manifest.sources.includes(digest) && !matches.has(digest)) matches.set(digest, { file: candidate, map: downloaded.map });
+    }
+    if (matches.size !== 2) throw new Error(changed);
+    if (currentIsSource) {
+      const source = [...matches.values()].find(item => item.file.id !== current.file.id);
+      return { map, bytes, archivedSource: source.file };
+    }
+
+    // Use the newest verified ancestors as merge bases. A newer Drive
+    // edit is preserved only when those bases agree on a clean merge.
+    const sources = [...matches.values()];
+    const bases = sources.filter(source => !sources.some(other =>
+      other !== source && driveAncestors(other.file, graph).has(source.file.id)));
+    const merged = bases.map(source => mergeDriveMaps(source.map, map, current.map));
+    const result = merged[0];
+    if (!result || merged.some(candidate => !candidate || !sameRecoveryContent(candidate, result))) {
+      throw new Error('Newer Drive edits conflict with this recovery bundle. Export the current version to compare it with the recovered map.');
+    }
+    if (sameRecoveryContent(current.map, result)) return null;
+    const archive = prepareJmmArchive({ filename: jmmFilename(result.name), map: structuredClone(result) });
+    return { map: result, bytes: archive.bytes, merged: true };
   }
 
   async function reviewDriveRecovery(entry, file) {
@@ -31126,7 +31189,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     } });
     if (!entries['recovery.json'] || !entries['map.jmm']) throw new Error('This is not a MindNote recovery bundle.');
     const manifest = JSON.parse(fflate.strFromU8(entries['recovery.json']));
-    if (manifest.version !== 1 || mapDocumentId(manifest.documentId) !== entry.id || !Array.isArray(manifest.sources) ||
+    if (manifest?.version !== 1 || mapDocumentId(manifest.documentId) !== entry.id || !Array.isArray(manifest.sources) ||
         manifest.sources.length !== 2 || !manifest.sources.every(digest => typeof digest === 'string' && /^[\da-f]{64}$/.test(digest))) {
       throw new Error('This recovery bundle does not belong to this map.');
     }
@@ -31139,19 +31202,19 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     const { revisions } = await driveIndex();
     const heads = revisions.get(entry.id) || [];
     const changed = 'The current Drive versions do not match this recovery bundle. Preserve the current versions and prepare a new recovery bundle.';
-    if (heads.length !== 2) throw new Error(changed);
-    const digests = [];
-    for (const head of heads) {
-      const downloaded = await downloadDriveMap(entry.id, head);
-      digests.push(await driveRecoveryDigest(downloaded.bytes));
+    const plan = await planDriveRecovery(entry.id, heads, manifest, map, bytes, changed);
+    if (!plan) {
+      libraryStatus.textContent = 'The recovered map is already on Google Drive. Use Sync now to refresh this device.';
+      return;
     }
-    if (!sameJmmValue(digests.sort(), [...manifest.sources].sort())) throw new Error(changed);
 
     const heading = document.createElement('h3');
     heading.id = 'mapLibraryHistoryTitle';
     heading.textContent = 'Recover ' + entry.name;
     const summary = document.createElement('p');
-    summary.textContent = `The recovered map has ${map.nodes.length} nodes. Both current Drive versions will remain in Revision history.`;
+    summary.textContent = `The recovered map has ${plan.map.nodes.length} nodes. Previous versions will remain in Revision history.` +
+      (plan.merged ? ' The recovery includes newer changes from Drive.' : '');
+    libraryStatus.textContent = '';
     libraryHistory.replaceChildren(heading, summary);
     const back = jmmDialogButton(libraryHistory, 'Back to history', () => runLibraryTask(() => showDriveHistory(entry)));
     jmmDialogButton(libraryHistory, 'Apply recovery', () => runLibraryTask(async () => {
@@ -31162,8 +31225,12 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       const local = maps.find(item => item.id === entry.id);
       const { folder, revisions } = await driveIndex();
       const current = revisions.get(entry.id) || [];
-      if (current.length !== 2 || !heads.every(head => current.some(file => sameDriveVersion(head, file)))) throw new Error(changed);
-      const recovered = await uploadDriveMap({ id: entry.id, name: map.name }, bytes, folder, heads[0], heads[1]);
+      if (current.length !== heads.length || !heads.every(head => current.some(file => sameDriveVersion(head, file)))) throw new Error(changed);
+      if (plan.archivedSource) {
+        const source = await driveHttp(driveFilePath(plan.archivedSource));
+        if (!sameDriveVersion(plan.archivedSource, source)) throw new Error(changed);
+      }
+      const recovered = await uploadDriveMap({ id: entry.id, name: plan.map.name }, plan.bytes, folder, heads[0], heads[1] || plan.archivedSource);
       driveStatus = '';
       const historyFolders = new Map();
       for (const head of heads) await retireDriveRevision(head, historyFolders);
