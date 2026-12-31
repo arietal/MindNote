@@ -4178,7 +4178,8 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .map-library-head { display: flex; flex: none; gap: 14px; align-items: center; background: white; border-bottom: 1px solid #dfe6ee; }
   .map-library-head h2 { flex: 1; margin: 0; font-size: 21px; }
   .map-library-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  .map-library-footer { flex: none; padding: 8px 20px; border-top: 1px solid #dfe6ee; background: white; color: #425e79; font-size: 13px; }
+  .map-library-footer { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 8px 20px; border-top: 1px solid #dfe6ee; background: white; color: #425e79; font-size: 13px; }
   #mapLibrary button, #mapLibrary input, #mapLibrary select {
     min-height: 40px; box-sizing: border-box; font: inherit; color: inherit; border: 1px solid #cbd7e6;
     border-radius: 8px; background: white; padding: 7px 11px;
@@ -4188,6 +4189,8 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     outline: 2px solid #1976d2; outline-offset: 2px;
   }
   #mapLibrary button.library-primary { background: #1963aa; color: white; border-color: #1963aa; }
+  #mapLibraryUpdate:not(:disabled) { background: #1963aa; color: white; border-color: #1963aa; }
+  #mapLibraryUpdate:disabled { opacity: .55; cursor: default; }
   .map-library-actions, .map-library-filters, .map-library-form { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
   .map-library-filters, #mapLibraryForm { margin-top: 12px; }
   #mapLibraryForm[hidden], #mapLibrary .map-library-filters[hidden], #mapLibraryStores [hidden] { display: none; }
@@ -4615,7 +4618,10 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     <section id="mapLibraryHistory" aria-labelledby="mapLibraryHistoryTitle" hidden></section>
     <div id="mapLibraryMaps"></div>
   </section>
-  <footer id="mapLibraryVersion" class="map-library-footer"></footer>
+  <footer class="map-library-footer">
+    <span id="mapLibraryVersion"></span>
+    <button id="mapLibraryUpdate" type="button" hidden disabled>Update</button>
+  </footer>
 </dialog>
 <script>
 const formulaGuides = {
@@ -23823,8 +23829,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
       editor._detectTypingFormula();
     }
   }
-  window.MindMap.prepareNativeRecovery = () => {
-    if (!initComplete || libraryBusy || recoveryRevision === savedRecoveryRevision) return 0;
+  window.MindMap.prepareNativeRecovery = (forHtmlUpdate = false) => {
+    if (!initComplete || (forHtmlUpdate ? !publishedHtmlUpdateRequest :
+        libraryBusy || recoveryRevision === savedRecoveryRevision)) return 0;
     const snapshot = snapshotJmmMap({ finishEditing: false });
     const recovery = snapshot.map.recovery = {
       version: 1,
@@ -23977,7 +23984,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.162';
+  const MINDNOTE_VERSION = '1.0.163';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -29721,6 +29728,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   }
   const libraryDialog = document.getElementById('mapLibrary');
   document.getElementById('mapLibraryVersion').textContent = 'HTML version ' + MINDNOTE_VERSION;
+  const libraryUpdate = document.getElementById('mapLibraryUpdate');
   const libraryForm = document.getElementById('mapLibraryForm');
   const libraryFolder = document.getElementById('mapLibraryFolder');
   const libraryTag = document.getElementById('mapLibraryTag');
@@ -29736,6 +29744,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   let librarySession = null;
   let librarySaved = null;
   let libraryBusy = false;
+  let publishedHtmlVersion = null;
+  let publishedHtmlUpdateRequest = null;
   let librarySaveTimer;
   let librarySaveError = '';
   let libraryCatalog = { maps: [], folders: [] };
@@ -32169,8 +32179,10 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     return queueLibraryOperation(async () => {
       libraryBusy = true;
       libraryDialog.setAttribute('aria-busy', 'true');
-      const controls = [...libraryDialog.querySelectorAll('button, input, select')].filter(control => !control.disabled);
+      const controls = [...libraryDialog.querySelectorAll('button, input, select')]
+        .filter(control => control !== libraryUpdate && !control.disabled);
       controls.forEach(control => { control.disabled = true; });
+      renderPublishedHtmlUpdate();
       try {
         await task();
       } catch (error) {
@@ -32181,6 +32193,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
         controls.forEach(control => { control.disabled = false; });
         libraryBusy = false;
         libraryDialog.removeAttribute('aria-busy');
+        renderPublishedHtmlUpdate();
       }
     });
   }
@@ -32280,6 +32293,38 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     }
     runLibraryTask(refreshLibrary);
   }
+  function renderPublishedHtmlUpdate() {
+    libraryUpdate.disabled = libraryBusy || !publishedHtmlVersion;
+    libraryUpdate.textContent = publishedHtmlUpdateRequest ? 'Updating…' :
+      publishedHtmlVersion ? 'Update to ' + publishedHtmlVersion : 'Update';
+  }
+  window.MindMap.showPublishedHtmlUpdate = (version, reopenLibrary = false) => {
+    if (!useNativeJmmSave || !nativeLibraryEnabled) return;
+    publishedHtmlVersion = version;
+    libraryUpdate.hidden = false;
+    renderPublishedHtmlUpdate();
+    if (reopenLibrary) openMapLibrary();
+    return true;
+  };
+  window.MindMap.finishPublishedHtmlUpdate = message => {
+    publishedHtmlUpdateRequest?.(new Error(message));
+  };
+  libraryUpdate.onclick = () => {
+    if (libraryUpdate.disabled || !libraryDialog.open || driveViewBusy()) return;
+    runLibraryTask(async () => {
+      if (!libraryDialog.open || !publishedHtmlVersion || driveViewBusy()) return;
+      await saveCurrentLibraryMap();
+      try {
+        await new Promise((_, reject) => {
+          publishedHtmlUpdateRequest = reject;
+          renderPublishedHtmlUpdate();
+          location.href = 'mindnote:apply-html-update';
+        });
+      } finally {
+        publishedHtmlUpdateRequest = null;
+      }
+    });
+  };
   document.getElementById('mapLibraryClose').onclick = () => libraryDialog.close();
   document.getElementById('mapLibraryNew').onclick = () => showLibraryForm('map');
   document.getElementById('mapLibraryNewFolder').onclick = () => showLibraryForm('folder');
