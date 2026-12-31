@@ -4010,8 +4010,12 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .ProseMirror .table-order-marker-row { left: 0; right: 0; height: 3px; transform: translateY(-50%); }
   .ProseMirror .table-order-marker-column { top: 0; bottom: 0; width: 3px; transform: translateX(-50%); }
   .node[data-annotating] .ProseMirror .table-editor-control { display: none; }
-  .query-result { padding: 4px 8px; cursor: pointer; border-bottom: 1px solid #eee; }
-  .query-result:hover { background: #e3f2fd; }
+  .query-result {
+    display: block; width: 100%; padding: 6px 8px; border: 0; border-bottom: 1px solid #eee;
+    background: transparent; color: inherit; font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer;
+  }
+  .query-result:hover, .query-result:focus-visible { background: #e3f2fd; }
+  .query-result:focus-visible { outline: 2px solid #1976d2; outline-offset: -2px; }
   .tl-group { margin-bottom: 6px; }
   .tl-date { font-weight: bold; font-size: 11px; color: #666; border-bottom: 1px solid #ddd; }
   .tl-item { padding: 2px 4px; cursor: pointer; font-size: 12px; }
@@ -7015,7 +7019,7 @@ function updateNodeAppearance(n) {
   }
 }
 function bodyHasContent(n) {
-  if (n.calendar === 'index' || n.bodyType === 'canvas' || n.bodyType === 'model3d' || n.titleHidden || n.attachment || n._source?.attachment
+  if ((n.query && !n.shadowView) || n.bodyType === 'query' || n.calendar === 'index' || n.bodyType === 'canvas' || n.bodyType === 'model3d' || n.titleHidden || n.attachment || n._source?.attachment
       || n.children?.some(child => child._inBody && !sharesParentCanvas(child, n))) return true;
   const h = (n.bodyHtml || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, '').trim();
   const hasText = h.length > 0 || /<table|<img|<ul|<ol/i.test(n.bodyHtml || '');
@@ -7472,14 +7476,14 @@ function addBoardHandle(n) {
     document.addEventListener('pointerup', onUp);
   };
 }
-function createShadowsForChild(child, previous) {
+function createShadowsForChild(child, sibling, before = false) {
   return nodes.filter(n => n._isShadow && n._source === child.parent).map(parent => {
-    const index = previous ? parent.children.findIndex(n => n._source === previous) : -1;
+    const index = sibling ? parent.children.findIndex(n => n._source === sibling) : -1;
     const shadow = createShadowNode(child, parent);
     inheritNodeProperties(shadow, child);
     if (index >= 0) {
       parent.children.pop();
-      parent.children.splice(index + 1, 0, shadow);
+      parent.children.splice(index + (before ? 0 : 1), 0, shadow);
     }
     return shadow;
   });
@@ -7587,7 +7591,7 @@ function addChildOfType(type, parent = selected, attachment = null, { title, bod
   if (type === 'calendar') openCalendar(child);
   return child;
 }
-function addSiblingOfType(type, current = selected, attachment = null) {
+function addSiblingOfType(type, current = selected, attachment = null, { before = false } = {}) {
   if (!current?.parent) return;
   const source = current._isShadow && current._source ? current._source : current;
   const parent = source.parent;
@@ -7595,12 +7599,13 @@ function addSiblingOfType(type, current = selected, attachment = null) {
   const idx = parent.children.indexOf(source);
   const typed = NEW_NODE_LABELS[type];
   const label = attachment ? escapeHtml(attachment.name) : typed || (type === 'floating' ? 'Note' : 'Sibling');
-  const sib = createNewNode(label, source.x, newBranchNoteY(parent, source.y + 80), null,
+  const y = before ? source.y - 80 : newBranchNoteY(parent, source.y + 80);
+  const sib = createNewNode(label, source.x, y, null,
     { creator: source, type: typed ? 'normal' : type, placeholder: !attachment });
   if (typed && type !== 'calendar') sib.bodyType = type;
   sib.side = source.side || 'right';
   sib.parent = parent;
-  parent.children.splice(idx + 1, 0, sib);
+  parent.children.splice(idx + (before ? 0 : 1), 0, sib);
   sib._inBody = !!source._inBody;
   sib.isNestedMapRoot = !!(source._inBody && source.isNestedMapRoot);
   mountBranchNode(sib);
@@ -7608,7 +7613,7 @@ function addSiblingOfType(type, current = selected, attachment = null) {
   if (type === 'model3d') openNewModelNodeBody(sib);
   if (type === 'calendar') initializeCalendar(sib);
   if (parent.updateFoldBtn) parent.updateFoldBtn();
-  const shadows = createShadowsForChild(sib, source);
+  const shadows = createShadowsForChild(sib, source, before);
   layoutAffectedBranches([sib, ...shadows]);
   // A filtered view can omit the new sibling, so use the source in that case.
   const target = current === source ? sib : current.parent.children.find(n => n._source === sib) || sib;
@@ -22658,14 +22663,51 @@ function clearMapInk() {
 // Takes a list of plain nodes and a query string. Returns matching node IDs.
 // No DOM, no side effects.
 
+function renderQueryResults(host, matches) {
+  const scrollTop = host.scrollTop;
+  const results = document.createDocumentFragment();
+  for (const match of matches) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'query-result';
+    button.textContent = noteText(match.titleHtml || match.text || '').trim() || 'Untitled note';
+    button.onclick = () => {
+      button.blur();
+      goToShadowSource(match);
+    };
+    results.append(button);
+  }
+  if (!matches.length) {
+    const empty = document.createElement('div');
+    empty.className = 'query-empty';
+    empty.textContent = 'No matches';
+    results.append(empty);
+  }
+  host.replaceChildren(results);
+  host.scrollTop = scrollTop;
+}
+
 function updateQueryNodes() {
+  let nodesById;
   nodes.forEach(n => {
-    if (!n.query) return;
+    if (!n.query && n._lastMatchIds == null) return;
+    const host = n.el.querySelector(':scope > .body > .body-content');
+    const canRender = host && !n.el.classList.contains('editing');
+    const hasResults = canRender && host.querySelector(':scope > .query-result, :scope > .query-empty');
+    if (!n.query || n.shadowView) {
+      if (hasResults) showCachedPreview(n);
+      if (!n.query) {
+        n._lastMatchIds = null;
+        n._queryCount = 0;
+        n.softLinks = (n.softLinks || []).filter(link => link.type !== 'query');
+        return;
+      }
+    }
+    nodesById ??= new Map(nodes.map(node => [node.id, node]));
     const matchedIds = pureMatchQuery(nodes.filter(x => x !== n), n.query);
-    const matches = matchedIds.map(id => nodes.find(nd => nd.id === id)).filter(Boolean);
-    const matchIds = matches.map(m => m.id).sort().join(',');
-    const host = n.el.querySelector('.body-content');
-    const needsBody = host && !n.el.classList.contains('editing') && !host.querySelector('.query-result, .query-empty');
+    const matches = matchedIds.map(id => nodesById.get(id)).filter(Boolean);
+    const matchIds = matchedIds.join(',');
+    const needsBody = canRender && !hasResults;
     if (n._lastMatchIds === matchIds) {
       if (n.shadowView) {
         const existingShadows = (n.children || []).filter(c => c._isShadow).length;
@@ -22681,11 +22723,7 @@ function updateQueryNodes() {
       if (!layoutInProgress && initComplete) requestAnimationFrame(() => { if (nodes[0]) layoutHierarchical(nodes[0]); });
     } else {
       clearShadowNodes(n);
-      if (host && !n.el.classList.contains('editing')) {
-        host.innerHTML = matches.slice(0, 10).map(m => 
-          `<div class="query-result" onclick="panToNode(${m.id})">${escapeHtml(noteText(m.titleHtml || m.text || '').slice(0, 40))}</div>`
-        ).join('') || '<div class="query-empty">No matches</div>';
-      }
+      if (canRender) renderQueryResults(host, matches);
       if (!layoutInProgress && initComplete) requestAnimationFrame(() => { if (nodes[0]) layoutHierarchical(nodes[0]); });
     }
     n._queryCount = matches.length;
@@ -23383,6 +23421,11 @@ let previewHost = null;
 function showCachedPreview(node) {
   const host = node.el.querySelector('.body-content');
   if (!host || node.el.classList.contains('editing')) return;
+  if (node.query && !node.shadowView && host.querySelector(':scope > .query-result, :scope > .query-empty')) return;
+  if (node.bodyType === 'query' && !node.query) {
+    runLiveQuery(node);
+    return;
+  }
   if (node.calendar === 'index') {
     renderCalendarLauncher(node, host);
     return;
@@ -23765,7 +23808,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.150';
+  const MINDNOTE_VERSION = '1.0.151';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -31545,7 +31588,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
 // =============================================================================
 // Keyboard Shortcuts
 // =============================================================================
-// Tab: insert child. Enter: add sibling below.
+// Tab: insert child. Enter: add sibling after. Shift+Enter: add sibling before.
 // Shift+Up/Down: reorder among siblings. Shift+Left (right node) / Shift+Right (left node): reparent to grandparent.
 // Ctrl+Z / Ctrl+Shift+Z: undo / redo.
 // Arrows: navigate. Ctrl+Down: unroll + focus body. Ctrl+Up or Ctrl+Down: roll.
@@ -31661,6 +31704,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (isEditing()) return;
+  if (e.target.closest?.('.query-result')) return;
   if (e.target.closest && e.target.closest('#editBar, #annBar, #penBar, input, textarea')) return;
 
   const n = selected;
@@ -31693,10 +31737,10 @@ document.addEventListener('keydown', (e) => {
     addChildOfType('normal');
     return;
   }
-  // Enter: add sibling below
-  if (e.key === 'Enter' && !ctrl && !shift) {
+  // Enter: add sibling after, or before with Shift.
+  if (e.key === 'Enter' && !ctrl && !e.altKey && (!shift || n.parent)) {
     e.preventDefault();
-    addSiblingOfType('normal');
+    addSiblingOfType('normal', n, null, { before: shift });
     return;
   }
   // Shift+Up/Down: reorder
@@ -32295,20 +32339,15 @@ function renderBodyByType(n) {
 }
 
 function runLiveQuery(n) {
-  const body = n.el && n.el.querySelector('.body-content');
-  if (!body) return;
+  const body = n.el?.querySelector(':scope > .body > .body-content');
+  if (!body || n.el.classList.contains('editing')) return;
+  if (n.query) {
+    updateQueryNodes();
+    return;
+  }
   const q = (n.queryText || n.text || '').toLowerCase();
   const hits = nodes.filter(nd => nd !== n && nd.text && nd.text.toLowerCase().includes(q) && !nd._isShadow);
-  body.innerHTML = hits.length
-    ? hits.map(h => '<div class="query-result" data-id="' + h.id + '">' + escapeHtml(h.text) + '</div>').join('')
-    : '<div class="query-empty">No matches</div>';
-  body.querySelectorAll('.query-result').forEach(el => {
-    el.onclick = () => {
-      const id = parseInt(el.dataset.id);
-      const target = nodes.find(nd => nd.id === id);
-      if (target && typeof resolveCrossLink === 'function') resolveCrossLink(target);
-    };
-  });
+  renderQueryResults(body, hits);
 }
 
 // Refresh queries when nodes change
