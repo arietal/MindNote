@@ -3088,19 +3088,20 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #mapTaskbar[hidden], body:has(#maxOverlay.open) #mapTaskbar, [data-map-minimized] { display: none !important; }
   #mapTaskbar:not([hidden]) ~ #canvas { bottom: var(--map-taskbar-height); }
   #mapTaskbar > button {
-    display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto;
-    max-width: min(250px, 72vw); height: 34px; padding: 0 8px 0 12px;
+    display: inline-flex; align-items: center; flex: 0 0 auto;
+    max-width: min(22ch, 48vw); height: 34px; padding: 0 10px;
     border: 1px solid #9aafc2; border-radius: 6px; background: #fff; color: #233952;
     font: 600 13px system-ui, sans-serif; cursor: pointer;
   }
   .map-taskbar-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .map-taskbar-status {
-    flex: none; border-radius: 5px; padding: 2px 5px; font-size: 11px; background: #e4f1fc; color: #1e5381;
+  #mapTaskbar > button[data-state="minimized"] {
+    border-style: dashed; background: #dfe7f0; color: #435367;
   }
-  #mapTaskbar > button[data-state="minimized"] { border-style: dashed; }
-  #mapTaskbar > button[data-state="minimized"] .map-taskbar-status { background: #e9edf2; color: #435367; }
-  #mapTaskbar > button:is(:hover, :focus-visible, [aria-current="true"]) { background: #dceeff; border-color: #327ab1; }
-  #mapTaskbar > button[aria-current="true"] { box-shadow: inset 0 -2px #327ab1; }
+  #mapTaskbar > button:hover { border-color: #327ab1; }
+  #mapTaskbar > button:focus-visible { outline: 2px solid #327ab1; outline-offset: -3px; }
+  #mapTaskbar > button[aria-current="true"] {
+    background: #d1e8fc; border-color: #327ab1; box-shadow: inset 0 -2px #327ab1;
+  }
   #canvas.panning { cursor: grabbing; user-select: none; }
   #content { position: absolute; top: 0; left: 0; width: 4000px; height: 4000px; transform-origin: 0 0; will-change: transform; contain: layout style; backface-visibility: hidden; }
   #scrollSpacer { position: relative; pointer-events: none; }
@@ -9520,7 +9521,7 @@ function renderMapTaskbar() {
   const buttons = new Map(Array.from(mapTaskbar.children, button => [Number(button.dataset.rootId), button]));
   for (const root of shown) {
     const title = noteText(root.titleHtml || '').replace(/\s+/g, ' ').trim() || 'Untitled map';
-    const status = root.minimized ? 'Minimized' : 'Open';
+    const state = root.minimized ? 'minimized' : 'open';
     let button = buttons.get(root.id);
     if (!button) {
       button = document.createElement('button');
@@ -9528,9 +9529,7 @@ function renderMapTaskbar() {
       button.dataset.rootId = root.id;
       const label = document.createElement('span');
       label.className = 'map-taskbar-title';
-      const state = document.createElement('span');
-      state.className = 'map-taskbar-status';
-      button.append(label, state);
+      button.append(label);
       mapTaskbar.append(button);
     }
     button.onclick = event => {
@@ -9541,10 +9540,10 @@ function renderMapTaskbar() {
       else selectAndPan(root);
       if (event.detail) button.blur();
     };
-    button.dataset.state = status.toLowerCase();
+    button.dataset.state = state;
     button.firstElementChild.textContent = title;
-    button.lastElementChild.textContent = status;
-    button.setAttribute('aria-label', `${title}, ${button.dataset.state}`);
+    button.title = title;
+    button.setAttribute('aria-label', `${title}, ${state}`);
     buttons.delete(root.id);
   }
   for (const button of buttons.values()) button.remove();
@@ -9555,11 +9554,7 @@ function updateMapTaskbarSelection() {
   if (mapTaskbar.hidden) return;
   const root = mainMapRoot(selected);
   for (const button of mapTaskbar.children) {
-    const minimized = button.dataset.state === 'minimized';
-    const current = !minimized && root?.id === Number(button.dataset.rootId);
-    const action = minimized ? 'Restore' : current ? 'Minimize' : 'Go to';
-    button.title = `${action} ${button.firstElementChild.textContent}`;
-    if (current) button.setAttribute('aria-current', 'true');
+    if (button.dataset.state === 'open' && root?.id === Number(button.dataset.rootId)) button.setAttribute('aria-current', 'true');
     else button.removeAttribute('aria-current');
   }
 }
@@ -23701,7 +23696,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.147';
+  const MINDNOTE_VERSION = '1.0.148';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
