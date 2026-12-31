@@ -14928,6 +14928,7 @@ function handleTableKeys(editor, event) {
   }
 
   let target;
+  let leavingTable = false;
   if (key === 'Tab') {
     const ordered = Array.from(table.rows).flatMap(row => [...row.cells]);
     const index = ordered.indexOf(cell);
@@ -14944,11 +14945,22 @@ function handleTableKeys(editor, event) {
     if (left) text.setStart(cell, 0);
     else text.setEnd(cell, cell.childNodes.length);
     if (text.toString().trim()) return false;
-    target = grid[entry.row]?.[left ? entry.column - 1 : entry.endColumn]?.cell;
+    leavingTable = !left && grid.findLast(row => row.length)?.at(-1)?.cell === cell;
+    if (leavingTable) {
+      // Move past the table's controls to the first editable line following it.
+      target = table.nextSibling;
+      while (target && (target.nodeType === Node.COMMENT_NODE ||
+        (target.nodeType === Node.TEXT_NODE && !target.textContent.trim()))) target = target.nextSibling;
+      if (!target || target.matches?.('table, br, hr, img, svg, [contenteditable="false"]')) {
+        target = document.createElement('p');
+        target.appendChild(document.createElement('br'));
+        table.after(target);
+      }
+    } else target = grid[entry.row]?.[left ? entry.column - 1 : entry.endColumn]?.cell;
   }
   if (!target || target === cell) return false;
   focusTableContent(editor, target);
-  revealTableCell(target);
+  if (target.nodeType === Node.ELEMENT_NODE) revealTableCell(target, leavingTable);
   updateTableCellActions();
   return true;
 }
@@ -25185,7 +25197,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 14;
-  const MINDNOTE_VERSION = '1.0.168';
+  const MINDNOTE_VERSION = '1.0.169';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
