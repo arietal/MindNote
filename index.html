@@ -4177,7 +4177,8 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .map-library-head, .map-library-content { padding: 16px 20px; }
   .map-library-head { display: flex; flex: none; gap: 14px; align-items: center; background: white; border-bottom: 1px solid #dfe6ee; }
   .map-library-head h2 { flex: 1; margin: 0; font-size: 21px; }
-  .map-library-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .map-library-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .map-library-footer { flex: none; padding: 8px 20px; border-top: 1px solid #dfe6ee; background: white; color: #425e79; font-size: 13px; }
   #mapLibrary button, #mapLibrary input, #mapLibrary select {
     min-height: 40px; box-sizing: border-box; font: inherit; color: inherit; border: 1px solid #cbd7e6;
     border-radius: 8px; background: white; padding: 7px 11px;
@@ -4225,6 +4226,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #mapLibrary[aria-busy="true"] .map-library-content { opacity: .66; }
   @media (max-width: 450px) {
     .map-library-head, .map-library-content { padding: 12px; }
+    .map-library-footer { padding-inline: 12px; }
   }
 #canvasModeler {
   position: fixed;
@@ -4613,6 +4615,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     <section id="mapLibraryHistory" aria-labelledby="mapLibraryHistoryTitle" hidden></section>
     <div id="mapLibraryMaps"></div>
   </section>
+  <footer id="mapLibraryVersion" class="map-library-footer"></footer>
 </dialog>
 <script>
 const formulaGuides = {
@@ -23929,7 +23932,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.159';
+  const MINDNOTE_VERSION = '1.0.160';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -29672,6 +29675,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     return isZip ? readJmmArchive(bytes) : JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   }
   const libraryDialog = document.getElementById('mapLibrary');
+  document.getElementById('mapLibraryVersion').textContent = 'HTML version ' + MINDNOTE_VERSION;
   const libraryForm = document.getElementById('mapLibraryForm');
   const libraryFolder = document.getElementById('mapLibraryFolder');
   const libraryTag = document.getElementById('mapLibraryTag');
