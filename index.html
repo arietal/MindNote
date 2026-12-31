@@ -3358,6 +3358,47 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #imageSourceDialog button:disabled { opacity: .5; cursor: default; }
   #imageSourceDialog video { display: block; width: 100%; max-height: 55dvh; margin-bottom: 8px; background: #202a34; }
   #imageSourceDialog p { margin: 8px 0 0; font-size: 13px; }
+  .video-note-player { display:block; width:100%; max-height:min(420px, 60dvh); background:#161616; object-fit:contain; }
+  .audio-note-controls { display:flex; align-items:center; flex-wrap:wrap; gap:4px; font-size:12px; }
+  .audio-note-controls button, .audio-tape button, .media-replay button {
+    font:inherit; min-height:32px; padding:4px 8px; border:1px solid #bdcbd8; border-radius:6px; color:#233548; background:white;
+  }
+  .node > .audio-note-controls { display:none; }
+  .node.rolled > .audio-note-controls { display:flex; width:max-content; max-width:270px; padding:3px; background:#f4f7fa; border-radius:6px; }
+  .node.rolled > .audio-note-controls:has(.audio-live-progress) { width:min(210px, 84vw); }
+  .audio-live-progress { display:grid; grid-template-columns:minmax(48px, 1fr) auto; align-items:center; gap:6px;
+    flex:1 0 100%; min-width:0; }
+  .audio-live-progress canvas { display:block; width:100%; height:22px; border-radius:4px; }
+  .audio-live-progress time { min-width:4ch; text-align:right; font-variant-numeric:tabular-nums; }
+  .audio-tape { padding:3px; display:grid; gap:7px; touch-action:auto; }
+  .audio-tape table { width:100%; border-collapse:collapse; font-size:12px; }
+  .audio-tape :is(td, th) { text-align:start; padding:4px; border-bottom:1px solid #d6e0e9; }
+  .audio-tape :is(td, th):first-child { width:100%; }
+  .audio-tape canvas, .media-replay canvas { width:100%; height:29px; display:block; }
+  .media-replay { border:1px solid #b8c4d1; border-radius:12px; color:#233548; background:#fff;
+    padding:0; width:min(820px, calc(100vw - 20px)); max-height:calc(100dvh - 20px); }
+  .media-replay::backdrop { background:#182a3d80; }
+  .media-replay header { display:flex; align-items:center; justify-content:space-between; padding:10px 14px; gap:8px; background:#f4f7fa; }
+  .media-replay h2 { margin:0; font-size:17px; }
+  .media-replay audio { display:block; width:100%; }
+  .replay-timeline { position:relative; margin:8px 14px; }
+  .replay-timeline input { position:absolute; inset:0; width:100%; margin:0; background:transparent; }
+  .replay-timeline input::-webkit-slider-runnable-track { background:transparent; }
+  .replay-status { margin:5px 14px; min-height:18px; font-size:13px; }
+  .replay-scene { height:min(64dvh, 560px); overflow:auto; padding:12px; border-top:1px solid #d6e0e9; }
+  .replay-card { padding:8px; border:1px solid #bdcbd8; border-radius:6px; margin:0 0 8px; background:white; box-sizing:border-box; }
+  .replay-card[data-active] { border-color:#285ea8; }
+  .replay-card h3 { font-size:15px; margin:0 0 6px; }
+  .replay-content { position:relative; display:flow-root; overflow:hidden; font-size:14px; }
+  .replay-content :is(img,video) { max-width:100%; max-height:300px; }
+  .replay-media { position:relative; width:fit-content; max-width:100%; }
+  .replay-media img { display:block; }
+  .replay-media > svg { inset:0; width:100%; height:100%; }
+  .replay-content table { border-collapse:collapse; }
+  .replay-content :is(th, td) { border:1px solid #bdcbd8; padding:3px 6px; }
+  .replay-children { margin-inline-start:14px; padding-top:6px; }
+  .replay-embedded { position:relative; min-height:50px; overflow:auto; }
+  .replay-embedded > .replay-card { position:absolute; }
   .jmm-export-dialog { width: min(540px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); box-sizing: border-box; border: 1px solid #b9c4ce; border-radius: 12px; padding: 0; color: #202a34; }
   .jmm-export-dialog::backdrop { background: #182a3d66; }
   .jmm-export-dialog h2 { font-size: 18px; margin: 0; }
@@ -3377,6 +3418,20 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #documentExport figure { margin: 12px 0; overflow-wrap: anywhere; }
   #documentExport figure button { margin-inline-end: 8px; }
   #documentExport figcaption { font-weight: 600; margin-block: 8px; }
+  #presentationView { width: min(1200px, calc(100vw - 24px)); background: #eff3f7; }
+  #presentationView[open] { display: flex; flex-direction: column; }
+  :fullscreen #presentationView { width: 100%; height: 100%; max-width: none; max-height: none; border: 0; border-radius: 0; }
+  #presentationView header { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
+  #presentationView section { overflow: auto; display: grid; flex: 1; min-height: 0; place-items: center; }
+  #presentationView article { position: relative; width: min(100%, calc((100dvh - 150px) * var(--slide-ratio)));
+    background: white; overflow: hidden; }
+  #presentationView .slide-page { position: absolute; top: 0; left: 0; transform-origin: top left;
+    box-sizing: border-box; overflow: auto; overflow-wrap: anywhere; }
+  #presentationView .slide-page h3 { margin: 0 0 0.5em; font-size: 1.6em; }
+  #presentationView .slide-page img { max-width: 100%; max-height: calc(var(--slide-height) * 0.48); object-fit: contain; }
+  #presentationView .slide-page :is(ul, ol) { padding-inline-start: 1.5em; }
+  #presentationView .slide-page ul { list-style: disc; }
+  #presentationView .slide-page li { display: list-item; padding: 0; border: 0; }
   .jmm-reference-stub { color: #56667b; text-decoration: underline dotted; }
   .palette-grid { display: grid; grid-template-columns: repeat(6, 32px); gap: 6px; padding: 4px; }
   .palette-swatch { width: 32px; height: 32px; border: 1px solid #8999a9; border-radius: 50%; cursor: pointer; }
@@ -4775,8 +4830,8 @@ const formulaGuides = {
   TAIL: ['TAIL(list, [from])', 'Keeps items from a zero-based index onward. The default skips the first item. Negative indexes count back from the end.', 'TAIL(LIST(4, 5, 6), 1) → [5,6]'],
   FIRST: ['FIRST(list)', 'Returns the first item in a list or range. An empty list returns #REF!.', 'FIRST([4, 5, 6]) → 4'],
   LAST: ['LAST(list)', 'Returns the last item in a list or range. An empty list returns #REF!.', 'LAST([4, 5, 6]) → 6'],
-  ELEMENTAT: ['ELEMENTAT(list, index)', 'Returns one item. Index 0 is the first item, and -1 is the last. An index outside the list returns #REF!.', 'ELEMENTAT([4, 5, 6], 1) → 5'],
-  SUBRANGE: ['SUBRANGE(list, from, [end], [step])', 'Takes a slice using zero-based indexes. End is excluded. Use null for an open bound and a negative step to go backward.', 'SUBRANGE(RANGE(0, 7), 1, 6, 2) → [1,3,5]'],
+  ELEMENTAT: ['ELEMENTAT(list, index) or list[index]', 'Returns one item. Index 0 is the first item, and -1 is the last. An index outside the list returns #REF!.', 'ELEMENTAT([4, 5, 6], 1) → 5', '[4, 5, 6][-1] → 6'],
+  SUBRANGE: ['SUBRANGE(list, from, [end], [step]) or list[from:end:step]', 'Takes a slice using zero-based indexes. End is excluded. Omit a bound in brackets for an open end. A negative step goes backward.', 'SUBRANGE(RANGE(0, 7), 1, 6, 2) → [1,3,5]', 'RANGE(7)[1:6:2] → [1,3,5]'],
   REVERSE: ['REVERSE(list)', 'Returns the items in reverse order.', 'REVERSE(LIST(1, 2, 3)) → [3,2,1]'],
   FLATTEN: ['FLATTEN(list)', 'Removes nested list levels while keeping item order.', 'FLATTEN(LIST(1, LIST(2, 3))) → [1,2,3]'],
   SORT: ['SORT(list, [descending])', 'Sorts comparable items in ascending order. Pass true to sort in descending order.', 'SORT(LIST(3, 1, 2), true) → [3,2,1]'],
@@ -4815,6 +4870,8 @@ const formulaGuides = {
     'For a node, use fields such as title, value, body, body_type, checked, tags, and models. A field starting with $ looks up a scoped variable on that node. For a table, use row and column names or one-based numbers. Use "left.ID" or "right.ID" to disambiguate JOIN columns.',
     'COLLECT(CHILDREN($projects), GETVALUE($_, "$owner"))',
     '$parts.GETVALUE($_row, $Cost)', '$root.$reports.$my_data.GETVALUE("Bracket", "right.Name") → Beacon'],
+  CHECKED: ['CHECKED(node)', 'Returns true if the node is checked and false otherwise. A shadow reads the original node’s checkmark.',
+    'CHECKED($task)', 'FILTER(CHILDREN(), !CHECKED($_))'],
   GETROW: ['$table.GETROW(row)', 'Returns the row’s values as a list. Use its name or one-based row number.', '$parts.GETROW($Bolt)'],
   GETCOLUMN: ['$table.GETCOLUMN(column)', 'Returns the column’s values as a list. Use its name or one-based column number.', '$parts.GETCOLUMN($Cost)'],
   ROW: ['$table.ROW(row)', 'Creates a row reference you can pass to UP or DOWN. As a result it displays the row’s values.', '$parts.UP($parts.ROW($Bolt))'],
@@ -4827,7 +4884,7 @@ const formulaGuides = {
 // The rich-text editor and numeric expression fields use the same suggestions and help.
 function createFormulaAssist({ host, named, owner, replace, cell = () => null, visualViewport = false }) {
   const functions = [...Object.keys(formulaFunctions()), ...Object.keys(formulaListArity), ...Object.keys(formulaDateFunctions),
-    'LET', 'REF', 'UP', 'DOWN', 'TABLE', 'JOIN', 'CHOICE', 'MULTIPLE_CHOICE', 'CHILDREN', 'GETVALUE'];
+    'LET', 'REF', 'UP', 'DOWN', 'TABLE', 'JOIN', 'CHOICE', 'MULTIPLE_CHOICE', 'CHILDREN', 'GETVALUE', 'CHECKED'];
   const position = { align: 'left', gap: 4, visualViewport };
   let menu, help, matches, type, index, accept, callGuide, helpAnchor;
 
@@ -5304,7 +5361,13 @@ window.TiptapBundle = {
       for (const type of ['cut', 'copy', 'paste']) {
         this.pm.addEventListener(type, event => {
           this._onFormulaClipboard(event);
-          if (!this._singleLine || type !== 'paste' || event.defaultPrevented || !event.clipboardData) return;
+          if (type !== 'paste' || event.defaultPrevented || !event.clipboardData) return;
+          if (MindMap.pasteInlineNodeLink?.(this, event.clipboardData.getData('text/plain'))
+              || MindMap.pasteEditorVideo?.(this, event.clipboardData)) {
+            event.preventDefault();
+            return;
+          }
+          if (!this._singleLine) return;
           const html = event.clipboardData.getData('text/html');
           const text = event.clipboardData.getData('text/plain');
           if (!html && !text) return;
@@ -6114,6 +6177,7 @@ window.TiptapBundle = {
         while (walker.nextNode()) nodes.push(walker.currentNode);
         nodes.forEach(textNode => {
           if (textNode.parentElement && textNode.parentElement.closest(skip)) return;
+          if (isLiteralTableCell(textNode.parentElement?.closest('td, th'))) return;
           const text = textNode.textContent;
           const matches = inlineFormulaMatches(text);
           if (!matches.length) return;
@@ -6640,6 +6704,10 @@ function isMatrixRow(node) {
     && sharesParentCanvas(node, node.parent) && isMatrixColumn(node.parent);
 }
 
+function isMatrixItem(node) {
+  return isMatrixColumn(node) || isMatrixRow(node);
+}
+
 function pillShapeFor(node) {
   node = node._source || node;
   return isMatrixColumn(node) ? node.matrixColumnShape || 'underline' : node.pillShape || 'rectangle';
@@ -6824,6 +6892,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     if (up && pointerAnnotation?.owner === n && pointerAnnotation.body) setPointerAnnotation(null);
     if (up && bodyAnnotationNode === n && (n.bodyType === 'canvas' || MindMap.isAttachmentInkNode(n))) setEditorAnnotate(false);
     if (up && MindMap.isPdfNode(n)) MindMap.closePdfViewer(n, { keepPreview: true });
+    if (up) MindMap.pauseVideoNote?.(n);
     if (up) MindMap.rememberImageScroll(n);
     n.rolledUp = up;
     updateRollButtons([n]);
@@ -6863,6 +6932,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
       if (n.attachment || n._source?.attachment) MindMap.renderAttachment(n, bodyContent);
       else if (n.bodyType === 'model3d') MindMap.mountModelNode(n, bodyContent);
       else if (n.bodyType === 'chart') MindNoteCharts.update(n, bodyContent);
+      else if (n.bodyType === 'audio') MindMap.renderAudioNote?.(n, bodyContent);
       else {
         if (n.bodyHtml) bodyContent.innerHTML = n.bodyHtml;
         // Use the same table presentation before and after the unroll reflow.
@@ -6934,20 +7004,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   };
   chk.onclick = (e) => {
     e.stopPropagation();
-    n.checked = !n.checked;
-    chk.classList.toggle('checked', n.checked);
-    updateTaskStatus(n);
-    nodes.filter(sh => sh._isShadow && sh._source === n).forEach(sh => {
-      sh.checked = n.checked;
-      const shChk = sh.el.querySelector('.chk');
-      if (shChk) shChk.classList.toggle('checked', n.checked);
-      updateTaskStatus(sh);
-    });
-    // Update parent progress bars
-    let p = n.parent;
-    while (p) { if (p.checkSummary || p.checkProgress) updateCheckDisplay(p); p = p.parent; }
-    drawEdges();
-    setTimeout(() => drawEdges(), 300);
+    toggleNodeCheckmark(n);
   };
   el.addEventListener('dblclick', e => {
     if (selectingNodes) return;
@@ -7197,8 +7254,8 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
         stopWaiting();
         if (canMove && !selectingNodes) {
           gesture = 'nodeDrag';
-          const matrixMove = isMatrixColumn(n) || isMatrixRow(n);
-          startDrag(n, e, matrixMove, ev, matrixMove);
+          const matrixOnly = isMatrixItem(n);
+          startDrag(n, e, matrixOnly, ev, matrixOnly);
         }
       }
     };
@@ -7303,7 +7360,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
 }
 
 function isTitleHidden(node) {
-  return !!(node._source || node).titleHidden;
+  return !!(node.titleHidden || node._source?.titleHidden);
 }
 function updateNodeAppearance(n) {
   const { bodyFrameInvisible, frameShadow } = n._source || n;
@@ -7320,7 +7377,7 @@ function updateNodeAppearance(n) {
   }
 }
 function bodyHasContent(n) {
-  if ((n.query && !n.shadowView) || n.bodyType === 'query' || n.calendar === 'index' || ['canvas', 'model3d', 'chart'].includes(n.bodyType) || isTitleHidden(n) || n.attachment || n._source?.attachment
+  if ((n.query && !n.shadowView) || n.bodyType === 'query' || n.calendar === 'index' || ['canvas', 'model3d', 'chart', 'audio'].includes(n.bodyType) || isTitleHidden(n) || n.attachment || n._source?.attachment
       || n.children?.some(child => child._inBody && !sharesParentCanvas(child, n))) return true;
   const h = (n.bodyHtml || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, '').trim();
   const hasText = h.length > 0 || /<table|<img|<ul|<ol/i.test(n.bodyHtml || '');
@@ -7334,6 +7391,7 @@ function updateRollButtons(targets = nodes) {
   targets.forEach(nd => {
     if (!nd.el) return;
     updateNodeAppearance(nd);
+    if (nd.bodyType === 'audio') MindMap.updateAudioControls?.(nd);
     const btn = nd.el.querySelector('.rollup');
     if (!btn) return;
     // Show if selected, or if has body content and rolled up
@@ -7452,8 +7510,10 @@ function updateNodeButtons() {
   const star = document.getElementById('btnAddSibling');
   const n = selected;
   const addingEvent = !!(n && calendarMonthForDay(n));
-  plus.title = addingEvent ? 'Add event' : 'Add child';
+  const category = isMatrixColumn(n);
+  plus.title = addingEvent ? 'Add event' : category ? 'Add card' : 'Add child';
   plus.setAttribute('aria-label', plus.title);
+  star.title = category ? 'Add category' : 'Add sibling';
   if (selectingNodes || multi.size !== 1 || !hasNodeBox(n)) {
     plus.style.display = 'none';
     star.style.display = 'none';
@@ -7478,10 +7538,12 @@ function updateNodeButtons() {
     button.style.position = inMax ? 'fixed' : 'absolute';
     button.style.zIndex = inMax ? '300' : '20';
   }
-  plus.style.left = (n.side === 'left' ? x - 28 : x + width + (inMax ? 8 : 10)) + 'px';
-  plus.style.top = (y + titleHeight / 2 - 11) + 'px';
-  star.style.left = (x + width / 2 - 11) + 'px';
-  star.style.top = ((bottom - origin.top) / scale + 6) + 'px';
+  const swap = category && !inMax;
+  const [sideButton, bottomButton] = swap ? [star, plus] : [plus, star];
+  sideButton.style.left = (!swap && n.side === 'left' ? x - 28 : x + width + (inMax ? 8 : 10)) + 'px';
+  sideButton.style.top = (y + titleHeight / 2 - 11) + 'px';
+  bottomButton.style.left = (x + width / 2 - 11) + 'px';
+  bottomButton.style.top = ((bottom - origin.top) / scale + 6) + 'px';
   plus.style.display = addingEvent && isReadingNote(n) ? 'none' : 'block';
   star.style.display = n.parent && !n.isNestedMapRoot && !(n._isShadow && !n.parent._isShadow) ? 'block' : 'none';
   n.updateFoldBtn?.();
@@ -7603,6 +7665,7 @@ async function editNotePart(node, part) {
     MindNoteCharts.open(node);
     return;
   }
+  if (node.bodyType === 'audio') return;
   if (MindMap.isAttachmentInkNode(node)) {
     await openAttachmentAnnotation(node);
   } else if (node.bodyType === 'canvas' || (hasTextBody(node) && node.bodyMode === 'draw')) {
@@ -9038,7 +9101,7 @@ const MindNoteCharts = (() => {
   return { sanitize, formulaSources, open, initialize, update, refresh, excerpt };
 })();
 
-const NEW_NODE_LABELS = { canvas: 'New map', document: 'New document', query: 'New query', model3d: '3D Model', calendar: 'Calendar', chart: 'Chart' };
+const NEW_NODE_LABELS = { canvas: 'New map', document: 'New document', query: 'New query', model3d: '3D Model', calendar: 'Calendar', chart: 'Chart', audio: 'Audio' };
 
 function newBranchNoteY(parent, y) {
   if (branchLayoutFor(parent) !== 'absolute') return y;
@@ -9067,6 +9130,7 @@ function addChildOfType(type, parent = selected, attachment = null, { title, bod
   if (attachment) initAttachmentNode(child, attachment);
   if (type === 'model3d') openNewModelNodeBody(child);
   if (type === 'chart') MindNoteCharts.initialize(child);
+  if (type === 'audio') MindMap.initializeAudioNote(child);
   if (type === 'calendar') initializeCalendar(child);
   const shadows = createShadowsForChild(child);
   child.el.style.opacity = '1';
@@ -9099,6 +9163,7 @@ function addSiblingOfType(type, current = selected, attachment = null, { before 
   if (attachment) initAttachmentNode(sib, attachment);
   if (type === 'model3d') openNewModelNodeBody(sib);
   if (type === 'chart') MindNoteCharts.initialize(sib);
+  if (type === 'audio') MindMap.initializeAudioNote(sib);
   if (type === 'calendar') initializeCalendar(sib);
   if (parent.updateFoldBtn) parent.updateFoldBtn();
   const shadows = createShadowsForChild(sib, source, before);
@@ -9139,9 +9204,11 @@ function showTypeMenu(anchor, onPick, floating = false, actions = [], page = 0) 
     { t: 'image', label: 'Image', icon: MENU_ICONS.image },
     { t: 'attachment', label: floating ? 'Attachment' : anchor.id === 'btnAddSibling' ? 'Attachment sibling' : 'Attachment child', icon: MENU_ICONS.attachment },
     { t: 'calendar', label: 'Calendar', icon: MENU_ICONS.calendar },
-    { t: 'chart', label: 'Chart', icon: MENU_ICONS.chart }
+    { t: 'chart', label: 'Chart', icon: MENU_ICONS.chart },
+    { t: 'audio', label: 'Audio', icon: '<path d="M4 10v4m4-7v10m4-13v16m4-12v8m4-6v4"/>' },
+    { t: 'video', label: 'Video', icon: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>' }
   ] : [];
-  const common = nodeTypes.filter(item => !['query', 'floating', 'calendar', 'chart'].includes(item.t));
+  const common = nodeTypes.filter(item => !['query', 'floating', 'calendar', 'chart', 'audio', 'video'].includes(item.t));
   const primaryActions = actions.filter(item => !item.secondary);
   const secondaryActions = actions.filter(item => item.secondary);
   const items = creationMenuPage([...primaryActions, ...common, ...nodeTypes.filter(item => !common.includes(item)), ...secondaryActions],
@@ -9165,8 +9232,8 @@ function showTypeMenu(anchor, onPick, floating = false, actions = [], page = 0) 
   positionPopup(typeMenu, anchor, { align: 'left', gap: 4 });
 }
 function createBranchNote(node, placement, type) {
-  if (type === 'attachment' || type === 'image') {
-    MindMap.pickAttachment(node, type === 'image' ? 'image/*' : '', { placement });
+  if (type === 'attachment' || type === 'image' || type === 'video') {
+    MindMap.pickAttachment(node, type === 'attachment' ? '' : type + '/*', { placement });
   } else if (placement === 'sibling') {
     addSiblingOfType(type, node);
   } else {
@@ -9367,7 +9434,7 @@ async function pasteEditorText(editor, range) {
       : await navigator.clipboard.readText();
     if (editor !== tiptapEditor || !editor.view.dom.contains(range.commonAncestorContainer)) return;
     if (!text) { alert('There is no text on the clipboard.'); return; }
-    editor.runCommand('insertText', text, range);
+    if (!MindMap.pasteInlineNodeLink(editor, text, range)) editor.runCommand('insertText', text, range);
   } catch {
     alert('MindNote could not read the clipboard.');
   }
@@ -9411,8 +9478,8 @@ function showPressMenu(target, popupAnchor = null) {
     );
   }
   showTypeMenu(anchor, spot ? type => {
-    if (type === 'attachment' || type === 'image') {
-      MindMap.pickAttachment(spot.owner || spot.root, type === 'image' ? 'image/*' : '', { placement: 'floating', spot });
+    if (type === 'attachment' || type === 'image' || type === 'video') {
+      MindMap.pickAttachment(spot.owner || spot.root, type === 'attachment' ? '' : type + '/*', { placement: 'floating', spot });
     }
     else createFloatingAt(spot, type);
   } : null, true, actions);
@@ -9658,11 +9725,15 @@ function isEditorLineBreak(event) {
 function hasOwn(record, key) {
   return Object.prototype.hasOwnProperty.call(record, key);
 }
+function hiddenPresentationSlide(node) {
+  return !!node.slideHidden && (node._source || node).presentationRole === 'slide';
+}
 function walkTree(n, fn, depth = 0, options = {}) {
   fn(n, depth);
   if (n.folded) return;
   for (const child of n.children || []) {
     if (options.skipFolded && child.folded) continue;
+    if (options.omitHiddenSlides && hiddenPresentationSlide(child)) continue;
     if (options.omitAttachmentAnnotations && child.attachmentAnchor && MindMap.isAttachmentInkNode(n)) continue;
     walkTree(child, fn, depth + 1, options);
   }
@@ -9943,6 +10014,27 @@ function showNodeMenu(n, anchor) {
     open.onclick = () => { hideMenu(); n.calendar === 'index' ? openCalendar(n) : setMaximized(true, n); };
     menu.appendChild(open);
   }
+  const presentationRole = (n._source || n).presentationRole;
+  if (presentationRole === 'deck' || presentationRole === 'slide') {
+    const open = menuAction(presentationRole === 'deck' ? 'Present' : 'View slide', MENU_ICONS.document);
+    open.onclick = () => { hideMenu(); MindMap.showPresentation(n); };
+    menu.append(open);
+    if (presentationRole === 'slide' && !isReadingNote(n)) {
+      const visibility = menuAction(n.slideHidden ? 'Include slide' : 'Hide slide', MENU_ICONS.settings);
+      visibility.onclick = () => {
+        hideMenu();
+        const hidden = !!n.slideHidden;
+        const set = value => {
+          n.slideHidden = value;
+          markMapDirty();
+          MindMap.saveLibraryEdit?.();
+        };
+        pushHistory({ undo: () => set(hidden), redo: () => set(!hidden) });
+        set(!hidden);
+      };
+      menu.append(visibility);
+    }
+  }
   if (isMatrixRoot(n) && !isReadingNote(n)) {
     const entry = menuAction('Entry Form', MENU_ICONS.block);
     entry.onclick = () => { hideMenu(); showMatrixEntryForm(n); };
@@ -10124,9 +10216,10 @@ function showNodeMenu(n, anchor) {
 function showNodeCreationMenu(node, anchor) {
   const menu = document.createElement('div');
   menu.className = 'menu open action-menu';
+  const category = isMatrixColumn(node);
   const choices = [
-    ['child', 'Create child', '<path d="M12 4v16M4 12h16"/>', 'Tab'],
-    ['sibling', 'Create sibling', '<path d="M12 3v18M4 7l16 10M4 17 20 7"/>', 'Enter']
+    ['child', category ? 'Create card' : 'Create child', '<path d="M12 4v16M4 12h16"/>', category ? 'Enter' : 'Tab'],
+    ['sibling', category ? 'Create category' : 'Create sibling', '<path d="M12 3v18M4 7l16 10M4 17 20 7"/>', category ? 'Tab' : 'Enter']
   ];
   for (const [placement, label, icon, shortcut] of choices) {
     if (placement === 'sibling' && (!node.parent || node.isNestedMapRoot || (node._isShadow && !node.parent._isShadow))) continue;
@@ -10136,6 +10229,26 @@ function showNodeCreationMenu(node, anchor) {
       createBranchNote(node, placement, type);
     });
     menu.append(choice);
+  }
+  if (!isReadingNote(node)) {
+    const importDocument = menuAction('Import document', MENU_ICONS.document);
+    importDocument.onclick = () => {
+      hideMenu();
+      MindMap.importOfficeDocument(node);
+    };
+    menu.append(importDocument);
+    const importWorkbook = menuAction('Import workbook', MENU_ICONS.chart);
+    importWorkbook.onclick = () => {
+      hideMenu();
+      MindMap.importOfficeWorkbook(node);
+    };
+    menu.append(importWorkbook);
+    const importPresentation = menuAction('Import presentation', MENU_ICONS.document);
+    importPresentation.onclick = () => {
+      hideMenu();
+      MindMap.importOfficePresentation(node);
+    };
+    menu.append(importPresentation);
   }
   if (!node.rolledUp && !isReadingNote(node)) {
     const floating = nodeSubmenuButton('Add floating note', MENU_ICONS.floating);
@@ -10512,7 +10625,10 @@ function showNodeSettings(n) {
     if (isMatrixColumn(appearance)) {
       appearance.matrixColumnShape = fields.shape.value === 'underline' ? undefined : fields.shape.value;
     } else appearance.pillShape = fields.shape.value;
-    appearance.titleHidden = !fields.showTitle.checked;
+    if (fields.showTitle.checked !== !isTitleHidden(n)) {
+      if (n._source && fields.showTitle.checked) delete n.titleHidden;
+      appearance.titleHidden = !fields.showTitle.checked;
+    }
     appearance.bodyFrameInvisible = fields.bodyFrameInvisible.checked;
     appearance.frameShadow = fields.frameShadow.checked;
     appearance.pillColors = sanitizePillColors(pillColors);
@@ -12993,7 +13109,7 @@ function showGroupReparentPreview(sources) {
   return preview;
 }
 
-function startDrag(n, e, reparentMode, firstMove, matrixMove = false, selectOnRelease = false, sources = null) {
+function startDrag(n, e, reparentMode, firstMove, matrixOnly = false, selectOnRelease = false, sources = null) {
   if (!sources && pointerAnnotation && selected !== n) select(n);
   const group = [];
   function collect(nd) {
@@ -13006,7 +13122,7 @@ function startDrag(n, e, reparentMode, firstMove, matrixMove = false, selectOnRe
   const matrixFrames = reparentMode ? matrixLaneFrames(nodes.filter(node =>
     node.el.isConnected && node.el.style.display !== 'none' && !node.el.hasAttribute('data-hidden-layer'))) : null;
   const redrawDragClouds = !reparentMode && !n._inBody && cloudControls.size > 0;
-  drag = { n, sx: e.clientX, sy: e.clientY, group, reparentMode, matrixMove, matrixFrames, selectOnRelease,
+  drag = { n, sx: e.clientX, sy: e.clientY, group, reparentMode, matrixOnly, matrixFrames, selectOnRelease,
     sources, pointerId: e.pointerId };
   n.el.style.transition = 'none';
   n.el.classList.add('dragging');
@@ -13105,7 +13221,7 @@ function endDrag(ev) {
     for (const node of d.sources) node.el.classList.remove('multi-reparenting');
     clearDropHighlight();
     if (ev?.type === 'pointerup' && !d.preview.hidden) {
-      const target = dropDestination(ev, d.n, false, d.sources);
+      const target = dropDestination(ev, d.n, d.sources);
       if (canDropSelectedNodes(d.sources, target)) {
         moveSelectedNodes(d.sources, target);
         return;
@@ -13117,7 +13233,7 @@ function endDrag(ev) {
     }
     return;
   }
-  const destination = d.reparentMode && ev?.type === 'pointerup' ? dropDestination(ev, d.n, d.matrixMove) : null;
+  const destination = d.reparentMode && ev?.type === 'pointerup' ? dropDestination(ev, d.n) : null;
   if (d.reparentMode) {
     clearDropHighlight();
     d.n.el.style.outline = '';
@@ -13140,8 +13256,8 @@ function endDrag(ev) {
     drawEdges();
     if (typeof redrawAnnotations === 'function') redrawAnnotations();
     updateNodeButtons();
-    if (destination?.type === 'matrix' && d.matrixMove) applyDropAction('move', d.n, destination);
-    else if (destination && !d.matrixMove) showDropActions(ev, d.n, destination);
+    if (destination?.type === 'matrix' && isMatrixItem(d.n)) applyDropAction('move', d.n, destination);
+    else if (destination && !d.matrixOnly) showDropActions(ev, d.n, destination);
     queueJmmLayoutSave();
     return;
   } else if (d.n.parent && !d.n.isNestedMapRoot) {
@@ -13195,7 +13311,7 @@ function endDrag(ev) {
 
 function highlightDropTarget(event, dragged, sources = null) {
   clearDropHighlight();
-  const destination = dropDestination(event, dragged, drag?.matrixMove, sources);
+  const destination = dropDestination(event, dragged, sources);
   if (!destination || destination.type === 'reposition') return;
   if (sources ? !canDropSelectedNodes(sources, destination) : dependencyReaches(dragged, destination.parent)) return;
   if (destination.type === 'matrix') {
@@ -13305,7 +13421,7 @@ function matrixDropDestination(element, point, dragged, sources = [dragged]) {
   };
 }
 
-function dropDestination(event, dragged, matrixMove = drag?.matrixMove, sources = null) {
+function dropDestination(event, dragged, sources = null) {
   const point = { x: event.clientX, y: event.clientY };
   const moving = sources || [dragged];
   const moved = new Set(moving);
@@ -13318,7 +13434,7 @@ function dropDestination(event, dragged, matrixMove = drag?.matrixMove, sources 
   };
   const currentBody = !sources && dragged._inBody ? dragged.el.parentElement?.parentElement : null;
   const targets = document.elementsFromPoint(point.x, point.y);
-  if (matrixMove) {
+  if (isMatrixItem(dragged)) {
     const lane = targets.find(element => element.hasAttribute('data-matrix-column'));
     const destination = lane && matrixDropDestination(lane, point, dragged, moving);
     if (destination) return destination;
@@ -14325,11 +14441,15 @@ function inlineFormulaMatches(text) {
   return matches;
 }
 
+function isLiteralTableCell(cell) {
+  return !!cell && cell.dataset.tableLiteral === cell.textContent;
+}
+
 function tableFormulaSource(cell) {
   const saved = cell.dataset.formula?.trim();
   if (saved?.startsWith('=')) return saved;
   const trim = text => text.replace(/^[\s\u200b]+|[\s\u200b]+$/g, '');
-  if (cell.querySelector('table')) return null;
+  if (isLiteralTableCell(cell) || cell.querySelector('table')) return null;
   const text = trim(cell.textContent);
   if (text.startsWith('=')) return text;
   const value = cell.querySelector('.formula-value[data-formula], .formula-span[data-formula]');
@@ -14397,7 +14517,7 @@ function decorateInlineFormulas(root, evaluate, include = () => true) {
   textNodes.forEach(textNode => {
     if (textNode.parentElement?.closest('.formula-span, .formula-value, .formula-editing, .formula-table-result, [contenteditable="false"]')) return;
     const cell = textNode.parentElement?.closest('td, th');
-    if (cell && tableFormulaSource(cell)) return;
+    if (cell && (isLiteralTableCell(cell) || tableFormulaSource(cell))) return;
     const text = textNode.textContent;
     const matches = inlineFormulaMatches(text).filter(({ formula }) => include(formula));
     if (!matches.length) return;
@@ -14576,7 +14696,7 @@ function titleEditRange(editor, node) {
 
 function openTiptapEditor(n, field, draft = null) {
   if (isReadingNote(n)) return;
-  if ((['canvas', 'model3d'].includes(n.bodyType) || n.attachment || n._source?.attachment) && field === 'body') return;
+  if ((['canvas', 'model3d', 'audio'].includes(n.bodyType) || n.attachment || n._source?.attachment) && field === 'body') return;
   if (editingNode && (editingNode !== n || editingField !== field)) {
     const annotation = editingNode === n ? pausedAttachmentAnnotation : null;
     closeTiptapEditor({ reflow: false, keepFullScreen: !!editorSaved?.element.contains(n.el) });
@@ -16510,6 +16630,11 @@ const styleTB = createToolbar({ id: 'styleMenu', rows: [
     { label: 'Mono', data: { style: 'pre' }, onClick: () => applyStyle('pre') },
   ]},
   ...fontToolbarRows(applyFont, applyFontSize, { sizeRowId: 'styleFontSize' }),
+  { id: 'styleParagraphDirection', label: 'Paragraph direction', exclusive: true, buttons: [
+    { label: '¶ →', title: 'Left to right', data: { direction: 'ltr' }, onClick: () => applyParagraphDirection('ltr') },
+    { label: '← ¶', title: 'Right to left', data: { direction: 'rtl' }, onClick: () => applyParagraphDirection('rtl') },
+    { label: 'Auto', title: 'Automatic direction', data: { direction: 'auto' }, onClick: () => applyParagraphDirection('auto') },
+  ]},
   { exclusive: true, buttons: [
     { icon: svg('<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="10" x2="15" y2="10"/><line x1="3" y1="14" x2="21" y2="14"/><line x1="3" y1="18" x2="15" y2="18"/>'), title: 'Align left', data: { align: 'left' }, onClick: () => applyAlign('left') },
     { icon: svg('<line x1="3" y1="6" x2="21" y2="6"/><line x1="6" y1="10" x2="18" y2="10"/><line x1="3" y1="14" x2="21" y2="14"/><line x1="6" y1="18" x2="18" y2="18"/>'), title: 'Align center', data: { align: 'center' }, onClick: () => applyAlign('center') },
@@ -16561,6 +16686,25 @@ function applyAlign(a) {
   tiptapEditor.runCommand(textAlignCommands[a]);
   updateToolbarState(tiptapEditor);
 }
+const paragraphBlocks = 'p, h1, h2, h3, h4, h5, h6, pre, li, div';
+function applyParagraphDirection(direction) {
+  const editor = tiptapEditor;
+  let range = editor?.selectionRange();
+  if (!range || editingField !== 'body') return;
+  const host = editor.view.dom;
+  const selectedBlocks = () => [...host.querySelectorAll(paragraphBlocks)].filter(block =>
+    range.intersectsNode(block) && ![...block.children].some(child => child.matches(paragraphBlocks) && range.intersectsNode(child)));
+  let blocks = selectedBlocks();
+  if (!blocks.length) {
+    editor.runCommand('formatBlock', 'p', range);
+    range = editor.selectionRange();
+    if (!range) return;
+    blocks = selectedBlocks();
+  }
+  for (const block of blocks) block.dir = direction;
+  host.dispatchEvent(new Event('input', { bubbles: true }));
+  updateToolbarState(editor);
+}
 function applyVAlign(v) {
   const cell = editorTableCell();
   if (!cell) return;
@@ -16590,6 +16734,14 @@ function updateToolbarState(editor) {
   const color = document.queryCommandValue('foreColor');
   const selectedColor = color ? toHex(color) : '#000000';
   const cell = editorTableCell(editor);
+  const paragraph = range.startContainer.parentElement?.closest(paragraphBlocks);
+  const direction = paragraph?.getAttribute('dir') || 'auto';
+  document.getElementById('styleParagraphDirection').style.display = editingField === 'body' ? '' : 'none';
+  for (const button of styleTB.el.querySelectorAll('[data-direction]')) {
+    const active = button.dataset.direction === direction;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
   const vertical = cell?.style.verticalAlign || 'middle';
   document.getElementById('styleCellVAlign').style.display = cell ? '' : 'none';
   styleTB.el.querySelectorAll('[data-style]').forEach(button => button.classList.toggle('active', button.dataset.style === block));
@@ -19944,6 +20096,7 @@ function createFloatingAt(spot, type, attachment = null) {
   if (type === 'label') n.setRolled(false, { animate: false });
   if (type === 'model3d') openNewModelNodeBody(n);
   if (type === 'chart') MindNoteCharts.initialize(n);
+  if (type === 'audio') MindMap.initializeAudioNote(n);
   const shadows = placement || pdfOverlayBranch(n) ? createShadowsForChild(n) : [];
   const selectedView = shadows.find(shadow => shadow.parent === view) || n;
   setNodePos(n);
@@ -22135,8 +22288,8 @@ class FormulaAST {
   node(type, start, data = {}) {
     return { type, start, end: this.pos, ...data };
   }
-  expr(minimum = 1, closing = '') {
-    let left = this.unary();
+  expr(minimum = 1, closing = '', sliceBound = false) {
+    let left = this.unary(sliceBound);
     while (true) {
       this.skipWs();
       const start = this.pos;
@@ -22147,17 +22300,46 @@ class FormulaAST {
         this.pos = start;
         return left;
       }
-      const right = this.expr(precedence + (op === '**' ? 0 : 1), closing);
+      const right = this.expr(precedence + (op === '**' ? 0 : 1), closing, sliceBound);
       left = this.node('binop', left.start, { op, left, right });
     }
   }
-  unary() {
+  unary(sliceBound) {
     this.skipWs();
     const start = this.pos;
     const op = this.read(/[+\-!](?!=)/y);
-    if (!op) return this.primary();
-    const arg = this.unary();
+    if (!op) return this.postfix(sliceBound);
+    const arg = this.unary(sliceBound);
     return this.node('unary', start, { op, arg });
+  }
+  postfix(sliceBound) {
+    let target = this.primary(sliceBound);
+    while (this.take('[')) {
+      const bound = () => {
+        this.skipWs();
+        const next = this.input[this.pos];
+        // A top-level colon separates bounds. Parenthesized references still support depth.
+        return next === ':' || next === ']' ? null : this.expr(1, '', true);
+      };
+      const start = bound();
+      const args = [target];
+      let name = 'ELEMENTAT';
+      if (this.take(':')) {
+        name = 'SUBRANGE';
+        const missing = () => this.node('literal', this.pos, { value: null });
+        args.push(start ?? missing(), bound() ?? missing());
+        if (this.take(':')) {
+          const step = bound();
+          if (step) args.push(step);
+        }
+      } else {
+        if (!start) this.fail('Enter an index or slice inside the brackets.');
+        args.push(start);
+      }
+      const closed = this.expect(']');
+      target = this.node(closed ? 'call' : 'pending', target.start, { name, args, closed });
+    }
+    return target;
   }
   list(end) {
     const items = [];
@@ -22166,7 +22348,7 @@ class FormulaAST {
     const closed = this.expect(end, 'Expected a comma or “' + end + '”. Separate the arguments or close the list.');
     return { items, closed };
   }
-  primary() {
+  primary(sliceBound) {
     this.skipWs();
     const start = this.pos;
     if (this.take('(')) {
@@ -22186,7 +22368,7 @@ class FormulaAST {
     if (this.take('#REF!')) return this.node('brokenReference', start);
     const number = this.read(formulaNumberToken);
     if (number) return this.node('literal', start, { value: formulaLiteralNumber(number) });
-    if (this.take('$')) return this.reference(start);
+    if (this.take('$')) return this.reference(start, sliceBound);
     const name = this.read(/[a-z_]\w*/iy);
     if (!name) {
       if (this.draft && this.pos === this.input.length) return this.node('pending', start);
@@ -22236,7 +22418,7 @@ class FormulaAST {
     if (this.draft) return this.node('pending', start);
     this.fail('This string is missing its closing quote. Add a matching ' + quote + ' at the end.', start, this.input.length);
   }
-  reference(start) {
+  reference(start, sliceBound) {
     const first = this.read(/@?\w+/y);
     if (!first) {
       if (this.draft && /^@?\s*$/.test(this.input.slice(this.pos))) {
@@ -22285,7 +22467,7 @@ class FormulaAST {
     }
     if (path.length === 1 && first === '_') return this.node('currentValue', start, { end });
     const range = [];
-    while (range.length < 2 && this.take(':')) {
+    while (!sliceBound && range.length < 2 && this.take(':')) {
       const depth = this.read(/\d+|\*/y);
       if (!depth) {
         if (this.draft && this.pos === this.input.length) return this.node('ref', start, { path, range, incomplete: true });
@@ -23041,6 +23223,14 @@ function evalAST(node, fns, named, owner, readNode, runtime, observeNumber) {
         return formulaNodeField(formulaNodeArgument(node.args[0], named, owner, evaluate),
           resolve(evaluate(node.args[1])), named, readNode, node.args[1]);
       }
+      if (node.name === 'CHECKED') {
+        if (node.args.length !== 1) {
+          if (!node.closed && !node.args.length) throw FORMULA_PENDING;
+          throw new FormulaProblem('#ERR', 'CHECKED needs one node reference.', node);
+        }
+        return formulaNodeField(formulaNodeArgument(node.args[0], named, owner, evaluate),
+          'checked', named, readNode, node.args[0]);
+      }
       if (node.name === 'JOIN') return evaluateFormulaJoin(node, named, evaluate);
       if (CHOICE_FUNCTIONS.has(node.name)) return evaluateFormulaChoice(node, named, evaluate);
       if (node.name === 'TABLE') {
@@ -23667,7 +23857,10 @@ function removeNode(n, { refreshQueries = true } = {}) {
   if (parent && idx >= 0) parent.children.splice(idx, 1);
   if (parent && parent.updateFoldBtn) parent.updateFoldBtn();
   // Remove elements and from nodes array
-  subtree.forEach(x => { if (x.el) x.el.remove(); });
+  subtree.forEach(x => {
+    MindMap.closeVideoNote?.(x);
+    if (x.el) x.el.remove();
+  });
   nodes = nodes.filter(x => !ids.has(x.id));
   refreshNodeSelection(parent || nodes[0]);
   if (!parent) renderMapTaskbar();
@@ -23688,7 +23881,10 @@ function restoreSubtree(subtree, parent, idx) {
     if (parent.updateFoldBtn) parent.updateFoldBtn();
   }
   // Re-add elements to DOM
-  subtree.forEach(x => { if (x.el && !x.el.parentNode) content.appendChild(x.el); });
+  subtree.forEach(x => {
+    if (x.el && !x.el.parentNode) content.appendChild(x.el);
+    MindMap.restoreVideoNote?.(x);
+  });
   // Force query refresh
   nodes.forEach(q => { if (q.query) q._lastMatchIds = null; });
   if (typeof updateQueryNodes === 'function') updateQueryNodes();
@@ -24031,6 +24227,20 @@ function updateTaskStatus(n) {
   const title = n.el.querySelector('.title');
   if (title && !title.contains(badge)) title.appendChild(badge);
 }
+function toggleNodeCheckmark(view) {
+  const source = view._source || view;
+  const checked = !source.checked;
+  const shadows = nodes.filter(node => node._source === source);
+  for (const node of [source, ...shadows]) {
+    node.checked = checked;
+    for (let parent = node.parent; parent; parent = parent.parent) {
+      if (parent.checkSummary) updateCheckDisplay(parent);
+    }
+  }
+  layoutAffectedBranches([view, source, ...shadows]);
+  MindMap.saveLibraryEdit?.();
+}
+
 function updateCheckDisplay(n) {
   const chk = n.el.querySelector('.chk');
   const bar = n.el.querySelector('.progress-bar');
@@ -24265,6 +24475,13 @@ function saveBodyFormulaChoice(view, root, element, key, label) {
   pushHistory({ undo: () => apply(before, previous), redo: () => apply(after, key) });
 }
 
+const nodeFieldFormula = /\b(?:GETVALUE|CHECKED)\s*\(/i;
+const bracketFormula = /[\w)\]]\s*\[/;
+function isInlineLiveFormula(source) {
+  return formulaDateCall.test(source) || nodeFieldFormula.test(source) || bracketFormula.test(source)
+    || /\b(?:TABLE|CHOICE|CHOOSE|MULTIPLE_CHOICE|CHILDREN)\s*\(|^=\s*[\$\[]/.test(source);
+}
+
 function updateTableFormulas() {
   const evaluate = createFormulaEvaluator(namedFormulaNodes(nodes)).expression;
   for (const node of nodes) {
@@ -24275,13 +24492,12 @@ function updateTableFormulas() {
     const selectChoice = !isReadingNote(node) && ((element, key, label) => saveBodyFormulaChoice(node, host, element, key, label));
     refreshTableFormulaValues(host, (expr, report, cell) => evaluate(expr, node, report, cell), selectChoice);
     if (!node.attachment && !['canvas', 'model3d'].includes(node.bodyType)) {
-      decorateInlineFormulas(host, expr => evaluate(expr, node), formula =>
-        formulaDateCall.test(formula) || /\b(?:TABLE|CHOICE|CHOOSE|MULTIPLE_CHOICE|CHILDREN|GETVALUE)\s*\(|^=\s*[\$\[]/.test(formula));
+      decorateInlineFormulas(host, expr => evaluate(expr, node), isInlineLiveFormula);
     }
     for (const span of host.querySelectorAll('span:is(.formula-value, .formula-span)[data-formula]')) {
       const source = span.dataset.formula;
       const dateFormula = formulaDateCall.test(source);
-      if (!source.startsWith('=') || (!dateFormula && !/\b(?:TABLE|CHOICE|CHOOSE|MULTIPLE_CHOICE|CHILDREN|GETVALUE)\s*\(|\$|^=\s*\[/.test(source))) continue;
+      if (!source.startsWith('=') || (!isInlineLiveFormula(source) && !source.includes('$'))) continue;
       if (span.closest('.formula-table-result, .ProseMirror[contenteditable="true"]')) continue;
       let diagnostic;
       const value = evaluate(source.slice(1), node, message => { diagnostic = message; }, null, span.dataset.formulaChoice);
@@ -24295,7 +24511,7 @@ function updateTableFormulas() {
         else delete span.dataset.formulaDiagnostic;
       }
       if (dateFormula || value instanceof FormulaTableDisplay || Array.isArray(value) || span.querySelector('.formula-table-result')
-        || CHOICE_FORMULA.test(source) || /\bGETVALUE\s*\(/i.test(source)) {
+        || CHOICE_FORMULA.test(source) || nodeFieldFormula.test(source) || bracketFormula.test(source)) {
         span.dataset.formulaValue = formulaDisplayText(value);
         formulaTextContainer(span).replaceChildren(formulaDisplayContent(value));
       }
@@ -24898,22 +25114,7 @@ function createShadowNode(source, parent, attachmentOverlay = false, { includeCh
       });
     }
   }
-  const chk = sh.el.querySelector('.chk');
-  if (chk) {
-    chk.style.display = source.checkEnabled ? 'block' : 'none';
-    chk.classList.toggle('checked', !!source.checked);
-    chk.onclick = (e) => {
-      e.stopPropagation();
-      source.checked = !source.checked;
-      sh.checked = source.checked;
-      chk.classList.toggle('checked', !!source.checked);
-      const srcChk = source.el.querySelector('.chk');
-      if (srcChk) srcChk.classList.toggle('checked', !!source.checked);
-      if (source.updatePillWidth) source.updatePillWidth();
-      updateTaskStatus(sh);
-      updateTaskStatus(source);
-    };
-  }
+  updateCheckDisplay(sh);
   updateTaskStatus(sh);
   applyDepthColors([sh]);
   updateNodeAppearance(sh);
@@ -25425,6 +25626,8 @@ function createFormulaEvaluator(named) {
       const nested = !source && cell.querySelector('table');
       const value = source ? evaluate(source, owner, undefined, undefined, cell, cell.dataset.formulaChoice)
         : nested && nested.textContent.trim() === plain ? new FormulaTableValue({ table: nested, owner, name: nested.dataset.tableVariable })
+        : isLiteralTableCell(cell) ? cell.textContent
+        : cell.dataset.tableType === 'boolean' && /^(?:TRUE|FALSE)$/.test(plain) ? plain === 'TRUE'
         : formulaNumberText.test(plain) ? formulaLiteralNumber(plain) : plain;
       memo.set(cell, { value });
       return value;
@@ -25891,8 +26094,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
-  const SCHEMA_VERSION = 15;
-  const MINDNOTE_VERSION = '1.0.173';
+  const SCHEMA_VERSION = 16;
+  const MINDNOTE_VERSION = '1.0.184';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -25959,6 +26162,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
 
   function jmmSchemaVersion(records) {
+    if (records.some(node => node.bodyType === 'audio')) return 16;
     if (records.some(node => node.bodyType === 'chart' && (node.chart?.series || node.chart?.seriesDefaults))) return 15;
     if (records.some(node => node.bodyType === 'chart')) return 14;
     if (mapUsesCaretXor(records)) return 13;
@@ -26106,9 +26310,11 @@ function guardedObserver(name, callback, maxCalls = 50) {
             clean.setAttribute('referrerpolicy', 'no-referrer');
             clean.setAttribute('src', src);
           }
-        } else if (name === 'title' || (tag === 'img' && name === 'alt')
+        } else if (name === 'title' || (name === 'dir' && /^(?:ltr|rtl|auto)$/.test(value)) || (tag === 'img' && name === 'alt')
           || (tag === 'font' && ['color', 'face', 'size'].includes(name))
           || (['span','td','th','p'].includes(tag) && /^(data-formula(?:-value|-choice)?|data-align|data-valign)$/.test(name))
+          || ((tag === 'td' || tag === 'th') && ((name === 'data-table-literal' && value === source.textContent)
+            || (name === 'data-table-type' && value === 'boolean' && /^(?:TRUE|FALSE)$/.test(source.textContent.trim()))))
           || (tag === 'span' && name === 'contenteditable' && value === 'false' && source.matches('.formula-table-result'))
           || (tag === 'span' && name === 'role' && /^(table|row|cell|columnheader|rowheader)$/.test(value)
             && source.matches('.formula-table-result, .formula-table-row, .formula-table-cell'))
@@ -26290,7 +26496,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const byId = new Map(map.nodes.map(node => [node.id, node]));
     const layouts = new Map(map.nodes.map(node => {
       const local = storedNodes?.[node.id];
-      const layout = { ...node.modelNodePlacement, ...node.chartPlacement, ...map.legacyLayout.get(node.id),
+      const layout = { ...node.modelNodePlacement, ...node.chartPlacement, ...node.audioPlacement, ...map.legacyLayout.get(node.id),
         ...(isMapRecord(local) ? sanitizeJmmLayout(local) : {}) };
       if (isMapRecord(local) && (local.parentId !== node.parentId || local.inBody !== !!node.inBody)) {
         moved.add(node.id);
@@ -26448,6 +26654,41 @@ function guardedObserver(name, callback, maxCalls = 50) {
       kind, documentId: activeJmmId, targetId: source.id, mapName: currentMapName, title: source.text
     });
     try { localStorage.setItem(NODE_REFERENCE_CLIPBOARD, JSON.stringify(copiedReference)); } catch {}
+    if (kind === 'link') {
+      const token = 'mindnote:node-link/' + copiedReference.documentId + '/' + copiedReference.targetId +
+        '?title=' + encodeURIComponent(copiedReference.title.toWellFormed?.() ?? copiedReference.title);
+      const write = event => {
+        if (!event.clipboardData) return;
+        event.clipboardData.setData('text/plain', token);
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      document.addEventListener('copy', write, true);
+      try {
+        if (document.execCommand('copy')) return;
+      } catch { /* Try the system clipboard API. */ }
+      finally { document.removeEventListener('copy', write, true); }
+      navigator.clipboard?.writeText(token).catch(() => announceNoteAction('Node reference copied for use in the note menus.'));
+    }
+  };
+  MindMap.pasteInlineNodeLink = (editor, text, range = editor.selectionRange()) => {
+    const parts = /^mindnote:node-link\/([a-f\d-]{36})\/(\d+)\?title=(.{1,2000})$/i.exec(text || '');
+    if (!parts || !range || editor !== tiptapEditor || !editor.view.dom.contains(range.commonAncestorContainer)) return false;
+    if (editor._formulaAt(range.startContainer)?.classList.contains('formula-editing')) return false;
+    let reference;
+    try {
+      reference = sanitizeExternalReference({ kind: 'link', documentId: parts[1], targetId: Number(parts[2]),
+        title: decodeURIComponent(parts[3]) });
+    } catch { return false; }
+    if (!reference?.documentId) return false;
+    const anchor = document.createElement('a');
+    anchor.dataset.nodeId = reference.targetId;
+    anchor.href = '#node-' + reference.targetId;
+    if (reference.documentId !== activeJmmId) anchor.dataset.jmmDocument = reference.documentId;
+    const local = reference.documentId === activeJmmId && nodes.find(node => node.id === reference.targetId);
+    anchor.textContent = local?.text || reference.title;
+    editor.runCommand('insertHTML', anchor.outerHTML, range);
+    return true;
   };
   MindMap.readCopiedReference = () => {
     let raw = copiedReference;
@@ -26951,6 +27192,10 @@ function guardedObserver(name, callback, maxCalls = 50) {
         .filter(feature => feature?.kind === 'stl').map(feature => feature.attachment) : []);
       const files = [...attachments, ...meshFiles];
       if (node.attachment != null) files.unshift(node.attachment);
+      if (Array.isArray(node.audioTape)) for (const segment of node.audioTape) {
+        if (!isMapRecord(segment) || !Array.isArray(segment.assets)) throw new Error('Invalid audio segment');
+        files.push(segment.file, ...segment.assets);
+      }
       for (const file of files) {
         if (!isMapRecord(file)) throw new Error('Invalid attachment');
         file.content = attachmentData(file);
@@ -27050,13 +27295,15 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   let nativeAttachment = null;
   let nativeImageCapture = false;
+  let nativeVideoCapture = false;
   window.MindMap.enableNativeImageCapture = () => { nativeImageCapture = true; };
+  window.MindMap.enableNativeVideoCapture = () => { nativeVideoCapture = true; };
   window.MindMap.appendNativeAttachmentChunk = encoded => appendNativeFileChunk(nativeAttachment, encoded, MAX_ASSET_BYTES);
   window.MindMap.finishNativeAttachment = (filename, mimeType) => {
     const transfer = nativeAttachment;
     try {
       if (!transfer) throw new Error('No attachment was received');
-      const type = attachmentPickerMime(transfer.mimeType, mimeType);
+      const type = attachmentPickerMime(transfer.mimeType, mimeType, filename);
       addNoteAttachmentBytes(transfer.node, filename, type, joinNativeFileChunks(transfer), transfer.options);
       return { attached: true };
     } catch (err) {
@@ -27111,7 +27358,12 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const mimeType = mapString(value).trim().toLowerCase();
     return ATTACHMENT_MIME.test(mimeType) ? mimeType : 'application/octet-stream';
   }
-  function attachmentPickerMime(filter, mimeType) {
+  function attachmentPickerMime(filter, mimeType, filename) {
+    if (filter === 'video/*') {
+      const type = videoMimeType(mimeType, filename);
+      if (!type) throw new Error('Choose a video file.');
+      return type;
+    }
     if (filter !== 'image/*') return filter || mimeType;
     const type = attachmentMime(mimeType);
     if (!JMM_IMAGE_MIME.test(type)) throw new Error('Choose a PNG, JPEG, GIF, WebP, AVIF, or BMP image');
@@ -27122,6 +27374,817 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (!isMapRecord(value) || typeof value.content !== 'string' || value.content.length > Math.ceil(MAX_ASSET_BYTES / 3) * 4
         || value.content.length % 4 !== 0 || !/^[a-z\d+/]*={0,2}$/i.test(value.content)) return null;
     return { name: attachmentName(value.name), mimeType: attachmentMime(value.mimeType), content: value.content };
+  }
+
+  const audioMime = /^audio\/(webm|ogg|opus|wav|x-wav|wave|mpeg|mp4|aac|flac|x-flac|m4a|x-m4a)$/;
+  const tapeFrameLimit = MAX_MAP_BYTES / 2;
+  const audioMeterSamples = 96;
+  let audioCapture = null;
+  let nativeAudioCapture = false;
+  MindMap.enableNativeAudioCapture = () => { nativeAudioCapture = true; };
+
+  function mediaButton(label, run) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.onpointerdown = event => event.stopPropagation();
+    button.onclick = event => { event.stopPropagation(); run(); };
+    return button;
+  }
+
+  function tapeOwner(node) {
+    return node._source || node;
+  }
+
+  function activeAudioNote() {
+    const capture = audioCapture;
+    return capture?.documentId === activeJmmId ? nodes.find(node => node.id === capture.noteId) : null;
+  }
+
+  function formatMediaTime(ms) {
+    const seconds = Math.floor((Number.isFinite(ms) ? Math.max(0, ms) : 0) / 1000);
+    return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  }
+
+  function sanitizeAudioTape(raw) {
+    if (!Array.isArray(raw)) return [];
+    const ids = new Set();
+    return raw.flatMap(segment => {
+      const id = mapDocumentId(segment?.id);
+      const file = sanitizeAttachment(segment?.file);
+      const assets = Array.isArray(segment?.assets) ? segment.assets.map(sanitizeAttachment) : [];
+      if (!id || ids.has(id) || !file || !audioMime.test(file.mimeType) || assets.some(asset => !asset)) return [];
+      ids.add(id);
+      const duration = Math.max(0, mapNumber(segment.duration));
+      const peaks = Array.isArray(segment.peaks) ? segment.peaks.slice(0, 256).map(peak =>
+        Math.max(0, Math.min(1, mapNumber(peak)))) : [];
+      const frames = Array.isArray(segment.frames) ? segment.frames.filter(frame =>
+        isMapRecord(frame) && Number.isFinite(frame.at) && frame.at >= 0 && Array.isArray(frame.changes)).map(frame => ({
+        at: frame.at, jump: frame.jump === true, focus: Number.isSafeInteger(frame.focus) ? frame.focus : null,
+        changes: frame.changes.filter(change => isMapRecord(change) && Number.isSafeInteger(change.id)).map(change => ({
+          id: change.id, remove: change.remove === true,
+          view: isMapRecord(change.view) ? {
+            parent: Number.isSafeInteger(change.view.parent) ? change.view.parent : null,
+            order: mapNumber(change.view.order), title: mapString(change.view.title).slice(0, 300),
+            embedded: change.view.embedded === true, x: mapNumber(change.view.x), y: mapNumber(change.view.y),
+            width: Math.max(80, Math.min(1800, mapNumber(change.view.width, 240))),
+            height: Math.max(30, Math.min(1800, mapNumber(change.view.height, 120))),
+            asset: Number.isSafeInteger(change.view.asset) ? change.view.asset : -1,
+            preview: Number.isSafeInteger(change.view.preview) ? change.view.preview : -1,
+            open: change.view.open === true
+          } : undefined,
+          text: Array.isArray(change.text) && change.text.length === 3 && change.text.slice(0, 2)
+            .every(value => Number.isSafeInteger(value) && value >= 0) && typeof change.text[2] === 'string'
+            ? change.text : undefined
+        }))
+      })).sort((a, b) => a.at - b.at) : [];
+      return [{ id, file, duration, peaks, frames, assets }];
+    });
+  }
+
+  function stopMediaTracks(stream) {
+    stream?.getTracks().forEach(track => track.stop());
+  }
+
+  function mediaRecorderMime(kind, recorder) {
+    const type = recorder.mimeType.split(';')[0].trim().toLowerCase();
+    if (type && type !== 'application/octet-stream') return type;
+    return kind + '/webm';
+  }
+
+  async function audioEnvelope(blob) {
+    if (!window.AudioContext) return { peaks: [], duration: 0 };
+    const context = new AudioContext();
+    try {
+      const audio = await context.decodeAudioData(await blob.arrayBuffer());
+      const channels = Array.from({ length: audio.numberOfChannels }, (_, index) => audio.getChannelData(index));
+      const interval = Math.max(1, Math.ceil(audio.length / 180));
+      const peaks = [];
+      for (let start = 0; start < audio.length; start += interval) {
+        let peak = 0;
+        for (let i = start; i < Math.min(start + interval, audio.length); i += Math.max(1, Math.floor(interval / 300))) {
+          for (const channel of channels) peak = Math.max(peak, Math.abs(channel[i]));
+        }
+        peaks.push(Math.round(1000 * peak) / 1000);
+      }
+      return { peaks, duration: Math.round(audio.duration * 1000) };
+    } catch { return { peaks: [], duration: 0 }; }
+    finally { await context.close(); }
+  }
+
+  function textDelta(before, after) {
+    let start = 0, end = 0;
+    while (start < before.length && start < after.length && before[start] === after[start]) start++;
+    while (end < before.length - start && end < after.length - start &&
+        before[before.length - end - 1] === after[after.length - end - 1]) end++;
+    return [start, before.length - end, after.slice(start, after.length - end)];
+  }
+
+  function tapeAsset(capture, file) {
+    if (!file?.content) return -1;
+    let index = capture.assetIndexes.get(file.content);
+    if (index === undefined) {
+      if (capture.assetBytes + file.content.length * .75 > MAX_ASSET_BYTES) return -1;
+      index = capture.assets.length;
+      capture.assetIndexes.set(file.content, index);
+      capture.assets.push(file);
+      capture.assetBytes += file.content.length * .75;
+    }
+    return index;
+  }
+
+  function noteReplayPreview(node, host, capture, page) {
+    if (!host || node.rolledUp) return -1;
+    const existing = capture.previews.get(node);
+    const now = performance.now();
+    if (existing?.page === page && now - existing.at < 850) return existing.index;
+    const preview = host.querySelector(page ? `.pdf-page[data-pdf-page="${page}"] canvas`
+      : 'canvas.chart-note-preview, .model-node-view canvas')
+      || node.el.querySelector(':scope > .body .canvas-model-frame canvas');
+    let index = -1;
+    if (preview?.width && preview.height) {
+      const miniature = document.createElement('canvas');
+      const scale = Math.min(1, 460 / preview.width, 330 / preview.height);
+      miniature.width = Math.max(1, Math.floor(preview.width * scale));
+      miniature.height = Math.max(1, Math.floor(preview.height * scale));
+      try {
+        miniature.getContext('2d').drawImage(preview, 0, 0, miniature.width, miniature.height);
+        index = tapeAsset(capture, { name: 'Preview.jpg', mimeType: 'image/jpeg',
+          content: miniature.toDataURL('image/jpeg', .7).split(',')[1] });
+      } catch { /* A preview may include a cross-origin image. */ }
+    }
+    capture.previews.set(node, { at: now, index, page });
+    return index;
+  }
+
+  function replayMarkup(node, host, capture, draft, page) {
+    if (node.bodyType === 'audio') return '';
+    const source = tapeOwner(node);
+    const editor = editingNode === node && editingField === 'body' ? tiptapEditor : null;
+    let html = editor ? editor.view.dom.innerHTML : source.bodyHtml || '';
+    if (!editor && host && hasTextBody(node) && !node.rolledUp) {
+      const preview = host.querySelector(':scope > .live-preview, :scope > table');
+      if (preview) html = preview.matches('table') ? preview.outerHTML : preview.innerHTML;
+    }
+    const ink = visibleLayerMarkup(node, page, draft).map(layer => layer.markup).join('');
+    const markup = html + ink + (source.contentElements || []).map(item => item.content || '').join('');
+    const cached = capture.markup.get(node);
+    if (cached?.source === markup) return cached.html;
+    const template = document.createElement('template');
+    template.innerHTML = markup;
+    template.content.querySelectorAll('.body-frame-grip, .resize, .document-object-space, .doc-end-spacer, button, input, select, textarea').forEach(element => element.remove());
+    for (const image of template.content.querySelectorAll('img[src]')) {
+      const match = /^data:(image\/\w+);base64,(.*)$/i.exec(image.getAttribute('src'));
+      if (!match) { image.removeAttribute('src'); continue; }
+      const index = tapeAsset(capture, { name: 'Image.' + match[1].split('/')[1], mimeType: match[1], content: match[2] });
+      image.replaceWith(document.createTextNode(index < 0 ? '[Image]' : '[mindnote-image-' + index + ']'));
+    }
+    const clean = sanitizeNoteHtml(template.innerHTML);
+    capture.markup.set(node, { source: markup, html: clean });
+    return clean;
+  }
+
+  function recordingTime(capture) {
+    return Math.round(capture.elapsed + (capture.startedAt == null ? 0 : performance.now() - capture.startedAt));
+  }
+
+  function captureAudioFrame(capture, jump = false) {
+    const note = activeAudioNote();
+    if (!note || audioCapture !== capture) return;
+    const root = nodes.find(node => node.id === capture.rootId);
+    const changes = [];
+    const next = new Map();
+    const focus = (editingNode || selected)?.id;
+    const draft = currentLayerInkDraft();
+    function visit(node, parent = null, order = 0) {
+      if (node.id === capture.noteId) return;
+      const source = tapeOwner(node);
+      const host = node.el.querySelector(':scope > .body > .body-content');
+      const title = node.el.querySelector(':scope > .titlebar > .title');
+      const page = isPdfNode(node) ? Math.max(1, node.pdfPreview?.page || 1) : 0;
+      const view = {
+        parent, order, title: isTitleHidden(node) ? '' : (title?.textContent || source.text || '').slice(0, 300),
+        embedded: node._inBody && node.isNestedMapRoot, x: node.x, y: node.y, width: nodeW(node),
+        height: node.rolledUp ? 34 : nodeH(node), open: !node.rolledUp,
+        asset: tapeAsset(capture, source.attachment), preview: noteReplayPreview(node, host, capture, page)
+      };
+      const html = replayMarkup(node, host, capture, draft, page);
+      const prior = capture.notes.get(node.id);
+      const key = JSON.stringify(view);
+      if (prior?.key !== key || prior.html !== html) {
+        changes.push({ id: node.id, ...(prior?.key !== key ? { view } : {}),
+          ...(prior?.html !== html ? { text: textDelta(prior?.html || '', html) } : {}) });
+      }
+      next.set(node.id, { key, html });
+      node.children.forEach((child, index) => visit(child, node.id, index));
+    }
+    if (root) visit(root);
+    for (const id of capture.notes.keys()) if (!next.has(id)) changes.push({ id, remove: true });
+    const nextFocus = next.has(focus) ? focus : null;
+    if (!changes.length && nextFocus === (capture.focus ?? null)) return;
+    const frame = { at: capture.frames.length ? recordingTime(capture) : 0, focus: nextFocus,
+      jump: jump && changes.length > 0, changes };
+    const size = JSON.stringify(frame).length;
+    if (capture.frameBytes + size > tapeFrameLimit) {
+      capture.frameFull = true;
+      return;
+    }
+    capture.frameBytes += size;
+    capture.notes = next;
+    capture.focus = nextFocus;
+    capture.frames.push(frame);
+  }
+
+  function audioCapturePulse() {
+    const capture = audioCapture;
+    if (!capture || capture.pending || capture.recorder?.state !== 'recording') return;
+    if (!activeAudioNote()) {
+      pauseAudio(capture);
+      announceNoteAction('Recording paused. Return to its Audio note to resume.');
+      return;
+    }
+    captureAudioFrame(capture);
+    if (capture.frameFull) {
+      announceNoteAction('The replay reached its size limit. Start another segment to continue.');
+      finishAudioCapture(capture, false);
+    }
+  }
+
+  document.addEventListener('input', event => {
+    if (audioCapture?.recorder?.state === 'recording' && event.target.closest('.ProseMirror')) {
+      queueMicrotask(audioCapturePulse);
+    }
+  });
+
+  function setAudioTape(node, tape) {
+    node.audioTape = tape;
+    for (const view of nodes) {
+      if (view.bodyType !== 'audio' || tapeOwner(view) !== node) continue;
+      if (!view.rolledUp) MindMap.renderAudioNote(view, view.el.querySelector(':scope > .body > .body-content'));
+      MindMap.updateAudioControls(view);
+    }
+    MindMap.markRecoveryChanged();
+    MindMap.saveLibraryEdit?.();
+  }
+
+  function editAudioTape(node, tape) {
+    const before = node.audioTape || [];
+    setAudioTape(node, tape);
+    pushHistory({ undo: () => setAudioTape(node, before), redo: () => setAudioTape(node, tape) });
+  }
+
+  async function audioSegment(blob, name, duration = 0) {
+    if (blob.size > MAX_ASSET_BYTES) throw new Error('The audio file exceeds 32 MiB.');
+    const type = blob.type.split(';')[0].toLowerCase();
+    if (!audioMime.test(type)) throw new Error('Choose a supported audio file.');
+    const bytes = await blob.arrayBuffer();
+    const file = { name: attachmentName(name), mimeType: type, content: jmmBase64(new Uint8Array(bytes)) };
+    const waveform = await audioEnvelope(blob);
+    return { id: createJmmId(), file, duration: duration || waveform.duration, peaks: waveform.peaks, frames: [], assets: [] };
+  }
+
+  function stopAudioTimer(capture) {
+    clearInterval(capture.timer);
+    clearInterval(capture.progressTimer);
+    capture.timer = null;
+    capture.progressTimer = null;
+    capture.elapsed = recordingTime(capture);
+    capture.startedAt = null;
+    updateAudioProgress(capture);
+  }
+
+  function addAudioLevel(capture, peak) {
+    if (!Number.isFinite(peak)) return;
+    capture.levels.push(Math.max(0, Math.min(1, peak)));
+    if (capture.levels.length > audioMeterSamples) capture.levels.shift();
+    capture.levelRevision++;
+  }
+
+  MindMap.nativeAudioNoteLevel = (id, peak) => {
+    const capture = audioCapture;
+    if (capture?.native && capture.id === id && !capture.ending && capture.recorder?.state === 'recording') {
+      addAudioLevel(capture, peak);
+    }
+  };
+
+  function connectWebAudioMeter(capture, stream) {
+    if (!window.AudioContext) return;
+    try {
+      const context = capture.meterContext = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 1024;
+      context.createMediaStreamSource(stream).connect(analyser);
+      const samples = new Float32Array(analyser.fftSize);
+      capture.readPeak = () => {
+        analyser.getFloatTimeDomainData(samples);
+        let peak = 0;
+        for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+        return peak;
+      };
+      context.resume().catch(() => {});
+    } catch {
+      capture.meterContext?.close().catch(() => {});
+      capture.meterContext = null;
+    }
+  }
+
+  function updateAudioProgress(capture) {
+    const seconds = Math.floor(recordingTime(capture) / 1000);
+    for (const meter of document.querySelectorAll('.audio-live-progress[data-capture-id="' + capture.id + '"]')) {
+      const time = meter.querySelector('time');
+      if (time.dateTime !== 'PT' + seconds + 'S') {
+        time.dateTime = 'PT' + seconds + 'S';
+        time.textContent = formatMediaTime(seconds * 1000);
+      }
+      const canvas = meter.querySelector('canvas');
+      if (canvas.dataset.levelRevision !== String(capture.levelRevision)) {
+        drawAudioWave(canvas, capture.levels, audioMeterSamples);
+        canvas.dataset.levelRevision = capture.levelRevision;
+      }
+    }
+  }
+
+  function refreshAllAudioControls() {
+    for (const node of nodes) if (node.bodyType === 'audio') MindMap.updateAudioControls(node);
+  }
+
+  function requestNativeAudio(capture, action) {
+    capture.pending = action;
+    refreshAllAudioControls();
+    location.href = 'mindnote:audio-note/' + action + '/' + capture.id;
+  }
+
+  function startAudioClock(capture, resumed = false) {
+    if (resumed) captureAudioFrame(capture, true);
+    capture.startedAt = performance.now();
+    if (!resumed) captureAudioFrame(capture);
+    capture.timer = setInterval(audioCapturePulse, 160);
+    capture.progressTimer = setInterval(() => {
+      if (capture.readPeak) addAudioLevel(capture, capture.readPeak());
+      updateAudioProgress(capture);
+    }, 150);
+  }
+
+  function clearAudioCapture(capture) {
+    stopAudioTimer(capture);
+    capture.meterContext?.close().catch(() => {});
+    if (audioCapture === capture) audioCapture = null;
+    refreshAllAudioControls();
+  }
+
+  async function saveRecordedAudio(capture, file) {
+    try {
+      if (capture.tooLarge) throw new Error('The recording exceeded the 32 MiB attachment limit.');
+      if (!file.size) throw new Error('The microphone did not capture any audio.');
+      const extension = file.type === 'audio/mp4' ? 'm4a' : file.type.split('/')[1];
+      const segment = await audioSegment(file, 'Recording.' + extension, capture.elapsed);
+      segment.frames = capture.frames;
+      segment.assets = capture.assets;
+      const target = activeAudioNote();
+      if (!target) {
+        downloadBlob(file, segment.file.name, file.type);
+        announceNoteAction('The original Audio note is closed. The recording was downloaded.');
+      } else editAudioTape(target, [...(target.audioTape || []), segment]);
+    } catch (error) { announceNoteAction(error.message); }
+    finally { clearAudioCapture(capture); }
+  }
+
+  MindMap.nativeAudioNoteState = (id, state, message) => {
+    const capture = audioCapture;
+    if (!capture?.native || capture.id !== id) return;
+    capture.pending = null;
+    if (state === 'recording' && !capture.ending) {
+      const resumed = capture.recorder?.state === 'paused';
+      capture.recorder = { state: 'recording' };
+      startAudioClock(capture, resumed);
+    } else if (state === 'paused' || state === 'saving') {
+      if (capture.recorder?.state === 'recording' && !capture.ending) captureAudioFrame(capture);
+      stopAudioTimer(capture);
+      capture.recorder = { state: state === 'paused' ? 'paused' : 'inactive' };
+      if (state === 'saving') capture.ending = true;
+    } else if (state === 'error') clearAudioCapture(capture);
+    if (message) announceNoteAction(message);
+    refreshAllAudioControls();
+  };
+
+  MindMap.beginNativeAudioFile = id => {
+    const capture = audioCapture;
+    if (!capture?.native || capture.id !== id || !capture.ending) return false;
+    capture.transfer = { chunks: [], size: 0 };
+    return true;
+  };
+  MindMap.appendNativeAudioChunk = encoded => appendNativeFileChunk(audioCapture?.transfer, encoded, MAX_ASSET_BYTES);
+  MindMap.finishNativeAudioFile = id => {
+    const capture = audioCapture;
+    if (!capture?.native || capture.id !== id || !capture.transfer?.size) return false;
+    const bytes = joinNativeFileChunks(capture.transfer);
+    capture.transfer = null;
+    saveRecordedAudio(capture, new Blob([bytes], { type: 'audio/mp4' }));
+    return true;
+  };
+
+  function pauseAudio(capture) {
+    if (capture.pending || capture.recorder?.state !== 'recording') return;
+    if (capture.native) { requestNativeAudio(capture, 'pause'); return; }
+    captureAudioFrame(capture);
+    capture.recorder.pause();
+    stopAudioTimer(capture);
+    refreshAllAudioControls();
+  }
+
+  function resumeAudio(capture) {
+    if (!activeAudioNote() || capture.pending || capture.recorder?.state !== 'paused') return;
+    if (capture.native) { requestNativeAudio(capture, 'resume'); return; }
+    capture.recorder.resume();
+    capture.meterContext?.resume().catch(() => {});
+    startAudioClock(capture, true);
+    refreshAllAudioControls();
+  }
+
+  function finishAudioCapture(capture, keepFrame = true) {
+    if (capture.recorder?.state === 'inactive' || capture.ending) return;
+    if (keepFrame && capture.recorder?.state === 'recording') captureAudioFrame(capture);
+    capture.ending = true;
+    stopAudioTimer(capture);
+    if (capture.native) {
+      requestNativeAudio(capture, capture.recorder ? 'stop' : 'cancel');
+      if (!capture.recorder) clearAudioCapture(capture);
+    } else if (capture.recorder) capture.recorder.stop();
+    else if (audioCapture === capture) audioCapture = null;
+    refreshAllAudioControls();
+  }
+
+  async function recordAudio(node) {
+    if (audioCapture || isReadingNote(node) || node._isShadow) return;
+    if (!nativeAudioCapture && (typeof navigator.mediaDevices?.getUserMedia !== 'function' || !window.MediaRecorder)) {
+      announceNoteAction('Microphone capture is unavailable here. You can still choose an audio file.');
+      return;
+    }
+    activeJmmId ??= createJmmId();
+    const root = node.parent || node;
+    const capture = audioCapture = {
+      id: createJmmId(), native: nativeAudioCapture,
+      noteId: node.id, rootId: root.id, documentId: activeJmmId, frames: [], chunks: [], bytes: 0, frameBytes: 0,
+      assets: [], assetBytes: 0, assetIndexes: new Map(), previews: new WeakMap(), markup: new WeakMap(),
+      notes: new Map(), elapsed: 0, levels: [], levelRevision: 0
+    };
+    if (capture.native) { requestNativeAudio(capture, 'start'); return; }
+    refreshAllAudioControls();
+    try {
+      const stream = capture.stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      if (audioCapture !== capture || !activeAudioNote()) { stopMediaTracks(stream); return; }
+      const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(type => MediaRecorder.isTypeSupported(type));
+      const recorder = capture.recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 48000 });
+      recorder.ondataavailable = event => {
+        if (!event.data.size) return;
+        capture.bytes += event.data.size;
+        if (capture.bytes <= MAX_ASSET_BYTES) capture.chunks.push(event.data);
+        else {
+          capture.tooLarge = true;
+          finishAudioCapture(capture);
+        }
+      };
+      recorder.onstop = () => {
+        stopAudioTimer(capture);
+        stopMediaTracks(stream);
+        saveRecordedAudio(capture, new Blob(capture.chunks, { type: mediaRecorderMime('audio', recorder) }));
+      };
+      recorder.onerror = () => announceNoteAction('The microphone stopped recording.');
+      recorder.start(1000);
+      connectWebAudioMeter(capture, stream);
+      startAudioClock(capture);
+    } catch (error) {
+      stopMediaTracks(capture.stream);
+      if (audioCapture === capture) audioCapture = null;
+      const messages = {
+        NotAllowedError: 'Allow microphone access to record.',
+        NotFoundError: 'No microphone was found.',
+        NotReadableError: 'Could not open the microphone. Check microphone access and other apps using it.',
+        NotSupportedError: 'This browser does not support the recording format.'
+      };
+      announceNoteAction(messages[error.name] || (useNativeJmmSave
+        ? 'Update MindNote to use the Android microphone recorder.'
+        : 'Could not start recording: ' + (error.message || error.name)));
+    } finally {
+      if (audioCapture === capture && !capture.recorder) audioCapture = null;
+      refreshAllAudioControls();
+    }
+  }
+
+  function chooseAudio(node) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'audio/*';
+    input.onchange = async () => {
+      const file = input.files[0];
+      if (!file) return;
+      try {
+        const segment = await audioSegment(file, file.name);
+        if (nodes.includes(node) && !isReadingNote(node)) editAudioTape(node, [...(node.audioTape || []), segment]);
+      } catch (error) { announceNoteAction(error.message); }
+    };
+    input.click();
+  }
+
+  function drawAudioWave(canvas, peaks, columns = Math.max(1, peaks.length)) {
+    if (canvas.width !== 320) canvas.width = 320;
+    if (canvas.height !== 58) canvas.height = 58;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#edf3fa';
+    ctx.fillRect(0, 0, 320, 58);
+    ctx.fillStyle = '#3f78ae';
+    const width = 320 / columns;
+    const start = columns - peaks.length;
+    peaks.forEach((peak, index) => {
+      const height = Math.max(2, peak * 54);
+      ctx.fillRect((start + index) * width, (58 - height) / 2, Math.max(1, width - 1), height);
+    });
+    if (!peaks.length) ctx.fillRect(0, 28, 320, 2);
+    return ctx;
+  }
+
+  function drawTapeWave(canvas, segment) {
+    const ctx = drawAudioWave(canvas, segment.peaks);
+    ctx.fillStyle = '#a96a13';
+    for (const { at, jump } of segment.frames) {
+      if (jump && segment.duration > 0) ctx.fillRect(320 * at / segment.duration, 0, 3, 58);
+    }
+  }
+
+  function renderAudioControls(node, controls, expanded = false) {
+    const tape = tapeOwner(node).audioTape || [];
+    const capture = activeAudioNote() === tapeOwner(node) ? audioCapture : null;
+    const editable = !node._isShadow && !isReadingNote(node);
+    const key = [editable, tape.length, capture?.recorder?.state, capture?.pending, capture?.ending, !!capture, !!audioCapture, expanded].join('/');
+    if (controls.dataset.audioState === key) return;
+    controls.dataset.audioState = key;
+    if (capture) {
+      const paused = capture.recorder?.state === 'paused';
+      const state = document.createElement('span');
+      state.setAttribute('role', 'status');
+      state.textContent = capture.ending ? 'Saving recording…' : paused ? 'Paused'
+        : capture.recorder ? 'Recording' : 'Opening microphone…';
+      controls.replaceChildren(state);
+      if (!capture.ending) {
+        if (capture.recorder) {
+          const toggle = mediaButton(paused ? 'Resume' : 'Pause', () => paused ? resumeAudio(capture) : pauseAudio(capture));
+          toggle.disabled = !!capture.pending;
+          controls.append(toggle);
+        }
+        controls.append(mediaButton(capture.recorder ? 'Stop' : 'Cancel', () => finishAudioCapture(capture)));
+      }
+      if (capture.recorder) {
+        const meter = document.createElement('div');
+        meter.className = 'audio-live-progress';
+        meter.dataset.captureId = capture.id;
+        meter.innerHTML = '<canvas role="img" aria-label="Live microphone waveform"></canvas><time aria-label="Recording elapsed time"></time>';
+        controls.append(meter);
+        updateAudioProgress(capture);
+      }
+    } else {
+      controls.replaceChildren();
+      if (editable) {
+        const record = mediaButton('Record', () => recordAudio(node));
+        record.disabled = !!audioCapture;
+        controls.append(record);
+      }
+      if (tape.length) controls.append(mediaButton('Play', () => openTapePlayback(node, 0, true)));
+    }
+    if (expanded && editable && !capture) controls.append(mediaButton('Choose audio', () => chooseAudio(node)));
+  }
+
+  MindMap.initializeAudioNote = node => {
+    node.audioTape = [];
+    node.titlePlaceholder = false;
+    node.bodyW = 340;
+    node.bodyH = 192;
+    node.setRolled(false, { animate: false });
+  };
+
+  MindMap.updateAudioControls = node => {
+    let compact = node.el.querySelector(':scope > .audio-note-controls');
+    if (!compact) {
+      compact = document.createElement('div');
+      compact.className = 'audio-note-controls';
+      node.el.append(compact);
+    }
+    renderAudioControls(node, compact);
+    const panel = node.el.querySelector(':scope > .body .audio-tape > .audio-note-controls');
+    if (panel) renderAudioControls(node, panel, true);
+  };
+
+  MindMap.renderAudioNote = (node, host) => {
+    if (!host) return;
+    const tape = tapeOwner(node).audioTape || [];
+    const panel = document.createElement('section');
+    panel.className = 'audio-tape';
+    const controls = document.createElement('div');
+    controls.className = 'audio-note-controls';
+    renderAudioControls(node, controls, true);
+    panel.append(controls);
+    const editable = !node._isShadow && !isReadingNote(node);
+    if (tape.length) {
+      const table = document.createElement('table');
+      table.setAttribute('aria-label', 'Recorded segments');
+      for (const [index, segment] of tape.entries()) {
+        const row = table.insertRow();
+        const preview = row.insertCell();
+        const name = document.createElement('span');
+        name.textContent = (index + 1) + '. ' + segment.file.name;
+        const wave = document.createElement('canvas');
+        wave.setAttribute('aria-hidden', 'true');
+        drawTapeWave(wave, segment);
+        wave.onclick = event => {
+          const box = wave.getBoundingClientRect();
+          const offset = segment.duration * Math.max(0, Math.min(1, (event.clientX - box.left) / box.width));
+          openTapePlayback(node, index, false, offset);
+        };
+        preview.append(name, wave);
+        row.insertCell().textContent = formatMediaTime(segment.duration);
+        row.insertCell().append(mediaButton('Play', () => openTapePlayback(node, index, false)));
+        if (editable) {
+          const remove = mediaButton('Delete', () => editAudioTape(node, tape.filter(item => item.id !== segment.id)));
+          remove.setAttribute('aria-label', 'Delete segment ' + (index + 1));
+          row.insertCell().append(remove);
+        }
+      }
+      panel.append(table);
+    }
+    host.replaceChildren(panel);
+  };
+
+  function replaySceneAt(state, segment, time) {
+    if (time < state.time) { state.index = 0; state.views.clear(); state.focus = null; state.jump = null; }
+    state.time = time;
+    const start = state.index;
+    while (segment.frames[state.index]?.at <= time) {
+      const frame = segment.frames[state.index++];
+      state.focus = frame.focus;
+      if (frame.jump) state.jump = frame.at;
+      for (const change of frame.changes) {
+        if (change.remove) { state.views.delete(change.id); continue; }
+        const previous = state.views.get(change.id);
+        if (!previous && !change.view) continue;
+        const old = previous?.html || '';
+        const [from, to, insert] = change.text || [];
+        const html = change.text ? old.slice(0, from) + insert + old.slice(to) : old;
+        state.views.set(change.id, { ...previous, ...change.view, id: change.id, html });
+      }
+    }
+    return start !== state.index || state.index === 0;
+  }
+
+  function showReplayScene(scene, state, mediaUrl) {
+    const children = new Map();
+    for (const view of state.views.values()) {
+      const parent = state.views.has(view.parent) ? view.parent : null;
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(view);
+    }
+    for (const list of children.values()) list.sort((a, b) => a.order - b.order);
+    const seen = new Set();
+    function image(asset, alt) {
+      const img = document.createElement('img');
+      img.src = mediaUrl(asset);
+      img.alt = alt;
+      return img;
+    }
+    function render(view) {
+      const card = document.createElement('article');
+      card.className = 'replay-card';
+      if (seen.has(view.id)) return card;
+      seen.add(view.id);
+      card.toggleAttribute('data-active', view.id === state.focus);
+      if (view.title) {
+        const title = document.createElement('h3');
+        title.textContent = view.title;
+        card.append(title);
+      }
+      const body = document.createElement('div');
+      body.className = 'replay-content';
+      body.innerHTML = sanitizeNoteHtml(view.html);
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      const tokens = [];
+      while (walker.nextNode()) if (/\[mindnote-image-\d+\]/.test(walker.currentNode.data)) tokens.push(walker.currentNode);
+      for (const token of tokens) {
+        const parts = token.data.split(/\[mindnote-image-(\d+)\]/);
+        token.replaceWith(...parts.map((part, index) => index % 2 && mediaUrl(Number(part))
+          ? image(Number(part), 'Embedded image') : document.createTextNode(index % 2 ? '' : part)));
+      }
+      const file = mediaUrl(view.asset, true);
+      const preview = mediaUrl(view.preview);
+      const inks = [...body.querySelectorAll(':scope > svg.body-ink')];
+      if (preview || (file && JMM_IMAGE_MIME.test(file.mimeType))) {
+        const media = document.createElement('div');
+        media.className = 'replay-media';
+        media.append(image(preview ? view.preview : view.asset, file?.name || 'Note preview'), ...inks);
+        body.prepend(media);
+      } else if (file) {
+        const attachment = document.createElement('p');
+        attachment.textContent = file.name;
+        body.prepend(attachment);
+      }
+      if (inks.some(ink => ink.parentElement === body)) {
+        body.style.minHeight = Math.min(1200, Math.max(0, ...inks.map(ink => Number(ink.getAttribute('height')) || 0))) + 'px';
+      }
+      if (view.open || view.parent == null) card.append(body);
+      const descendants = children.get(view.id) || [];
+      const embedded = descendants.filter(child => child.embedded);
+      if (embedded.length) {
+        const canvas = document.createElement('div');
+        canvas.className = 'replay-embedded';
+        const left = Math.min(0, ...embedded.map(item => item.x));
+        const top = Math.min(0, ...embedded.map(item => item.y));
+        canvas.style.height = Math.min(2400, Math.max(...embedded.map(item => item.y - top + item.height + 12))) + 'px';
+        for (const child of embedded) {
+          const note = render(child);
+          note.style.left = (child.x - left) + 'px';
+          note.style.top = (child.y - top) + 'px';
+          note.style.width = child.width + 'px';
+          canvas.append(note);
+        }
+        card.append(canvas);
+      }
+      const branch = document.createElement('div');
+      branch.className = 'replay-children';
+      branch.append(...descendants.filter(child => !child.embedded).map(render));
+      if (branch.childNodes.length) card.append(branch);
+      return card;
+    }
+    scene.replaceChildren(...(children.get(null) || []).map(render));
+  }
+
+  function openTapePlayback(node, index, continuous, offset = 0) {
+    const tape = tapeOwner(node).audioTape || [];
+    if (!tape[index]) return;
+    document.querySelector('.media-replay')?.close();
+    const dialog = document.createElement('dialog');
+    dialog.className = 'media-replay';
+    dialog.setAttribute('aria-labelledby', 'audioPlaybackTitle');
+    dialog.innerHTML = '<header><h2 id="audioPlaybackTitle">Audio playback</h2><button type="button">Close</button></header>'
+      + '<audio controls></audio><div class="replay-timeline"><canvas aria-hidden="true"></canvas>'
+      + '<input type="range" min="0" value="0" aria-label="Seek recording"></div>'
+      + '<div class="replay-status" role="status"></div><div class="replay-scene" inert></div>';
+    const audio = dialog.querySelector('audio');
+    const waveform = dialog.querySelector('canvas');
+    const seek = dialog.querySelector('input');
+    const status = dialog.querySelector('[role="status"]');
+    const scene = dialog.querySelector('.replay-scene');
+    const urls = new Map();
+    let state, segment;
+    function mediaUrl(index, metadata = false) {
+      const file = segment.assets[index];
+      if (metadata) return file;
+      if (!file || !JMM_IMAGE_MIME.test(file.mimeType)) return '';
+      if (!urls.has(file)) urls.set(file, URL.createObjectURL(new Blob([jmmBinary(file.content)], { type: file.mimeType })));
+      return urls.get(file);
+    }
+    function update(time) {
+      seek.value = String(time);
+      if (segment.frames.length) {
+        if (replaySceneAt(state, segment, time)) showReplayScene(scene, state, mediaUrl);
+      }
+      const jump = state.jump;
+      const text = (index + 1) + ' of ' + tape.length + ' · ' + segment.file.name + ' · ' + formatMediaTime(time) +
+        ' / ' + formatMediaTime(segment.duration || audio.duration * 1000) +
+        (jump !== null && Math.abs(time - jump) < 1300 ? ' · Changes made during pause' : '');
+      if (status.textContent !== text) status.textContent = text;
+    }
+    function load(start = 0) {
+      if (segment) {
+        audio.pause();
+        URL.revokeObjectURL(audio.src);
+      }
+      segment = tape[index];
+      state = { index: 0, time: -1, views: new Map(), focus: null, jump: null };
+      scene.hidden = !segment.frames.length;
+      seek.max = String(segment.duration || 0);
+      drawTapeWave(waveform, segment);
+      audio.src = URL.createObjectURL(new Blob([jmmBinary(segment.file.content)], { type: segment.file.mimeType }));
+      audio.onloadedmetadata = () => {
+        if (!segment.duration && Number.isFinite(audio.duration)) seek.max = String(audio.duration * 1000);
+        if (start) audio.currentTime = start / 1000;
+      };
+      update(start);
+      audio.play().catch(() => { /* The native Play button remains available. */ });
+    }
+    seek.oninput = () => {
+      audio.currentTime = Number(seek.value) / 1000;
+      update(Number(seek.value));
+    };
+    audio.ontimeupdate = () => update(Math.round(audio.currentTime * 1000));
+    audio.onended = () => { if (continuous && index + 1 < tape.length) { index++; load(); } };
+    dialog.querySelector('button').onclick = () => dialog.close();
+    dialog.addEventListener('keydown', event => event.stopPropagation());
+    dialog.onclose = () => {
+      audio.pause();
+      URL.revokeObjectURL(audio.src);
+      for (const url of urls.values()) URL.revokeObjectURL(url);
+      dialog.remove();
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+    load(offset);
   }
 
   function findAttachment(node, inlineId) {
@@ -28940,7 +30003,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   let includePdfContents = true;
 
   function pdfExportChildren(node) {
-    return node.folded ? [] : node.children.filter(child => !child.folded);
+    return node.folded ? [] : node.children.filter(child => !child.folded && !hiddenPresentationSlide(child));
   }
 
   function pdfNodeName(node) {
@@ -29559,7 +30622,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       const title = isTitleHidden(node) ? '' : noteText(node.titleHtml || node.text || '').trim();
       entries.push({ owner, depth, title, body: noteExportBody(node),
         attachments: [owner.attachment, ...owner.inlineAttachments || []].filter(Boolean) });
-    }, 0, { omitAttachmentAnnotations: true });
+    }, 0, { omitAttachmentAnnotations: true, omitHiddenSlides: true });
     return entries;
   }
 
@@ -29819,6 +30882,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   };
 
   function renderAttachment(node, body) {
+    MindMap.closeVideoNote?.(node);
     const owner = node._source?.attachment ? node._source : node;
     const file = owner.attachment;
     const reader = pdfViews.get(node);
@@ -29849,6 +30913,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       section.appendChild(heading);
       if (file.mimeType === 'application/pdf') {
         section.append(pdfViewButton('View PDF', () => openPdfViewer(node), 'Preview PDF'));
+      } else if (videoMimeType(file.mimeType, file.name)) {
+        mountVideoNote(node, file, section);
       }
     }
     body.replaceChildren(section);
@@ -29908,19 +30974,938 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     }
   }, true);
 
+  const OFFICE_DOCUMENT_TYPES = '.docx,.odt,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text';
+  const OFFICE_IMAGE_TYPES = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gif: 'gif', webp: 'webp', bmp: 'bmp', avif: 'avif' };
+
+  function officeDocumentArchive(bytes) {
+    if (bytes.length > MAX_ASSET_BYTES) throw new Error('Documents can be up to 32 MiB.');
+    const sizes = new Map();
+    let total = 0;
+    const entries = fflate.unzipSync(bytes, { filter(entry) {
+      if (sizes.has(entry.name) || sizes.size >= MAX_JMM_ENTRIES || entry.originalSize > MAX_ASSET_BYTES) {
+        throw new Error('The document archive has an invalid entry or exceeds the import limits.');
+      }
+      sizes.set(entry.name, entry.originalSize);
+      if (!/\.(?:xml|rels|png|jpe?g|gif|webp|bmp|avif)$/i.test(entry.name) && entry.name !== 'mimetype') return false;
+      total += entry.originalSize;
+      if (total > MAX_JMM_BYTES) throw new Error('The expanded document exceeds 64 MiB.');
+      return true;
+    } });
+    for (const [name, data] of Object.entries(entries)) {
+      if (data.length !== sizes.get(name)) throw new Error('The document archive is incomplete.');
+    }
+    return entries;
+  }
+
+  function officeXml(entries, path) {
+    if (!path || !entries[path]) return null;
+    const bytes = entries[path];
+    const xml = new TextDecoder(bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le'
+      : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8', { fatal: true }).decode(bytes);
+    if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new Error('The document contains an unsupported XML declaration.');
+    const root = new DOMParser().parseFromString(xml, 'application/xml').documentElement;
+    if (root.localName === 'parsererror') throw new Error('The document contains invalid XML.');
+    return root;
+  }
+
+  function officePart(base, target) {
+    try {
+      const path = new URL(target, 'https://mindnote.invalid/' + base);
+      return path.origin === 'https://mindnote.invalid' ? decodeURIComponent(path.pathname.slice(1)) : '';
+    } catch { return ''; }
+  }
+
+  function officeRelationships(entries, part) {
+    const index = part.lastIndexOf('/') + 1;
+    const path = part.slice(0, index) + '_rels/' + part.slice(index) + '.rels';
+    return new Map([...(officeXml(entries, path)?.children || [])].map(link => [link.getAttribute('Id'), {
+      target: link.getAttribute('Target'), type: link.getAttribute('Type') || '',
+      external: link.getAttribute('TargetMode') === 'External'
+    }]));
+  }
+
+  function readOfficeDocument(bytes) {
+    const entries = officeDocumentArchive(bytes);
+    const container = document.createElement('div');
+    const images = new Map();
+    let imageBytes = 0, outputElements = 0, textLength = 0;
+    const child = (node, name) => [...(node?.children || [])].find(element => element.localName === name);
+    const attr = (node, name) => [...(node?.attributes || [])].find(item => item.localName === name)?.value;
+    const elements = (node, name) => [...(node?.children || [])].filter(element => element.localName === name);
+    const elementsDeep = (node, name) => [...(node?.getElementsByTagNameNS('*', name) || [])];
+    const html = (tag, parent) => {
+      if (++outputElements > 100000) throw new Error('The document is too large to import as a single note.');
+      const element = document.createElement(tag);
+      parent.append(element);
+      return element;
+    };
+    const appendText = (parent, text) => {
+      textLength += text.length;
+      if (textLength > MAX_MAP_BYTES) throw new Error('This document has too much text to import as a single note.');
+      parent.append(text);
+    };
+    const direction = (element, value) => { element.dir = value || 'auto'; };
+    const link = (target, parent) => {
+      const url = safeLinkUrl(target);
+      if (!url) return parent;
+      const anchor = html('a', parent);
+      anchor.href = url;
+      return anchor;
+    };
+    const image = (path, alt, parent) => {
+      const type = OFFICE_IMAGE_TYPES[path.split('.').pop().toLowerCase()];
+      const data = type && entries[path];
+      if (!data) {
+        if (alt) appendText(parent, alt);
+        return;
+      }
+      imageBytes += data.length;
+      if (imageBytes > MAX_ASSET_BYTES) throw new Error('Imported images exceed 32 MiB.');
+      if (!images.has(path)) images.set(path, 'data:image/' + type + ';base64,' + jmmBase64(data));
+      const img = html('img', parent);
+      img.alt = alt || '';
+      img.src = images.get(path);
+    };
+    const styleChain = (node, styles, styleId, parentName, defaults) => {
+      const chain = [node];
+      const seen = new Set();
+      for (let id = styleId; id && !seen.has(id);) {
+        seen.add(id);
+        const style = styles.get(id);
+        if (!style) break;
+        chain.push(style);
+        id = parentName(style);
+      }
+      return defaults ? [...chain, defaults] : chain;
+    };
+
+    const main = [...officeRelationships(entries, '').values()].find(rel => !rel.external && rel.type.endsWith('/officeDocument'));
+    const mainPath = main ? officePart('', main.target) : 'word/document.xml';
+    const word = officeXml(entries, mainPath);
+    if (word?.localName === 'document' && /wordprocessingml/.test(word.namespaceURI || '') && child(word, 'body')) {
+      const relationships = officeRelationships(entries, mainPath);
+      const part = (kind, fallback) => {
+        const relation = [...relationships.values()].find(rel => !rel.external && rel.type.endsWith('/' + kind));
+        return officeXml(entries, officePart(mainPath, relation?.target || fallback));
+      };
+      const wordStyles = part('styles', 'styles.xml');
+      const styles = new Map(elements(wordStyles, 'style').map(style => [attr(style, 'styleId'), style]));
+      const numbering = part('numbering', 'numbering.xml');
+      const abstractNumbers = new Map(elements(numbering, 'abstractNum').map(num => [attr(num, 'abstractNumId'), num]));
+      const numbers = new Map(elements(numbering, 'num').map(num => [attr(num, 'numId'), num]));
+      const value = (node, property) => attr(child(node, property), 'val');
+      const enabled = flag => flag && !/^(?:false|0|off|none)$/i.test(attr(flag, 'val') || '');
+      const prop = (chain, name) => chain.map(node => child(node, name)).find(Boolean);
+      const inherited = (node, type) => {
+        const properties = child(node, type);
+        const defaults = child(child(child(wordStyles, 'docDefaults'), type + 'Default'), type);
+        return styleChain(properties, styles, value(properties, type === 'pPr' ? 'pStyle' : 'rStyle'),
+          style => value(style, 'basedOn')).map((style, i) => i ? child(style, type) : style).concat(defaults);
+      };
+
+      function inline(node, parent, depth) {
+        if (depth > 100) throw new Error('The document contains too many nested elements.');
+        for (const item of node.children) {
+          if (/^(?:pPr|rPr|del|moveFrom|instrText|sdtPr)$/.test(item.localName)) continue;
+          let host = parent;
+          switch (item.localName) {
+            case 't': appendText(parent, item.textContent); continue;
+            case 'tab': appendText(parent, '\t'); continue;
+            case 'br': case 'cr': html('br', parent); continue;
+            case 'noBreakHyphen': appendText(parent, '‑'); continue;
+            case 'hyperlink': {
+              const relation = relationships.get(attr(item, 'id'));
+              if (relation?.external) host = link(relation.target, parent);
+              break;
+            }
+            case 'r': {
+              const props = inherited(item, 'rPr');
+              for (const [property, tag] of [['b', 'strong'], ['i', 'em'], ['u', 'u'], ['strike', 's']]) {
+                if (enabled(prop(props, property))) host = html(tag, host);
+              }
+              const vertical = attr(prop(props, 'vertAlign'), 'val');
+              if (vertical === 'superscript' || vertical === 'subscript') host = html(vertical === 'superscript' ? 'sup' : 'sub', host);
+              const rtl = prop(props, 'rtl');
+              if (rtl) {
+                host = html('span', host);
+                direction(host, enabled(rtl) ? 'rtl' : 'ltr');
+              }
+              break;
+            }
+            case 'drawing': case 'pict': {
+              const description = elementsDeep(item, 'docPr')[0];
+              for (const drawing of [...elementsDeep(item, 'blip'), ...elementsDeep(item, 'imagedata')]) {
+                const relation = relationships.get(attr(drawing, 'embed') || attr(drawing, 'id'));
+                if (relation && !relation.external) image(officePart(mainPath, relation.target), attr(description, 'descr'), parent);
+              }
+              continue;
+            }
+          }
+          inline(item, host, depth + 1);
+        }
+      }
+
+      function blocks(node, parent, depth = 0) {
+        if (depth > 100) throw new Error('The document contains too many nested elements.');
+        const lists = [];
+        for (const item of node.children) {
+          if (item.localName === 'p') {
+            const props = inherited(item, 'pPr');
+            const styleId = value(child(item, 'pPr'), 'pStyle');
+            const styleName = value(styles.get(styleId), 'name') || styleId || '';
+            const level = /^heading\s*([1-6])$/i.exec(styleName)?.[1];
+            const kind = /^title$/i.test(styleName) ? 'h1' : level ? 'h' + level : 'p';
+            const numPr = prop(props, 'numPr');
+            const numId = value(numPr, 'numId');
+            let host = parent;
+            if (numId && numId !== '0') {
+              const listLevel = Math.max(0, Math.min(Number(value(numPr, 'ilvl')) || 0, lists.length));
+              const number = numbers.get(numId);
+              const definition = abstractNumbers.get(value(number, 'abstractNumId'));
+              const levelDef = elements(definition, 'lvl').find(el => Number(attr(el, 'ilvl')) === listLevel);
+              const listTag = /^(?:bullet|none)$/.test(value(levelDef, 'numFmt') || 'bullet') ? 'ul' : 'ol';
+              lists.length = Math.min(lists.length, listLevel + 1);
+              if (lists[listLevel]?.id !== numId || lists[listLevel]?.list.localName !== listTag) {
+                const list = html(listTag, lists[listLevel - 1]?.item || parent);
+                const start = value(levelDef, 'start');
+                if (listTag === 'ol' && /^\d+$/.test(start) && start !== '1') list.setAttribute('start', start);
+                lists[listLevel] = { id: numId, list };
+              }
+              const list = lists[listLevel];
+              host = list.item = html('li', list.list);
+            } else lists.length = 0;
+            const paragraph = html(kind, host);
+            const bidi = prop(props, 'bidi');
+            direction(paragraph, bidi && (enabled(bidi) ? 'rtl' : 'ltr'));
+            const alignment = attr(prop(props, 'jc'), 'val');
+            if (['left', 'right', 'center', 'both'].includes(alignment)) {
+              paragraph.style.textAlign = alignment === 'both' ? 'justify' : alignment;
+            }
+            inline(item, paragraph, depth + 1);
+            if (!paragraph.hasChildNodes()) html('br', paragraph);
+          } else {
+            lists.length = 0;
+            if (item.localName === 'tbl') {
+              const table = html('table', parent);
+              const body = html('tbody', table);
+              for (const row of elements(item, 'tr')) {
+                const tr = html('tr', body);
+                const header = enabled(child(child(row, 'trPr'), 'tblHeader'));
+                for (const cell of elements(row, 'tc')) {
+                  const td = html(header ? 'th' : 'td', tr);
+                  const span = value(child(cell, 'tcPr'), 'gridSpan');
+                  if (/^\d{1,3}$/.test(span)) td.colSpan = Number(span);
+                  blocks(cell, td, depth + 1);
+                }
+              }
+            } else if (['sdt', 'sdtContent', 'customXml', 'ins', 'moveTo'].includes(item.localName)) {
+              blocks(item, parent, depth + 1);
+            }
+          }
+        }
+      }
+      blocks(child(word, 'body'), container);
+    } else {
+      const odt = officeXml(entries, 'content.xml');
+      const text = child(child(odt, 'body'), 'text');
+      const mimetype = entries.mimetype && new TextDecoder().decode(entries.mimetype);
+      if (!text || (mimetype && mimetype !== 'application/vnd.oasis.opendocument.text')
+          || !odt.namespaceURI?.includes('opendocument')) throw new Error('Choose a Word (.docx) or Writer (.odt) document.');
+      const styles = new Map();
+      const defaults = new Map();
+      const lists = new Map();
+      for (const root of [officeXml(entries, 'styles.xml'), odt]) {
+        for (const style of elementsDeep(root, 'style')) styles.set(attr(style, 'name'), style);
+        for (const style of elementsDeep(root, 'default-style')) defaults.set(attr(style, 'family'), style);
+        for (const style of elementsDeep(root, 'list-style')) lists.set(attr(style, 'name'), style);
+      }
+      const repeat = (node, key, limit) => Math.max(1, Math.min(limit, parseInt(attr(node, key), 10) || 1));
+      function render(node, parent, depth = 0, listDepth = 0) {
+        if (depth > 100) throw new Error('The document contains too many nested elements.');
+        for (const item of node.childNodes) {
+          if (item.nodeType === Node.TEXT_NODE) {
+            if (/^(?:p|h|span|a)$/.test(node.localName)) appendText(parent, item.data);
+            continue;
+          }
+          if (item.nodeType !== Node.ELEMENT_NODE) continue;
+          let host = parent, level = listDepth;
+          switch (item.localName) {
+            case 'p': case 'h': case 'span': {
+              const heading = Math.min(6, Math.max(1, Number(attr(item, 'outline-level')) || 1));
+              host = html(item.localName === 'h' ? 'h' + heading : item.localName, parent);
+              const chain = styleChain(null, styles, attr(item, 'style-name'), style => attr(style, 'parent-style-name'),
+                defaults.get(item.localName === 'span' ? 'text' : 'paragraph'));
+              const value = (kind, key) => chain.map(style => attr(child(style, kind), key)).find(Boolean);
+              if (host.localName !== 'span') {
+                const writing = value('paragraph-properties', 'writing-mode');
+                const fallback = value('paragraph-properties', 'direction');
+                direction(host, /^(?:rl|rtl)/.test(writing || fallback || '') ? 'rtl'
+                  : /^(?:lr|ltr)/.test(writing || fallback || '') ? 'ltr' : 'auto');
+                const align = value('paragraph-properties', 'text-align');
+                if (['start', 'end', 'left', 'right', 'center', 'justify'].includes(align)) host.style.textAlign = align;
+              }
+              if (value('text-properties', 'font-weight') === 'bold') host.style.fontWeight = 'bold';
+              if (value('text-properties', 'font-style') === 'italic') host.style.fontStyle = 'italic';
+              const underline = value('text-properties', 'text-underline-style');
+              if (underline && underline !== 'none') host.style.textDecoration = 'underline';
+              break;
+            }
+            case 'list': {
+              const style = lists.get(attr(item, 'style-name'));
+              const definition = [...(style?.children || [])].find(part => Number(attr(part, 'level')) === listDepth + 1);
+              host = html(definition?.localName === 'list-level-style-number' ? 'ol' : 'ul', parent);
+              level++;
+              break;
+            }
+            case 'list-item': case 'list-header': host = html('li', parent); break;
+            case 'table': host = html('tbody', html('table', parent)); break;
+            case 'table-row': {
+              for (let i = 0; i < repeat(item, 'number-rows-repeated', 1000); i++) {
+                render(item, html('tr', parent), depth + 1, level);
+              }
+              continue;
+            }
+            case 'table-cell': {
+              for (let i = 0; i < repeat(item, 'number-columns-repeated', 256); i++) {
+                const td = html(node.parentElement?.localName === 'table-header-rows' ? 'th' : 'td', parent);
+                const cols = attr(item, 'number-columns-spanned');
+                const rows = attr(item, 'number-rows-spanned');
+                if (/^\d{1,3}$/.test(cols)) td.colSpan = Number(cols);
+                if (/^\d{1,3}$/.test(rows)) td.rowSpan = Number(rows);
+                render(item, td, depth + 1, level);
+              }
+              continue;
+            }
+            case 'covered-table-cell': case 'tracked-changes': case 'annotation': continue;
+            case 'a': host = link(attr(item, 'href'), parent); break;
+            case 'image': image(officePart('content.xml', attr(item, 'href') || ''), '', parent); continue;
+            case 's': appendText(parent, '\u00a0'.repeat(repeat(item, 'c', 1000))); continue;
+            case 'tab': appendText(parent, '\t'); continue;
+            case 'line-break': html('br', parent); continue;
+          }
+          render(item, host, depth + 1, level);
+          if (['p', 'h'].includes(item.localName) && !host.hasChildNodes()) html('br', host);
+        }
+      }
+      render(text, container);
+    }
+    for (const table of container.querySelectorAll('table')) {
+      table.dataset.tableSizing = 'content';
+      const columns = [...table.rows].reduce((width, row) =>
+        Math.max(width, [...row.cells].reduce((count, cell) => count + cell.colSpan, 0)), 0);
+      if (columns > 256) throw new Error('This document contains a table with more than 256 columns.');
+      if (columns) {
+        const tracks = document.createElement('colgroup');
+        table.prepend(tracks);
+        for (let column = 0; column < columns; column++) tracks.append(contentTableColumn());
+      }
+    }
+    const bodyHtml = sanitizeNoteHtml(container.innerHTML);
+    if (bodyHtml.length - Math.ceil(imageBytes / 3) * 4 > MAX_MAP_BYTES) {
+      throw new Error('This document has too much text to import as a single note.');
+    }
+    return bodyHtml || '<p></p>';
+  }
+
+  MindMap.importOfficeDocument = node => {
+    if (!isReadingNote(node)) startNoteAttachment(node, '', { officeDocument: true });
+  };
+
+  const WORKBOOK_TYPES = '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+  function spreadsheetColumn(label) {
+    return [...label.toUpperCase()].reduce((column, char) => column * 26 + char.charCodeAt(0) - 64, 0);
+  }
+
+  const spreadsheetAddress = /^(\$?)([a-z]{1,3})(\$?)([1-9]\d*)$/i;
+  function spreadsheetCellAddress(source) {
+    const match = spreadsheetAddress.exec(source || '');
+    if (!match) return null;
+    const row = Number(match[4]), column = spreadsheetColumn(match[2]);
+    if (row > 1048576 || column > 16384) return null;
+    return { row, column, fixedRow: !!match[3], fixedColumn: !!match[1] };
+  }
+
+  // Accept a conservative subset of Excel expressions. The result is parsed by
+  // MindNote's existing evaluator; workbook-defined functions are never executed.
+  function translateWorkbookFormula(source, sheet, cell, workbookName, sheetsByName) {
+    const tokens = /\s+|"(?:[^"]|"")*"|(?:'(?:[^']|'')+'|[\w.]+)!\$?[a-z]{1,3}\$?[1-9]\d*|\$?[a-z]{1,3}\$?[1-9]\d*(?![\w(])|[a-z_][\w.]*(?=\s*\()|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+\-]?\d+)?|\b(?:TRUE|FALSE)\b|[()+\-*/,:%]/iy;
+    const translated = [];
+    // Excel and MindNote count and round differently. Those functions retain their cached value.
+    const functions = new Set(['SUM', 'ABS', 'SQRT', 'POWER', 'EXP', 'LN']);
+    const matchAddress = (token, defaultSheet) => {
+      const separator = token?.lastIndexOf('!') ?? -1;
+      const prefix = separator < 0 ? null : token.slice(0, separator).replace(/^'|'$/g, '').replace(/''/g, "'");
+      const address = spreadsheetCellAddress(separator < 0 ? token : token.slice(separator + 1));
+      const target = prefix === null ? defaultSheet : sheetsByName.get(prefix.toLowerCase());
+      return address && target ? { ...address, sheet: target } : null;
+    };
+    const coordinate = (name, fixed, target, origin) => {
+      const delta = target - origin;
+      return fixed ? String(target) : name + (delta > 0 ? '+' + delta : delta < 0 ? delta : '');
+    };
+    const reference = address => {
+      if (address.row > address.sheet.rows || address.column > address.sheet.columns) return null;
+      const table = address.sheet === sheet ? '$' + sheet.tableName : '$' + workbookName + '.$' + address.sheet.tableName;
+      return table + '.GETVALUE(' + coordinate('$_row', address.fixedRow, address.row, cell.row)
+        + ',' + coordinate('$_column', address.fixedColumn, address.column, cell.column) + ')';
+    };
+
+    const input = [];
+    while (tokens.lastIndex < source.length) {
+      const token = tokens.exec(source)?.[0];
+      if (!token) return null;
+      if (token.trim()) input.push(token);
+    }
+    for (let i = 0; i < input.length; i++) {
+      const token = input[i];
+      if (/^[a-z_][\w.]*$/i.test(token) && input[i + 1] === '(') {
+        const name = token.toUpperCase();
+        if (!functions.has(name)) return null;
+        translated.push(name);
+        continue;
+      }
+      const address = matchAddress(token, sheet);
+      if (address && input[i + 1] === ':') {
+        const end = matchAddress(input[i + 2], address.sheet);
+        if (!end || address.sheet !== end.sheet || address.fixedRow !== end.fixedRow
+            || address.fixedColumn !== end.fixedColumn) return null;
+        const firstRow = Math.min(address.row, end.row), lastRow = Math.max(address.row, end.row);
+        const firstColumn = Math.min(address.column, end.column), lastColumn = Math.max(address.column, end.column);
+        if ((lastRow - firstRow + 1) * (lastColumn - firstColumn + 1) > 64) return null;
+        const cells = [];
+        for (let row = firstRow; row <= lastRow; row++) {
+          for (let column = firstColumn; column <= lastColumn; column++) {
+            const value = reference({ ...address, row, column });
+            if (!value) return null;
+            cells.push(value);
+          }
+        }
+        translated.push('[' + cells.join(',') + ']');
+        i += 2;
+      } else if (address) {
+        const value = reference(address);
+        if (!value) return null;
+        translated.push(value);
+      } else if (/^[()+\-*/,]$/.test(token) || /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+\-]?\d+)?$/i.test(token)) {
+        translated.push(token);
+      } else {
+        return null;
+      }
+    }
+    const formula = translated.join('');
+    try { parsedFormula(formula); }
+    catch { return null; }
+    return '=' + formula;
+  }
+
+  function readOfficeWorkbook(bytes, workbookName) {
+    const entries = officeDocumentArchive(bytes);
+    const main = [...officeRelationships(entries, '').values()].find(rel => !rel.external && rel.type.endsWith('/officeDocument'));
+    const path = main ? officePart('', main.target) : 'xl/workbook.xml';
+    const workbook = officeXml(entries, path);
+    if (workbook?.localName !== 'workbook' || !workbook.namespaceURI?.includes('spreadsheetml')) {
+      throw new Error('Choose an Excel (.xlsx) workbook.');
+    }
+    const child = (node, name) => [...(node?.children || [])].find(element => element.localName === name);
+    const relationships = officeRelationships(entries, path);
+    const part = rel => rel && !rel.external ? officeXml(entries, officePart(path, rel.target)) : null;
+    const text = node => [...(node?.children || [])].map(item => item.localName === 't' ? item.textContent
+      : item.localName === 'r' ? child(item, 't')?.textContent || '' : '').join('');
+    const strings = [...(part([...relationships.values()].find(rel => rel.type.endsWith('/sharedStrings')))?.children || [])].map(text);
+    const worksheets = [];
+    let totalCells = 0, textSize = 0;
+    for (const [index, entry] of [...(child(workbook, 'sheets')?.children || [])].entries()) {
+      const relationshipId = [...entry.attributes].find(attr => attr.localName === 'id')?.value;
+      const xml = part(relationships.get(relationshipId));
+      if (xml?.localName !== 'worksheet') continue;
+      const sheet = { title: entry.getAttribute('name') || 'Sheet ' + (index + 1), tableName: 'sheet_' + (index + 1),
+        rows: 1, columns: 1, cells: new Map() };
+      for (const row of child(xml, 'sheetData')?.children || []) {
+        for (const node of row.children) {
+          const coordinate = spreadsheetCellAddress(node.getAttribute('r'));
+          if (!coordinate || node.localName !== 'c') continue;
+          const equation = child(node, 'f');
+          const cached = child(node, 'v');
+          const inline = child(node, 'is');
+          if (!equation && !cached && !inline) continue;
+          const type = node.getAttribute('t');
+          const value = cached?.textContent ?? '';
+          const plain = type === 's' ? strings[Number(value)] ?? ''
+            : type === 'inlineStr' ? text(inline) : type === 'b' ? (value === '1' ? 'TRUE' : 'FALSE') : value;
+          const cell = { ...coordinate, text: plain, type, formula: equation?.textContent,
+            formulaKind: equation?.getAttribute('t'), hasCache: !!cached && value !== '' };
+          textSize += plain.length + (cell.formula?.length || 0);
+          sheet.rows = Math.max(sheet.rows, cell.row);
+          sheet.columns = Math.max(sheet.columns, cell.column);
+          if (sheet.rows * sheet.columns > MAX_FORMULA_RANGE_ITEMS || textSize > MAX_MAP_BYTES / 2) {
+            throw new Error('Import up to 10,000 cells per worksheet. Remove unused rows or columns and try again.');
+          }
+          sheet.cells.set(cell.row + ':' + cell.column, cell);
+        }
+      }
+      totalCells += sheet.rows * sheet.columns;
+      if (totalCells > 30000 || worksheets.length >= 100) throw new Error('Import up to 100 worksheets and 30,000 cells per workbook.');
+      worksheets.push(sheet);
+    }
+    if (!worksheets.length) throw new Error('The workbook contains no readable worksheets.');
+    const sheetsByName = new Map(worksheets.map(sheet => [sheet.title.toLowerCase(), sheet]));
+    return worksheets.map(sheet => {
+      const table = document.createElement('table');
+      table.dataset.tableVariable = sheet.tableName;
+      table.dataset.tableSizing = 'content';
+      const tracks = table.appendChild(document.createElement('colgroup'));
+      for (let column = 1; column <= sheet.columns; column++) tracks.append(contentTableColumn());
+      const body = table.createTBody();
+      let fallback = 0, unavailable = 0;
+      for (let row = 1; row <= sheet.rows; row++) {
+        const tr = body.insertRow();
+        for (let column = 1; column <= sheet.columns; column++) {
+          const td = tr.insertCell();
+          const cell = sheet.cells.get(row + ':' + column);
+          if (!cell) continue;
+          td.textContent = cell.text;
+          if (cell.type === 'b') td.dataset.tableType = 'boolean';
+          if (['s', 'inlineStr', 'str'].includes(cell.type)
+              && (formulaNumberText.test(cell.text.trim()) || cell.text.trimStart().startsWith('=') || inlineFormulaMatches(cell.text).length)) {
+            td.dataset.tableLiteral = cell.text;
+          }
+          if (cell.formula === undefined) continue;
+          const source = cell.formula;
+          const formula = source && (!cell.formulaKind || cell.formulaKind === 'normal')
+            ? translateWorkbookFormula(source, sheet, cell, workbookName, sheetsByName) : null;
+          if (formula) {
+            td.dataset.formula = formula;
+            delete td.dataset.tableLiteral;
+            td.title = 'Excel formula: =' + source;
+          } else {
+            fallback++;
+            if (!cell.hasCache) {
+              unavailable++;
+              td.textContent = 'Result unavailable';
+            }
+            td.title = (cell.hasCache ? 'Saved Excel result' : 'Excel result unavailable') + (source ? ' for =' + source : '');
+          }
+        }
+      }
+      const report = fallback ? '<p>' + fallback + ' formulas kept their Excel result or were marked unavailable.'
+        + (unavailable ? ' ' + unavailable + ' have no saved result.' : '') + ' Inspect a cell tooltip for the original formula.</p>' : '';
+      return { title: sheet.title, bodyHtml: sanitizeNoteHtml(report + table.outerHTML) };
+    });
+  }
+
+  function addOfficeWorkbook(parent, title, workbookName, sheets) {
+    const source = parent._source || parent;
+    const workbook = createNewNode(escapeHtml(title), source.x + 220, newBranchNoteY(source, source.y + 40), source);
+    workbook.name = workbookName;
+    workbook.bodyType = 'document';
+    workbook.bodyHtml = '<p>' + sheets.length + ' worksheets. Open a child note to view or edit its table.</p>';
+    workbook._inBody = !!source._inBody;
+    workbook.side = source.side;
+    mountBranchNode(workbook);
+    for (const [index, sheet] of sheets.entries()) {
+      const note = createNewNode(escapeHtml(sheet.title), workbook.x + 220, workbook.y + 50 * index, workbook);
+      note.bodyType = 'document';
+      note.bodyHtml = sheet.bodyHtml;
+      note._inBody = workbook._inBody;
+      note.side = workbook.side;
+      note.el.style.opacity = '1';
+      mountBranchNode(note);
+    }
+    finishOfficeBranch(parent, workbook);
+  }
+
+  function finishOfficeBranch(parent, branch) {
+    branch.el.style.opacity = '1';
+    if (parent.folded) parent.el.querySelector(':scope > .fold')?.click();
+    const shadows = createShadowsForChild(branch);
+    const view = shadows.find(node => node.parent === parent) || branch;
+    const first = view.children[0] || view;
+    recordAdd(branch, { shadows, selection: first });
+    first.setRolled(false, { animate: false });
+    layoutAffectedBranches([branch, ...shadows]);
+    selectAndPan(first);
+    MindMap.saveLibraryEdit?.();
+  }
+
+  MindMap.importOfficeWorkbook = node => {
+    if (!isReadingNote(node)) startNoteAttachment(node, '', { officeWorkbook: true });
+  };
+
+  const PRESENTATION_TYPES = '.pptx,.odp,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.oasis.opendocument.presentation';
+  const DEFAULT_SLIDE_PAPER = [960, 540];
+
+  function readOfficePresentation(bytes) {
+    const entries = officeDocumentArchive(bytes);
+    const children = (node, name) => [...(node?.children || [])].filter(element => !name || element.localName === name);
+    const child = (node, name) => children(node, name)[0];
+    const attr = (node, name) => [...(node?.attributes || [])].find(item => item.localName === name)?.value;
+    const descendants = (node, name) => [...(node?.getElementsByTagNameNS('*', name) || [])];
+    const images = new Map();
+    let imageBytes = 0, textSize = 0, paragraphCount = 0;
+    const append = (parent, tag) => parent.appendChild(document.createElement(tag));
+    const image = (path, alt, host) => {
+      const type = OFFICE_IMAGE_TYPES[path.split('.').pop()?.toLowerCase()];
+      const data = type && entries[path];
+      if (!data) return;
+      imageBytes += data.length;
+      if (imageBytes > MAX_ASSET_BYTES) throw new Error('Imported slide images exceed 32 MiB.');
+      if (!images.has(path)) images.set(path, 'data:image/' + type + ';base64,' + jmmBase64(data));
+      const item = append(append(host, 'p'), 'img');
+      item.src = images.get(path);
+      item.alt = alt || '';
+    };
+    const paragraph = (host, direction) => {
+      if (++paragraphCount > 20000) throw new Error('This presentation contains too many paragraphs to import.');
+      const item = append(host, 'p');
+      item.dir = direction || 'auto';
+      return item;
+    };
+    const appendText = (host, value) => {
+      textSize += value.length;
+      if (textSize > MAX_MAP_BYTES / 2) throw new Error('This presentation contains too much text to import.');
+      host.append(value);
+    };
+    const paper = dimensions => dimensions.every(value => Number.isFinite(value) && value >= 100 && value <= 10000)
+      ? dimensions : DEFAULT_SLIDE_PAPER;
+    const result = (slides, fallback, paperSize) => {
+      if (!slides.length) throw new Error('The presentation contains no readable slides.');
+      return { slides, fallback, paperSize };
+    };
+    const slide = (title, content, notes, hidden, size) => ({
+      title: title.trim().slice(0, 160),
+      bodyHtml: sanitizeNoteHtml(content.innerHTML),
+      notesHtml: notes.textContent.trim() ? sanitizeNoteHtml(notes.innerHTML) : '',
+      hidden, size
+    });
+
+    const main = [...officeRelationships(entries, '').values()].find(rel => !rel.external && rel.type.endsWith('/officeDocument'));
+    const part = main ? officePart('', main.target) : 'ppt/presentation.xml';
+    const ppt = officeXml(entries, part);
+    if (ppt?.localName === 'presentation' && ppt.namespaceURI?.includes('presentationml')) {
+      const relationships = officeRelationships(entries, part);
+      const ids = children(child(ppt, 'sldIdLst'), 'sldId');
+      if (ids.length > 250) throw new Error('Import up to 250 slides at once.');
+      const slideSize = child(ppt, 'sldSz');
+      const paperSize = paper(['cx', 'cy'].map(key => Math.round(Number(attr(slideSize, key)) / 9525)));
+      const pptText = (source, host) => {
+        for (const item of children(source, 'p')) {
+          const props = child(item, 'pPr');
+          const bullet = child(props, 'buChar') ? 'ul' : child(props, 'buAutoNum') ? 'ol' : '';
+          const list = bullet && (host.lastElementChild?.localName === bullet ? host.lastElementChild : append(host, bullet));
+          const p = paragraph(list ? append(list, 'li') : host, attr(props, 'rtl') === '1' ? 'rtl' : 'auto');
+          for (const run of children(item)) {
+            if (run.localName === 'br') { append(p, 'br'); continue; }
+            const text = child(run, 't')?.textContent;
+            if (text === undefined) continue;
+            const style = child(run, 'rPr');
+            const bold = attr(style, 'b') === '1' ? append(p, 'strong') : p;
+            appendText(attr(style, 'i') === '1' ? append(bold, 'em') : bold, text);
+          }
+        }
+      };
+      const pptPlaceholder = shape => attr(descendants(shape, 'ph')[0], 'type') || '';
+      const pptTree = root => child(child(root, 'cSld'), 'spTree');
+      const slides = [];
+      let fallback = false;
+      for (const id of ids) {
+        const relation = relationships.get([...id.attributes].find(item => item.localName === 'id' && item.namespaceURI)?.value);
+        if (relation?.external || !relation?.type.endsWith('/slide')) continue;
+        const path = officePart(part, relation.target);
+        const xml = officeXml(entries, path);
+        if (xml?.localName !== 'sld') { fallback = true; continue; }
+        const links = officeRelationships(entries, path);
+        const content = document.createElement('div'), notes = document.createElement('div');
+        let title = attr(child(xml, 'cSld'), 'name') || '';
+        const render = (root, depth = 0) => {
+          if (depth > 48) throw new Error('A slide contains too many nested groups.');
+          for (const shape of children(root)) {
+            if (shape.localName === 'grpSp') { render(shape, depth + 1); continue; }
+            if (shape.localName === 'sp') {
+              const text = child(shape, 'txBody');
+              if (!text) { fallback = true; continue; }
+              if (/^(?:title|ctrTitle)$/.test(pptPlaceholder(shape))) {
+                const heading = descendants(text, 't').map(item => item.textContent).join('').trim();
+                if (heading) { title = heading; continue; }
+              }
+              pptText(text, content);
+            } else if (shape.localName === 'pic') {
+              const relation = links.get(attr(descendants(shape, 'blip')[0], 'embed'));
+              const alt = attr(descendants(shape, 'cNvPr')[0], 'descr');
+              if (!relation?.external && relation?.type.endsWith('/image')) {
+                const count = content.children.length;
+                image(officePart(path, relation.target), alt, content);
+                fallback ||= content.children.length === count;
+              } else fallback = true;
+            } else if (!['nvGrpSpPr', 'grpSpPr'].includes(shape.localName)) {
+              fallback = true;
+            }
+          }
+        };
+        render(pptTree(xml));
+        const notesRel = [...links.values()].find(link => !link.external && link.type.endsWith('/notesSlide'));
+        const notesXml = notesRel && officeXml(entries, officePart(path, notesRel.target));
+        for (const shape of children(pptTree(notesXml), 'sp')) {
+          if (['body', ''].includes(pptPlaceholder(shape))) pptText(child(shape, 'txBody'), notes);
+        }
+        slides.push(slide(title, content, notes, /^(?:0|false)$/.test(attr(xml, 'show')), paperSize));
+      }
+      return result(slides, fallback, paperSize);
+    }
+
+    const odf = officeXml(entries, 'content.xml');
+    const presentation = child(child(odf, 'body'), 'presentation');
+    if (!presentation || !presentation.namespaceURI?.includes('opendocument')) {
+      throw new Error('Choose a PowerPoint (.pptx) or Impress (.odp) presentation.');
+    }
+    const pages = children(presentation, 'page');
+    if (pages.length > 250) throw new Error('Import up to 250 slides at once.');
+    const styles = officeXml(entries, 'styles.xml');
+    const presets = new Map(), odfStyles = new Map();
+    for (const root of [styles, odf]) {
+      for (const style of descendants(root, 'style')) odfStyles.set(attr(style, 'name'), style);
+      for (const layout of descendants(root, 'page-layout')) {
+        const props = child(layout, 'page-layout-properties');
+        presets.set(attr(layout, 'name'), paper(['page-width', 'page-height'].map(key => {
+          const value = /^(\d+(?:\.\d+)?)(in|cm|mm|pt|pc|px)$/.exec(attr(props, key) || '');
+          const scale = { in: 96, cm: 96 / 2.54, mm: 96 / 25.4, pt: 96 / 72, pc: 16, px: 1 };
+          return value && Math.round(Number(value[1]) * scale[value[2]]);
+        })));
+      }
+    }
+    const masters = new Map(descendants(styles, 'master-page').map(master =>
+      [attr(master, 'name'), presets.get(attr(master, 'page-layout-name')) || DEFAULT_SLIDE_PAPER]));
+    const odfProperty = (item, type, name) => {
+      const seen = new Set();
+      for (let id = attr(item, 'style-name'); id && !seen.has(id); ) {
+        seen.add(id);
+        const style = odfStyles.get(id);
+        const value = attr(child(style, type), name);
+        if (value !== undefined) return value;
+        id = attr(style, 'parent-style-name');
+      }
+      return undefined;
+    };
+    let fallback = false;
+    const odfText = (source, host, depth = 0) => {
+      if (depth > 48) throw new Error('A slide contains too many nested groups.');
+      for (const item of source.childNodes) {
+        if (item.nodeType === Node.TEXT_NODE) { appendText(host, item.data); continue; }
+        if (item.nodeType !== Node.ELEMENT_NODE) continue;
+        const name = item.localName;
+        if (name === 'image') {
+          const count = host.children.length;
+          image(officePart('content.xml', attr(item, 'href') || ''), attr(source, 'name'), host);
+          fallback ||= host.children.length === count;
+        } else if (name === 'line-break') append(host, 'br');
+        else if (name === 's') appendText(host, ' '.repeat(Math.max(1, Math.min(1000, Number(attr(item, 'c')) || 1))));
+        else if (['p', 'h', 'list', 'list-item', 'frame', 'g', 'text-box', 'span', 'a'].includes(name)) {
+          const direction = /^rl/.test(odfProperty(item, 'paragraph-properties', 'writing-mode') || '') ? 'rtl' : 'auto';
+          let parent = name === 'p' || name === 'h' ? paragraph(host, direction)
+            : name === 'list' ? append(host, 'ul') : name === 'list-item' ? append(host, 'li') : host;
+          if (odfProperty(item, 'text-properties', 'font-weight') === 'bold') parent = append(parent, 'strong');
+          if (odfProperty(item, 'text-properties', 'font-style') === 'italic') parent = append(parent, 'em');
+          odfText(item, parent, depth + 1);
+        } else if (!['page-thumbnail', 'footer', 'header', 'date-time', 'annotation'].includes(name)) {
+          fallback = true;
+          if (child(item, 'p')) odfText(item, host, depth + 1);
+        }
+      }
+    };
+    const slides = pages.map(page => {
+      const content = document.createElement('div'), notes = document.createElement('div');
+      let title = attr(page, 'name') || '';
+      for (const item of children(page)) {
+        if (item.localName !== 'notes' && attr(item, 'class') === 'title') {
+          const heading = descendants(item, 'p').map(p => p.textContent.trim()).filter(Boolean).join(' ');
+          if (heading) { title = heading; continue; }
+        }
+        if (item.localName === 'notes') odfText(item, notes);
+        else if (['frame', 'g', 'text-box', 'p', 'h'].includes(item.localName)) {
+          const group = item.localName === 'p' || item.localName === 'h' ? paragraph(content) : content;
+          odfText(item, group);
+        } else {
+          fallback = true;
+          if (child(item, 'p')) odfText(item, content);
+        }
+      }
+      const hidden = (attr(page, 'visibility') || odfProperty(page, 'drawing-page-properties', 'visibility')) === 'hidden';
+      return slide(title, content, notes, hidden, masters.get(attr(page, 'master-page-name')));
+    });
+    return result(slides, fallback, slides[0]?.size || DEFAULT_SLIDE_PAPER);
+  }
+
+  function addOfficePresentation(parent, title, { slides, fallback, paperSize }) {
+    const branchNote = (owner, heading, bodyHtml) => {
+      const node = createNewNode(escapeHtml(heading), owner.x + 220, newBranchNoteY(owner, owner.y + 40), owner);
+      Object.assign(node, { bodyType: 'document', bodyHtml, side: owner.side, _inBody: !!owner._inBody });
+      node.el.style.opacity = '1';
+      mountBranchNode(node);
+      return node;
+    };
+    const deck = branchNote(parent._source || parent, title, '<p>' + slides.length + ' slides. Choose Present from the deck menu.</p>'
+      + (fallback ? '<p>Some graphics or other slide elements could not be imported.</p>' : ''));
+    Object.assign(deck, { presentationRole: 'deck', slidePaper: paperSize });
+    for (const [index, slide] of slides.entries()) {
+      const note = branchNote(deck, slide.title || 'Slide ' + (index + 1), slide.bodyHtml);
+      Object.assign(note, { presentationRole: 'slide', slideHidden: slide.hidden, slidePaper: slide.size || paperSize });
+      if (slide.notesHtml) branchNote(note, 'Speaker notes', slide.notesHtml);
+    }
+    finishOfficeBranch(parent, deck);
+  }
+
+  MindMap.importOfficePresentation = node => {
+    if (!isReadingNote(node)) startNoteAttachment(node, '', { officePresentation: true });
+  };
+
+  MindMap.showPresentation = start => {
+    const role = node => (node._source || node).presentationRole;
+    const viewingSlide = role(start) === 'slide';
+    let deck = start;
+    while (deck && role(deck) !== 'deck') deck = deck.parent;
+    const slides = [];
+    const pending = deck ? [...deck.children].reverse() : [start];
+    while (pending.length) {
+      const node = pending.pop();
+      if (role(node) === 'slide') slides.push(node);
+      else if (role(node) !== 'deck') for (const child of [...node.children].reverse()) pending.push(child);
+    }
+    let index = viewingSlide ? slides.indexOf(start) : slides.findIndex(node => !hiddenPresentationSlide(node));
+    if (index < 0 && viewingSlide) { index = slides.length; slides.push(start); }
+    if (index < 0) {
+      announceNoteAction('This presentation has no included slides.');
+      return;
+    }
+    if (editingNode) closeTiptapEditor({ reflow: false });
+    const { dialog, header, section, footer } = makeJmmDialog('presentationView', 'Presentation');
+    const status = document.createElement('output');
+    status.setAttribute('aria-live', 'polite');
+    header.append(status);
+    const exit = jmmDialogButton(header, 'Exit presentation', () => dialog.close());
+    const previous = jmmDialogButton(footer, 'Previous slide', () => navigate(-1));
+    const next = jmmDialogButton(footer, 'Next slide', () => navigate(1));
+    const resize = new ResizeObserver(([entry]) => {
+      const page = entry.target.firstElementChild;
+      if (page) page.style.transform = 'scale(' + entry.contentRect.width / page.offsetWidth + ')';
+    });
+    dialog.addEventListener('close', () => resize.disconnect(), { once: true });
+    exit.autofocus = true;
+    const available = offset => {
+      let target = index + offset;
+      while (slides[target] && (!nodes.includes(slides[target]) || hiddenPresentationSlide(slides[target]))) target += offset;
+      return slides[target] ? target : -1;
+    };
+    function navigate(offset) {
+      const target = available(offset);
+      if (target < 0) return;
+      index = target;
+      render();
+    }
+    function render() {
+      const node = slides[index];
+      const owner = node._source || node;
+      const [width, height] = owner.slidePaper || DEFAULT_SLIDE_PAPER;
+      const viewport = document.createElement('article');
+      viewport.style.setProperty('--slide-ratio', width / height);
+      viewport.style.aspectRatio = width + ' / ' + height;
+      const page = document.createElement('div');
+      page.className = 'slide-page';
+      page.style.width = width + 'px';
+      page.style.height = height + 'px';
+      page.style.padding = width * 0.04 + 'px';
+      page.style.fontSize = width / 38 + 'px';
+      page.style.setProperty('--slide-height', height + 'px');
+      const title = document.createElement('h3');
+      title.textContent = owner._formulaValue || noteText(owner.titleHtml) || 'Slide ' + (index + 1);
+      const body = document.createElement('div');
+      const names = namedFormulaNodes(nodes);
+      body.innerHTML = normalizeFormulaHtml(noteExportBody(node), owner, names);
+      const evaluate = createFormulaEvaluator(names).expression;
+      decorateInlineFormulas(body, expr => evaluate(expr, owner));
+      refreshTableFormulaValues(body, (expr, report, cell) => evaluate(expr, owner, report, cell));
+      page.append(title, body);
+      viewport.append(page);
+      resize.disconnect();
+      section.replaceChildren(viewport);
+      resize.observe(viewport);
+      status.textContent = (index + 1) + ' / ' + slides.length + (hiddenPresentationSlide(node) ? ' · Hidden' : '');
+      previous.disabled = available(-1) < 0;
+      next.disabled = available(1) < 0;
+      if (selected !== node && nodes.includes(node)) goToShadowSource(node, { temporary: true });
+    }
+    dialog.addEventListener('keydown', event => {
+      if (event.key === 'ArrowLeft' || event.key === 'PageUp') { event.preventDefault(); navigate(-1); }
+      if (event.key === 'ArrowRight' || event.key === 'PageDown') { event.preventDefault(); navigate(1); }
+    });
+    if (deck) header.querySelector('h2').textContent = noteText((deck._source || deck).titleHtml) || 'Presentation';
+    dialog.showModal();
+    render();
+    const screen = document.documentElement;
+    if (!viewingSlide && !document.fullscreenElement && screen.requestFullscreen) {
+      screen.requestFullscreen().then(() => {
+        if (!dialog.open) { document.exitFullscreen().catch(() => {}); return; }
+        const finish = () => {
+          if (document.fullscreenElement === screen) return;
+          document.removeEventListener('fullscreenchange', finish);
+          if (dialog.open) dialog.close();
+        };
+        document.addEventListener('fullscreenchange', finish);
+        dialog.addEventListener('close', () => {
+          document.removeEventListener('fullscreenchange', finish);
+          if (document.fullscreenElement === screen) document.exitFullscreen().catch(() => {});
+        }, { once: true });
+      }).catch(() => {});
+    }
+  };
+
   async function addNoteAttachment(node, file, mimeType, options) {
     try {
       if (file.size > MAX_ASSET_BYTES) throw new Error('Attachments can be up to 32 MiB');
-      const type = attachmentPickerMime(mimeType, file.type);
+      const type = attachmentPickerMime(mimeType, file.type, file.name);
       addNoteAttachmentBytes(node, file.name, type, new Uint8Array(await file.arrayBuffer()), options);
     } catch (err) {
       alert('Failed to attach file: ' + err.message);
     }
   }
 
-  function addNoteAttachmentBytes(node, filename, mimeType, bytes, { placement = 'child', spot = null } = {}) {
+  function addNoteAttachmentBytes(node, filename, mimeType, bytes, {
+    placement = 'child', spot = null, officeDocument = false, officeWorkbook = false, officePresentation = false
+  } = {}) {
     if (!nodes.includes(node) || (node._source && !nodes.includes(node._source))) throw new Error('The original note is no longer open');
     const name = attachmentName(filename);
+    if (officePresentation) {
+      if (isReadingNote(node)) throw new Error('Select a writable note to import the presentation.');
+      const deck = readOfficePresentation(bytes);
+      if (tiptapEditor) closeTiptapEditor();
+      addOfficePresentation(node, name.replace(/\.(pptx|odp)$/i, ''), deck);
+      return;
+    }
+    if (officeWorkbook) {
+      if (isReadingNote(node)) throw new Error('Select a writable note to import the workbook.');
+      if (tiptapEditor) closeTiptapEditor();
+      const scopeName = 'workbook_' + nextId;
+      const sheets = readOfficeWorkbook(bytes, scopeName);
+      addOfficeWorkbook(node, name.replace(/\.xlsx$/i, ''), scopeName, sheets);
+      return;
+    }
+    if (officeDocument) {
+      if (isReadingNote(node)) throw new Error('Select a writable note to import the document.');
+      let bodyHtml;
+      try {
+        bodyHtml = readOfficeDocument(bytes);
+      } catch (error) {
+        if (/\.(?:doc|rtf)$/i.test(name)) {
+          throw new Error('Save the source as .docx or .odt and try again.');
+        }
+        throw error;
+      }
+      if (tiptapEditor) closeTiptapEditor();
+      const child = addChildOfType('document', node, null, { title: name.replace(/\.(docx|odt)$/i, ''), bodyHtml });
+      const view = selected?._source === child ? selected : child;
+      view.setRolled(false, { animate: false });
+      MindMap.saveLibraryEdit?.();
+      return;
+    }
     const attachment = { name, mimeType: attachmentMime(mimeType), content: jmmBase64(bytes) };
     if (placement === 'floating') {
       if (!spot || !createFloatingAt(spot, 'normal', attachment)) throw new Error('The original canvas is no longer open');
@@ -29937,7 +31922,181 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       showImageSourceDialog(node, options);
       return;
     }
+    if (mimeType === 'video/*') {
+      showVideoSourceDialog(node, options);
+      return;
+    }
     startNoteAttachment(node, mimeType, options);
+  }
+
+  function videoMimeType(mime, filename = '') {
+    const type = attachmentMime(mime);
+    if (/^video\/[a-z\d][a-z\d.+-]*$/.test(type)) return type;
+    const extension = filename.split('.').at(-1).toLowerCase();
+    return ({
+      mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
+      ogv: 'video/ogg', '3gp': 'video/3gpp', mkv: 'video/x-matroska', avi: 'video/x-msvideo'
+    })[extension] || '';
+  }
+
+  const videoNotes = new WeakMap();
+
+  MindMap.pauseVideoNote = node => videoNotes.get(node)?.video.pause();
+  MindMap.closeVideoNote = node => {
+    const preview = videoNotes.get(node);
+    if (!preview) return;
+    preview.video.pause();
+    preview.video.removeAttribute('src');
+    preview.video.load();
+    URL.revokeObjectURL(preview.url);
+    videoNotes.delete(node);
+  };
+  MindMap.restoreVideoNote = node => {
+    const file = (node._source || node).attachment;
+    if (file && !node.rolledUp && videoMimeType(file.mimeType, file.name) && !videoNotes.has(node)) {
+      renderAttachment(node, node.el.querySelector(':scope > .body > .body-content'));
+    }
+  };
+
+  function mountVideoNote(node, file, section) {
+    const video = document.createElement('video');
+    const url = URL.createObjectURL(new Blob([jmmBinary(file.content)], { type: videoMimeType(file.mimeType, file.name) }));
+    node.bodyW ??= 380;
+    node.bodyH ??= 276;
+    video.className = 'video-note-player';
+    video.controls = true;
+    video.playsInline = true;
+    video.preload = 'metadata';
+    video.setAttribute('aria-label', file.name);
+    video.addEventListener('pointerdown', event => event.stopPropagation());
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    video.onerror = () => { status.textContent = 'This video cannot play here. Use Open attachment from the file menu.'; };
+    video.src = url;
+    videoNotes.set(node, { video, url });
+    section.append(video, status);
+  }
+
+  MindMap.pasteEditorVideo = (editor, clipboard) => {
+    if (editor !== tiptapEditor || editingField !== 'body' || !editingNode || isReadingNote(editingNode)) return false;
+    const file = [...(clipboard.files || [])].find(item => videoMimeType(item.type, item.name));
+    if (!file) return false;
+    const node = editingNode;
+    const spot = attachmentCaretSpot(node, editor);
+    addNoteAttachment(node, file, 'video/*', { placement: 'floating', spot });
+    return true;
+  };
+
+  function showVideoSourceDialog(node, options) {
+    if (nativeAttachment || document.getElementById('imageSourceDialog')) return;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'imageSourceDialog';
+    dialog.setAttribute('aria-labelledby', 'videoSourceTitle');
+    const title = document.createElement('h2');
+    title.id = 'videoSourceTitle';
+    title.textContent = 'Add a video';
+    const actions = document.createElement('div');
+    actions.className = 'image-actions';
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    actions.append(
+      mediaButton('Choose video', () => { dialog.close(); startNoteAttachment(node, 'video/*', options); }),
+      mediaButton('Record video', () => {
+        if (!nativeVideoCapture && (useNativeJmmSave || typeof navigator.mediaDevices?.getUserMedia !== 'function'
+            || !window.MediaRecorder)) {
+          status.textContent = useNativeJmmSave ? 'Update the Android app to record video.' : 'Camera recording is unavailable here.';
+          return;
+        }
+        dialog.close();
+        dialog.remove();
+        if (nativeVideoCapture) startNativeNoteAttachment(node, 'video/*', options, 'capture-video');
+        else recordBrowserVideo(node, options);
+      }),
+      mediaButton('Cancel', () => dialog.close())
+    );
+    dialog.onclose = () => dialog.remove();
+    dialog.append(title, actions, status);
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
+  function recordBrowserVideo(node, options) {
+    const dialog = document.createElement('dialog');
+    dialog.id = 'imageSourceDialog';
+    dialog.setAttribute('aria-labelledby', 'videoRecordTitle');
+    dialog.innerHTML = '<h2 id="videoRecordTitle">Record video</h2><video playsinline muted></video>'
+      + '<label><input type="checkbox" checked> Include sound</label><div class="image-actions">'
+      + '<button type="button" data-record>Start recording</button>'
+      + '<button type="button" data-cancel>Cancel</button></div><p role="status"></p>';
+    const preview = dialog.querySelector('video');
+    const sound = dialog.querySelector('input');
+    const control = dialog.querySelector('[data-record]');
+    const status = dialog.querySelector('[role="status"]');
+    let stream, recorder, timer, canceled = false;
+    const chunks = [];
+    let bytes = 0;
+    dialog.querySelector('[data-cancel]').onclick = () => dialog.close();
+    dialog.onclose = () => {
+      canceled = true;
+      clearInterval(timer);
+      if (recorder?.state === 'recording') recorder.stop();
+      stopMediaTracks(stream);
+      preview.srcObject = null;
+      dialog.remove();
+    };
+    control.onclick = async () => {
+      if (recorder?.state === 'recording') {
+        recorder.stop();
+        control.disabled = true;
+        return;
+      }
+      control.disabled = sound.disabled = true;
+      status.textContent = 'Opening camera…';
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: sound.checked });
+        if (!dialog.open) { stopMediaTracks(stream); return; }
+        preview.srcObject = stream;
+        preview.play().catch(() => {});
+        const mimeType = ['video/webm;codecs=vp8,opus', 'video/mp4', 'video/webm'].find(type => MediaRecorder.isTypeSupported(type));
+        recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 1500000 });
+        recorder.ondataavailable = event => {
+          if (!event.data.size) return;
+          bytes += event.data.size;
+          if (bytes <= MAX_ASSET_BYTES) chunks.push(event.data);
+          else if (recorder.state === 'recording') recorder.stop();
+        };
+        recorder.onstop = async () => {
+          clearInterval(timer);
+          stopMediaTracks(stream);
+          preview.srcObject = null;
+          control.disabled = true;
+          if (canceled) return;
+          try {
+            if (bytes > MAX_ASSET_BYTES) throw new Error('The video exceeds the 32 MiB attachment limit.');
+            if (!bytes) throw new Error('No video frames were recorded.');
+            const type = mediaRecorderMime('video', recorder);
+            const clip = new Blob(chunks, { type });
+            const content = new Uint8Array(await clip.arrayBuffer());
+            if (canceled) return;
+            addNoteAttachmentBytes(node, 'Video.' + type.split('/')[1], type, content, options);
+            dialog.close();
+          } catch (error) { status.textContent = error.message; }
+        };
+        recorder.start(1000);
+        const start = performance.now();
+        control.disabled = false;
+        control.textContent = 'Stop and attach';
+        status.textContent = 'Recording · 0:00';
+        timer = setInterval(() => { status.textContent = 'Recording · ' + formatMediaTime(performance.now() - start); }, 300);
+      } catch (error) {
+        stopMediaTracks(stream);
+        control.disabled = sound.disabled = false;
+        status.textContent = error.name === 'NotAllowedError'
+          ? 'Camera or microphone access was denied.' : 'Could not start the camera.';
+      }
+    };
+    document.body.append(dialog);
+    dialog.showModal();
   }
 
   function showImageSourceDialog(node, options) {
@@ -30062,13 +32221,15 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   function startNoteAttachment(node, mimeType, options) {
     if (!nodes.includes(node)) return;
     if (useNativeJmmSave) {
-      const command = mimeType === 'application/pdf' ? 'pick-pdf-attachment' : mimeType === 'image/*' ? 'pick-image-attachment' : 'pick-attachment';
+      const command = mimeType === 'application/pdf' ? 'pick-pdf-attachment' : mimeType === 'image/*' ? 'pick-image-attachment'
+        : mimeType === 'video/*' && nativeVideoCapture ? 'pick-video-attachment' : 'pick-attachment';
       startNativeNoteAttachment(node, mimeType, options, command);
       return;
     }
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = mimeType;
+    input.accept = options?.officeDocument ? OFFICE_DOCUMENT_TYPES : options?.officeWorkbook ? WORKBOOK_TYPES
+      : options?.officePresentation ? PRESENTATION_TYPES : mimeType;
     input.onchange = () => { if (input.files[0]) addNoteAttachment(node, input.files[0], mimeType, options); };
     input.click();
   }
@@ -30109,7 +32270,10 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       if (!MindMap.readNativeClipboard && navigator.clipboard?.read) {
         const items = await navigator.clipboard.read();
         for (const item of items) {
-          const kind = item.types.find(type => JMM_IMAGE_MIME.test(type) || type === 'application/pdf' || type === 'web application/pdf');
+          const kind = item.types.find(type => {
+            const mime = type.replace(/^web /, '');
+            return JMM_IMAGE_MIME.test(mime) || mime === 'application/pdf' || videoMimeType(mime);
+          });
           if (!kind) continue;
           const blob = await item.getType(kind);
           const mime = kind.replace(/^web /, '');
@@ -31158,6 +33322,14 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       pillShape: PILL_SHAPES.includes(raw.pillShape) ? raw.pillShape : 'rectangle'
     };
     if (PILL_SHAPES.includes(raw.matrixColumnShape)) node.matrixColumnShape = raw.matrixColumnShape;
+    if (raw.bodyType === 'document' && (raw.presentationRole === 'deck' || raw.presentationRole === 'slide')) {
+      node.presentationRole = raw.presentationRole;
+      if (Array.isArray(raw.slidePaper) && raw.slidePaper.length === 2
+          && raw.slidePaper.every(value => Number.isFinite(value) && value >= 100 && value <= 10000)) {
+        node.slidePaper = raw.slidePaper.slice();
+      }
+    }
+    if (raw.slideHidden === true) node.slideHidden = true;
     if (raw.calendar === 'index' || raw.calendar === 'archive' || calendarDate(raw.calendar)) node.calendar = raw.calendar;
     if (node.calendar?.length === 10 && Array.isArray(raw.calendarEvents)) {
       const events = new Map();
@@ -31231,7 +33403,14 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       if (references.length) node.externalReferences = references;
     }
     if (Number.isFinite(raw._progress ?? raw.progress)) node.progress = raw._progress ?? raw.progress;
-    if (['richtext', 'canvas', 'model3d', 'chart', 'document', 'pdf', 'query', 'attachment'].includes(raw.bodyType)) node.bodyType = raw.bodyType;
+    if (['richtext', 'canvas', 'model3d', 'chart', 'document', 'pdf', 'query', 'attachment', 'audio'].includes(raw.bodyType)) node.bodyType = raw.bodyType;
+    if (node.bodyType === 'audio') {
+      node.bodyHtml = '';
+      if (raw.shadowSourceId == null) node.audioTape = sanitizeAudioTape(raw.audioTape);
+      const placement = raw._inBody ? raw : (raw.audioPlacement || raw);
+      const { x, y, bodyW, bodyH, rolledUp } = sanitizeJmmLayout(placement);
+      node.audioPlacement = { x, y, bodyW, bodyH, rolledUp };
+    }
     if (node.bodyType === 'chart') {
       node.bodyHtml = '';
       if (raw.shadowSourceId == null) node.chart = MindNoteCharts.sanitize(raw.chart);
@@ -31511,6 +33690,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     annLayer.replaceChildren();
     previewCache.clear();
     currentMapId = null;
+    nodes.forEach(node => MindMap.closeVideoNote?.(node));
     nodes.forEach(n => n.el.remove());
     nodes.length = 0;
     const nodeMap = new Map();
@@ -32537,7 +34717,9 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   }
   const driveQuote = value => "'" + String(value).replace(/[\\']/g, '\\$&') + "'";
   const driveDocumentQuery = id => "appProperties has { key='mindNoteDocument' and value=" + driveQuote(id) + ' }';
-  const drivePredecessors = file => [file.appProperties?.previousRevision, file.appProperties?.mergedRevision].filter(Boolean);
+  const driveRevisionFields = ['previousRevision', 'mergedRevision', ...Array.from({ length: 6 },
+    (_, index) => 'mergedRevision' + (index + 2))];
+  const drivePredecessors = file => driveRevisionFields.map(field => file.appProperties?.[field]).filter(Boolean);
   function driveAncestors(file, graph) {
     const distance = new Map([[file.id, 0]]);
     const queue = [file.id];
@@ -32852,13 +35034,13 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       driveStatus ||= 'A previous revision is still in the Drive folder. It remains available in Revision history.';
     }
   }
-  async function uploadDriveMap(entry, bytes, folder, previous, mergedRevision) {
+  async function uploadDriveMap(entry, bytes, folder, ...predecessors) {
     const boundary = 'mindnote-' + createJmmId();
     const metadata = {
       name: jmmFilename(entry.name), mimeType: JMM_MIME,
       appProperties: {
-        mindNoteDocument: entry.id, ...(previous ? { previousRevision: previous.id } : {}),
-        ...(mergedRevision ? { mergedRevision: mergedRevision.id } : {})
+        mindNoteDocument: entry.id,
+        ...Object.fromEntries(predecessors.map((revision, index) => [driveRevisionFields[index], revision.id]))
       },
       parents: [folder]
     };
@@ -33630,11 +35812,16 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   }
 
   async function planDriveRecovery(id, heads, manifest, map, bytes, changed) {
-    if (!heads.length || heads.length > 2) throw new Error(changed);
+    if (!heads.length || heads.length > manifest.sources.length) throw new Error(changed);
     const snapshots = [];
     for (const head of heads) {
       const downloaded = await downloadDriveMap(id, head);
       snapshots.push({ file: head, map: downloaded.map, digest: await driveRecoveryDigest(downloaded.bytes) });
+    }
+    if (manifest.version === 2) {
+      if (snapshots.some(item => !manifest.sources.includes(item.digest))) throw new Error(changed);
+      if (snapshots.length === 1 && sameRecoveryContent(snapshots[0].map, map)) return null;
+      return { map, bytes };
     }
     if (heads.length === 2) {
       const digests = snapshots.map(item => item.digest).sort();
@@ -33700,8 +35887,10 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     } });
     if (!entries['recovery.json'] || !entries['map.jmm']) throw new Error('This is not a MindNote recovery bundle.');
     const manifest = JSON.parse(fflate.strFromU8(entries['recovery.json']));
-    if (manifest?.version !== 1 || mapDocumentId(manifest.documentId) !== entry.id || !Array.isArray(manifest.sources) ||
-        manifest.sources.length !== 2 || !manifest.sources.every(digest => typeof digest === 'string' && /^[\da-f]{64}$/.test(digest))) {
+    if (![1, 2].includes(manifest?.version) || mapDocumentId(manifest.documentId) !== entry.id ||
+        !Array.isArray(manifest.sources) || manifest.sources.length < 2 ||
+        manifest.sources.length > (manifest.version === 1 ? 2 : driveRevisionFields.length) ||
+        !manifest.sources.every(digest => typeof digest === 'string' && /^[\da-f]{64}$/.test(digest))) {
       throw new Error('This recovery bundle does not belong to this map.');
     }
     const bytes = entries['map.jmm'];
@@ -33741,7 +35930,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
         const source = await driveHttp(driveFilePath(plan.archivedSource));
         if (!sameDriveVersion(plan.archivedSource, source)) throw new Error(changed);
       }
-      const recovered = await uploadDriveMap({ id: entry.id, name: plan.map.name }, plan.bytes, folder, heads[0], heads[1] || plan.archivedSource);
+      const predecessors = plan.archivedSource ? [...heads, plan.archivedSource] : heads;
+      const recovered = await uploadDriveMap({ id: entry.id, name: plan.map.name }, plan.bytes, folder, ...predecessors);
       driveStatus = '';
       const historyFolders = new Map();
       for (const head of heads) await retireDriveRevision(head, historyFolders);
@@ -34888,6 +37078,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
 // Keyboard Shortcuts
 // =============================================================================
 // Tab: insert child. Enter: add sibling after. Shift+Enter: add sibling before.
+// Matrix column: Enter adds a card, Tab adds the next column.
 // Shift+Up/Down: reorder among siblings. Shift+Left (right node) / Shift+Right (left node): reparent to grandparent.
 // Ctrl+Z / Ctrl+Shift+Z: undo / redo.
 // Arrows: navigate. Ctrl+Down: unroll + focus body. Ctrl+Up or Ctrl+Down: roll.
@@ -34936,6 +37127,20 @@ function moveSibling(n, delta) {
   }
   layoutAffectedBranches([n]);
   selectAndPan(n);
+}
+
+function moveMatrixCard(node, direction) {
+  const column = node.parent;
+  const columns = sameSideSiblings(column);
+  const columnIndex = columns.indexOf(column);
+  const parent = columns[columnIndex + direction];
+  if (columnIndex < 0 || !parent) return;
+  const row = column.children.filter(isMatrixRow).indexOf(node);
+  const next = parent.children.filter(isMatrixRow)[row];
+  const insertAt = next ? parent.children.indexOf(next) : parent.children.length;
+  const { left, top } = parent.el.getBoundingClientRect();
+  const moved = applyDropAction('move', node, { type: 'matrix', parent, insertAt, point: { x: left, y: top } });
+  if (moved && hasNodeBox(selected)) selectAndPan(selected);
 }
 
 function reparentToGrandparent(n) {
@@ -34989,8 +37194,9 @@ function navSibling(n, delta) {
 
 function handleNodeCreationShortcut(event, node, { titleEditor = false, key = event.key } = {}) {
   if (!node || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return false;
-  const child = key === 'Tab' && !event.shiftKey;
-  const sibling = key === 'Enter' && !!node.parent;
+  const category = isMatrixColumn(node);
+  const child = !event.shiftKey && key === (category ? 'Enter' : 'Tab');
+  const sibling = !!node.parent && key === (event.shiftKey || !category ? 'Enter' : 'Tab');
   if (!child && !sibling && !(titleEditor && key === 'Enter')) return false;
   event.preventDefault();
   event.stopPropagation();
@@ -35054,9 +37260,11 @@ document.addEventListener('keydown', (e) => {
   // Shift+Up/Down: reorder
   if (shift && !ctrl && e.key === 'ArrowUp') { e.preventDefault(); moveSibling(n, -1); return; }
   if (shift && !ctrl && e.key === 'ArrowDown') { e.preventDefault(); moveSibling(n, +1); return; }
-  if (shift && !ctrl && isMatrixColumn(n) && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+  if (shift && !ctrl && isMatrixItem(n) && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
     e.preventDefault();
-    moveSibling(n, e.key === 'ArrowLeft' ? -1 : 1);
+    const direction = e.key === 'ArrowLeft' ? -1 : 1;
+    if (isMatrixColumn(n)) moveSibling(n, direction);
+    else moveMatrixCard(n, direction);
     return;
   }
   // Shift+Left on right node / Shift+Right on left node: reparent to grandparent
@@ -35688,7 +37896,7 @@ function convertShadow(shadow) {
 // =============================================================================
 
 function renderBodyByType(n) {
-  if (!n || !n.el) return;
+  if (!n?.el || n.el.classList.contains('editing')) return;
   const body = n.el.querySelector('.body-content');
   if (!body) return;
   if (n.attachment || n._source?.attachment) {
