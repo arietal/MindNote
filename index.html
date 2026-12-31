@@ -25197,7 +25197,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 14;
-  const MINDNOTE_VERSION = '1.0.169';
+  const MINDNOTE_VERSION = '1.0.170';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -30975,6 +30975,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   let libraryBusy = false;
   let publishedHtmlVersion = null;
   let publishedHtmlUpdateRequest = null;
+  let publishedHtmlRefreshEnabled = false;
+  let publishedHtmlChecking = false;
   let librarySaveTimer;
   let librarySaveError = '';
   let libraryCatalog = { maps: [], folders: [] };
@@ -33524,10 +33526,23 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     runLibraryTask(refreshLibrary);
   }
   function renderPublishedHtmlUpdate() {
-    libraryUpdate.disabled = libraryBusy || !publishedHtmlVersion;
+    libraryUpdate.disabled = libraryBusy || publishedHtmlChecking || (!publishedHtmlVersion && !publishedHtmlRefreshEnabled);
     libraryUpdate.textContent = publishedHtmlUpdateRequest ? 'Updating…' :
-      publishedHtmlVersion ? 'Update to ' + publishedHtmlVersion : 'Update';
+      publishedHtmlChecking ? 'Checking…' :
+      publishedHtmlVersion ? 'Update to ' + publishedHtmlVersion :
+      publishedHtmlRefreshEnabled ? 'Check for updates' : 'Update';
   }
+  window.MindMap.enablePublishedHtmlRefresh = () => {
+    if (!useNativeJmmSave || !nativeLibraryEnabled) return;
+    publishedHtmlRefreshEnabled = true;
+    libraryUpdate.hidden = false;
+    renderPublishedHtmlUpdate();
+  };
+  window.MindMap.finishPublishedHtmlCheck = message => {
+    publishedHtmlChecking = false;
+    renderPublishedHtmlUpdate();
+    if (libraryDialog.open) libraryStatus.textContent = message;
+  };
   window.MindMap.showPublishedHtmlUpdate = (version, reopenLibrary = false) => {
     if (!useNativeJmmSave || !nativeLibraryEnabled) return;
     publishedHtmlVersion = version;
@@ -33541,6 +33556,13 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   };
   libraryUpdate.onclick = () => {
     if (libraryUpdate.disabled || !libraryDialog.open || driveViewBusy()) return;
+    if (!publishedHtmlVersion && publishedHtmlRefreshEnabled) {
+      publishedHtmlChecking = true;
+      libraryStatus.textContent = '';
+      renderPublishedHtmlUpdate();
+      location.href = 'mindnote:check-html-update';
+      return;
+    }
     runLibraryTask(async () => {
       if (!libraryDialog.open || !publishedHtmlVersion || driveViewBusy()) return;
       await saveCurrentLibraryMap();
