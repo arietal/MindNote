@@ -4202,6 +4202,14 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   }
   .map-library-transfer-actions[hidden] { display: none; }
   #mapLibrary :is(.map-library-card-actions, .map-library-transfer-actions) button { font-size: 13px; }
+  #mapLibraryHistory { margin-top: 14px; }
+  #mapLibraryHistory h3 { margin: 0 0 8px; font-size: 16px; overflow-wrap: anywhere; }
+  #mapLibraryHistory ul { margin: 8px 0; padding: 0; list-style: none; }
+  #mapLibraryHistory li {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+    padding: 8px 0; border-bottom: 1px solid #dfe6ee;
+  }
+  #mapLibraryHistory li span { flex: 1 1 170px; }
   #mapLibrary[aria-busy="true"] .map-library-content { opacity: .66; }
   @media (max-width: 450px) {
     .map-library-head, .map-library-content { padding: 12px; }
@@ -4589,6 +4597,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     </div>
     <form id="mapLibraryForm" class="map-library-form" hidden></form>
     <p id="mapLibraryStatus" role="status"></p>
+    <section id="mapLibraryHistory" aria-labelledby="mapLibraryHistoryTitle" hidden></section>
     <div id="mapLibraryMaps"></div>
   </section>
 </dialog>
@@ -4670,6 +4679,9 @@ const formulaGuides = {
   LIST: ['LIST(value, …)', 'Creates a list. Square brackets also create lists and can be nested. A single RANGE argument to LIST expands to its items.', '[[1,2],[3]]', 'LIST(RANGE(1, 4)) → [1,2,3]'],
   HEAD: ['HEAD(list, [count])', 'Keeps the first count items. Count defaults to one, and the result is a list.', 'HEAD(LIST(4, 5, 6), 2) → [4,5]'],
   TAIL: ['TAIL(list, [from])', 'Keeps items from a zero-based index onward. The default skips the first item. Negative indexes count back from the end.', 'TAIL(LIST(4, 5, 6), 1) → [5,6]'],
+  FIRST: ['FIRST(list)', 'Returns the first item in a list or range. An empty list returns #REF!.', 'FIRST([4, 5, 6]) → 4'],
+  LAST: ['LAST(list)', 'Returns the last item in a list or range. An empty list returns #REF!.', 'LAST([4, 5, 6]) → 6'],
+  ELEMENTAT: ['ELEMENTAT(list, index)', 'Returns one item. Index 0 is the first item, and -1 is the last. An index outside the list returns #REF!.', 'ELEMENTAT([4, 5, 6], 1) → 5'],
   SUBRANGE: ['SUBRANGE(list, from, [end], [step])', 'Takes a slice using zero-based indexes. End is excluded. Use null for an open bound and a negative step to go backward.', 'SUBRANGE(RANGE(0, 7), 1, 6, 2) → [1,3,5]'],
   REVERSE: ['REVERSE(list)', 'Returns the items in reverse order.', 'REVERSE(LIST(1, 2, 3)) → [3,2,1]'],
   FLATTEN: ['FLATTEN(list)', 'Removes nested list levels while keeping item order.', 'FLATTEN(LIST(1, LIST(2, 3))) → [1,2,3]'],
@@ -11617,6 +11629,12 @@ function dropNodePlacement(node) {
     attachmentAnchor: node.attachmentAnchor, modelNodeCanvasOffset: node.modelNodeCanvasOffset
   };
 }
+function captureMoveState(node) {
+  const siblings = node.parent.children;
+  const index = siblings.indexOf(node);
+  return { parentId: node.parent.id, previousId: siblings[index - 1]?.id ?? null,
+    nextId: siblings[index + 1]?.id ?? null, x: node.x, y: node.y, side: node.side };
+}
 function placementForDrop(node, target) {
   const { parent, point } = target;
   if (target.type === 'body') {
@@ -11681,12 +11699,14 @@ function makeDropLink(source) {
   link.bodyHtml = '<p>Link to <a href="#node-' + source.id + '" data-node-id="' + source.id + '">' + title + '</a></p>';
   return link;
 }
-function finishDropLayout(node, { reflow = true } = {}) {
+function finishDropLayout(node, { reflow = true, selectMoved = true } = {}) {
   if (node._inBody) layoutHierarchical(layoutRootFor(node));
   if (reflow || !node._inBody) layoutHierarchical(nodes[0], { reflow });
-  let visible = node;
-  while (visible && !hasNodeBox(visible)) visible = visible.parent;
-  select(visible || null);
+  if (selectMoved) {
+    let visible = node;
+    while (visible && !hasNodeBox(visible)) visible = visible.parent;
+    select(visible || null);
+  }
   updateNodeButtons();
   queueJmmLayoutSave();
 }
@@ -11695,6 +11715,9 @@ function applyDropAction(action, source, target) {
   if (!nodes.includes(source) || !nodes.includes(target.parent)
       || isReadingNote(target.parent) || dependencyReaches(source, target.parent)) return;
   const original = dropNodePlacement(source);
+  const originalOrder = action === 'move' && source.parent && !source._inBody && !source._isShadow &&
+    target.type !== 'body' && !target.parent._inBody && !target.parent._isShadow
+    ? captureMoveState(source) : null;
   let node = source;
   if (action === 'copy') node = copyDroppedBranch(source);
   else if (action === 'link') node = makeDropLink(source._source || source);
@@ -11709,6 +11732,10 @@ function applyDropAction(action, source, target) {
   if (action === 'move' && target.parent === source.parent && location.insertAt > original.insertAt) location.insertAt--;
   attachDroppedNode(node, location, attachmentOptions);
   finishDropLayout(node, layoutOptions);
+
+  if (originalOrder && MindMap.recordMapChange?.({
+    type: 'move', nodeId: node.id, before: originalOrder, after: captureMoveState(node)
+  })) return node;
 
   const branch = collectSubtree(node);
   const undo = () => {
@@ -14203,8 +14230,15 @@ function closeTiptapEditor({ reflow = true, keepFullScreen = false } = {}) {
         layoutEditedTitle(node);
       } else layoutHierarchical(nodes[0]);
     };
-    pushHistory({ undo: () => restore(prev), redo: () => restore(next) });
-    MindMap.saveLibraryEdit?.();
+    const recorded = field === 'title' && !node._isShadow && MindMap.recordMapChange?.({
+      type: 'title', nodeId: node.id,
+      before: { html: prev.titleHtml, placeholder: !!prev.titlePlaceholder },
+      after: { html: next.titleHtml, placeholder: !!next.titlePlaceholder }
+    });
+    if (!recorded) {
+      pushHistory({ undo: () => restore(prev), redo: () => restore(next) });
+      MindMap.saveLibraryEdit?.();
+    }
   }
   updateAdaptiveToolbar();
 }
@@ -19700,13 +19734,27 @@ function formulaInteger(value, range, minimum = Number.MIN_SAFE_INTEGER) {
   return number;
 }
 
-function formulaSequence(value, context, range) {
-  const resolved = resolvedFormulaCell(value, context.readCell);
-  if (!(Array.isArray(resolved) || resolved instanceof FormulaRange)) {
+function requireFormulaSequence(value, range) {
+  if (!(Array.isArray(value) || value instanceof FormulaRange)) {
     throw new FormulaProblem('#ERR', 'This argument needs a list or a range. Use LIST, RANGE, or a table row or column.', range);
   }
+  return value;
+}
+
+function formulaSequence(value, context, range) {
+  const resolved = requireFormulaSequence(resolvedFormulaCell(value, context.readCell), range);
   context.chargeListWork(resolved.length);
   return Array.isArray(resolved) ? resolved : resolved.items();
+}
+
+function formulaElementAt(list, index, ops, position = 0) {
+  const sequence = requireFormulaSequence(ops.resolve(list), ops.range(0));
+  const offset = index < 0 ? sequence.length + index : index;
+  if (offset < 0 || offset >= sequence.length) {
+    throw new FormulaProblem('#REF!', sequence.length ? 'Choose an index within this list.' : 'This list is empty.', ops.range(position));
+  }
+  ops.charge(1);
+  return Array.isArray(sequence) ? sequence[offset] : sequence.start + offset * sequence.step;
 }
 
 function formulaSlice(list, start, end, step) {
@@ -19762,6 +19810,9 @@ const formulaListOperations = {
   },
   HEAD: ([list, count = 1], ops) => ops.sequence(list).slice(0, ops.integer(count, 1, 0)),
   TAIL: ([list, from = 1], ops) => ops.sequence(list).slice(ops.integer(from, 1)),
+  FIRST: ([list], ops) => formulaElementAt(list, 0, ops),
+  LAST: ([list], ops) => formulaElementAt(list, -1, ops),
+  ELEMENTAT: ([list, index], ops) => formulaElementAt(list, ops.integer(index, 1), ops, 1),
   REVERSE: ([list], ops) => ops.sequence(list).slice().reverse(),
   SUBRANGE([list, from, to, stride = 1], ops) {
     const step = ops.integer(stride, 3);
@@ -19801,6 +19852,7 @@ const formulaListOperations = {
 
 const formulaListArity = {
   LIST: [0, Infinity], RANGE: [1, 3], HEAD: [1, 2], TAIL: [1, 2], REVERSE: [1, 1],
+  FIRST: [1, 1], LAST: [1, 1], ELEMENTAT: [2, 2],
   SUBRANGE: [2, 4], FLATTEN: [1, 1], SORT: [1, 2], UNIQUE: [1, 1], COLLECT: [1, 2], FILTER: [2, 3]
 };
 
@@ -21636,6 +21688,7 @@ const editBar = document.getElementById('editBar');
 const history = { undo: [], redo: [], limit: 100 };
 function pushHistory(entry, stack = history) {
   window.MindMap?.markRecoveryChanged?.();
+  if (stack === history && !entry.command && stack.redo.some(item => item.command)) MindMap.clearJournalRedo?.();
   stack.undo.push(entry);
   if (stack.undo.length > history.limit) stack.undo.shift();
   stack.redo.length = 0;
@@ -21645,7 +21698,7 @@ function doUndo() {
   const stack = inkOverlay?.history || history;
   const e = stack.undo.pop();
   if (!e) return;
-  e.undo();
+  if (e.undo() === false) { stack.undo.push(e); return; }
   stack.redo.push(e);
 }
 function doRedo() {
@@ -21653,7 +21706,7 @@ function doRedo() {
   const stack = inkOverlay?.history || history;
   const e = stack.redo.pop();
   if (!e) return;
-  e.redo();
+  if (e.redo() === false) { stack.redo.push(e); return; }
   stack.undo.push(e);
 }
 function collectSubtree(n) {
@@ -23663,6 +23716,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       version: 1,
       librarySession,
       capturedAt: Date.now(),
+      ...(mapJournal?.id === snapshot.map.documentId ? { journalCheckpoint: captureJournalCheckpoint(mapJournal) } : {}),
       layout: getJmmLayout(snapshot.map.documentId),
       selected: [...multi].filter(node => nodes.includes(node)).map(node => node.id),
       fullScreen: []
@@ -23716,6 +23770,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
         recovery.capturedAt < libraryUpdatedAt)) return false;
     MindMap.offerJmmLayout(map.documentId, recovery.layout);
     loadJsonData(map);
+    recoveredJournalCheckpoint = recovery.journalCheckpoint;
     const byId = new Map(nodes.map(node => [node.id, node]));
     for (const id of recovery.fullScreen) {
       const node = byId.get(id);
@@ -23808,7 +23863,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.151';
+  const MINDNOTE_VERSION = '1.0.153';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -24076,6 +24131,79 @@ function guardedObserver(name, callback, maxCalls = 50) {
     bytes[8] = (bytes[8] & 63) | 128;
     const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
     return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+  }
+
+  function applyMapChange(command, reverse, { quiet = false } = {}) {
+    const { documentId, change } = command;
+    const { type, nodeId, before, after } = change;
+    const expected = reverse ? after : before;
+    const value = reverse ? before : after;
+    const node = activeJmmId === documentId && nodes.find(item => item.id === nodeId);
+    if (!node || node._isShadow || editingNode === node) return false;
+    if (type === 'title') {
+      if (sanitizeNoteHtml(node.titleHtml) !== expected.html || !!node.titlePlaceholder !== expected.placeholder) return false;
+      node.titleHtml = node.html = value.html;
+      node.text = noteText(value.html);
+      node.titlePlaceholder = value.placeholder;
+      node.el.querySelector(':scope > .titlebar > .title').innerHTML = value.html;
+      node.updatePillWidth(false);
+      layoutEditedTitle(node);
+    } else if (type === 'move') {
+      const source = node.parent;
+      const parent = nodes.find(item => item.id === value.parentId);
+      if (source?.id !== expected.parentId || node._inBody ||
+          !parent || parent._inBody || parent._isShadow || isReadingNote(parent) || dependencyReaches(node, parent)) return false;
+      const sourceIndex = source.children.indexOf(node);
+      const siblingIndex = (siblings, id) => id === null ? -1 : siblings.findIndex(item => item.id === id);
+      const previous = siblingIndex(source.children, expected.previousId);
+      const next = siblingIndex(source.children, expected.nextId);
+      if (sourceIndex < 0 || previous >= sourceIndex || (next !== -1 && next <= sourceIndex)) return false;
+      const siblings = parent.children.filter(item => item !== node);
+      const left = siblingIndex(siblings, value.previousId);
+      const right = siblingIndex(siblings, value.nextId);
+      if ((left !== -1 && right !== -1 && left >= right) ||
+          (left === -1 && right === -1 && (value.previousId !== null || value.nextId !== null))) return false;
+      const insertAt = right !== -1 ? right : left !== -1 ? left + 1 : siblings.length;
+      attachDroppedNode(node, { parent, insertAt, x: value.x, y: value.y, side: parent.parent ? parent.side : value.side,
+        inBody: false, nestedRoot: false }, { keepFolded: true });
+      finishDropLayout(node, { selectMoved: !quiet });
+    } else return false;
+    return true;
+  }
+
+  function mapChangeHistory(command) {
+    const run = reverse => {
+      if (!applyMapChange(command, reverse)) {
+        announceNoteAction(reverse ? 'Undo is blocked because this note changed.' : 'Redo is blocked because this note changed.');
+        return false;
+      }
+      recordJournalEvent(reverse ? 'undo' : 'redo', command);
+      MindMap.markRecoveryChanged();
+      MindMap.saveLibraryEdit();
+      return true;
+    };
+    return { command, undo: () => run(true), redo: () => run(false) };
+  }
+
+  MindMap.recordMapChange = change => {
+    if (!activeJmmId) activeJmmId = createJmmId();
+    if (change.type === 'title') {
+      change.before.html = sanitizeNoteHtml(change.before.html);
+      change.after.html = sanitizeNoteHtml(change.after.html);
+    }
+    const command = { version: 1, id: createJmmId(), documentId: activeJmmId, change };
+    pushHistory(mapChangeHistory(command));
+    recordJournalEvent('edit', command);
+    MindMap.saveLibraryEdit();
+    return true;
+  };
+  MindMap.clearJournalRedo = () => recordJournalEvent('clear-redo');
+
+  function keepMapHistory(documentId) {
+    for (const stack of [history.undo, history.redo]) {
+      const lastUnrestorable = stack.findLastIndex(entry => entry.command?.documentId !== documentId);
+      stack.splice(0, lastUnrestorable + 1);
+    }
   }
   function safeBackgroundPattern(value) {
     const pattern = mapString(value);
@@ -29309,7 +29437,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       ink
     };
   }
-  function loadJsonData(data, { reflowSavedLayout = false } = {}) {
+  function loadJsonData(data, { reflowSavedLayout = false, preserveMapHistory = false } = {}) {
     const map = sanitizeMap(data);
     if (pointerAnnotation) setPointerAnnotation(null);
     if (editingNode) closeTiptapEditor({ reflow: false });
@@ -29319,6 +29447,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     const documentId = map.documentId || createJmmId();
     const storedLayout = getJmmLayout(documentId);
     const savedGeometry = reconcileJmmLayout(map, storedLayout);
+    if (preserveMapHistory && activeJmmId === documentId) keepMapHistory(documentId);
+    else history.undo.length = history.redo.length = 0;
     activeJmmId = documentId;
     applyBrushSettings(sanitizeBrushSettings(storedLayout?.brushSettings) || map.brushSettings);
     pinchScale = 1;
@@ -29327,7 +29457,6 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     nextId = Math.max(nextId, map.nextNodeId);
     multi.clear();
     select(null);
-    history.undo.length = history.redo.length = 0;
     mapHistory.length = 0;
     navStack.clear();
     worldStack.length = travelStack.length = 0;
@@ -29481,6 +29610,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   const libraryFolder = document.getElementById('mapLibraryFolder');
   const libraryTag = document.getElementById('mapLibraryTag');
   const libraryStatus = document.getElementById('mapLibraryStatus');
+  const libraryHistory = document.getElementById('mapLibraryHistory');
   const libraryCards = document.getElementById('mapLibraryMaps');
   const libraryKeep = document.getElementById('mapLibraryKeep');
   let libraryQueue = Promise.resolve();
@@ -29494,6 +29624,133 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   let librarySaveTimer;
   let librarySaveError = '';
   let libraryCatalog = { maps: [], folders: [] };
+  let mapJournal = null;
+  let nativeJournalEnabled = false;
+  let recoveredJournalCheckpoint = null;
+  const journalWriter = createJmmId();
+  let journalSequence = 0;
+
+  function journalCheckpoint(id, saved = {}) {
+    const ids = list => Array.isArray(list) ? [...new Set(list.map(mapDocumentId).filter(Boolean))] : [];
+    const through = Object.fromEntries(Object.entries(saved?.through || {}).filter(([writer, sequence]) =>
+      mapDocumentId(writer) && Number.isSafeInteger(sequence) && sequence > 0));
+    return { epoch: mapDocumentId(saved?.epoch) || id, through, pending: ids(saved?.pending), skipped: ids(saved?.skipped) };
+  }
+
+  function captureJournalCheckpoint(journal) {
+    return { ...structuredClone(journal.checkpoint), pending: [...journal.pending.keys()] };
+  }
+
+  function reportJournalError(error) {
+    librarySaveError = 'Transaction journal could not be saved or read. ' + error.message;
+    libraryStatus.textContent = librarySaveError;
+    announceNoteAction(librarySaveError);
+  }
+
+  function journalCommand(command, id) {
+    const change = command?.change;
+    if (command?.version !== 1 || command.documentId !== id || !mapDocumentId(command.id) ||
+        !Number.isSafeInteger(change?.nodeId) || !['title', 'move'].includes(change.type)) return null;
+    const position = value => value && Number.isSafeInteger(value.parentId) &&
+      [value.previousId, value.nextId].every(id => id === null || Number.isSafeInteger(id)) &&
+      Number.isFinite(value.x) && Number.isFinite(value.y) && ['left', 'right'].includes(value.side);
+    const title = value => value && typeof value.html === 'string' && typeof value.placeholder === 'boolean';
+    if (![change.before, change.after].every(change.type === 'title' ? title : position)) return null;
+    if (change.type === 'title') {
+      change.before.html = sanitizeNoteHtml(change.before.html);
+      change.after.html = sanitizeNoteHtml(change.after.html);
+    }
+    return command;
+  }
+
+  async function readMapJournal(id, saved) {
+    if (nativeLibraryEnabled && !nativeJournalEnabled) return null;
+    const { bytes, journalCheckpoint: stored } = await mapLibraryStorage('read-map-journal', { id });
+    const checkpoint = journalCheckpoint(id, saved ?? stored);
+    const records = bytes?.length ? JSON.parse(fflate.strFromU8(bytes)) : [];
+    if (!Array.isArray(records)) throw new Error('Invalid map transaction journal');
+    const events = records.filter(event => event?.epoch === checkpoint.epoch);
+    for (const event of events) {
+      const validAction = ['clear-redo', 'discard'].includes(event.action) ||
+        (['edit', 'undo', 'redo'].includes(event.action) && journalCommand(event.command, id));
+      if (!mapDocumentId(event.id) || !mapDocumentId(event.writer) || !Number.isSafeInteger(event.sequence) ||
+          event.sequence < 1 || !validAction || (event.resolves != null && !mapDocumentId(event.resolves))) {
+        throw new Error('Invalid map transaction journal entry');
+      }
+    }
+    return { id, checkpoint, events, buffer: [], pending: new Map(), checkpointDirty: false };
+  }
+
+  function projectJournalHistory(event) {
+    if (event.action === 'clear-redo') { history.redo.length = 0; return; }
+    if (!event.command) return;
+    if (event.action === 'edit') {
+      history.redo.length = 0;
+    } else {
+      const source = event.action === 'undo' ? history.undo : history.redo;
+      const index = source.findLastIndex(entry => entry.command?.id === event.command.id);
+      if (index !== -1) source.splice(index, 1);
+    }
+    const target = event.action === 'undo' ? history.redo : history.undo;
+    target.push(mapChangeHistory(event.command));
+    if (target.length > history.limit) target.shift();
+  }
+
+  function journalScope(event) {
+    const change = event.command?.change;
+    return change && `${change.type}:${change.nodeId}`;
+  }
+
+  function resolveJournalEvent(journal, id) {
+    if (id && journal.pending.delete(id)) journal.checkpoint.skipped.push(id);
+  }
+
+  function replayMapJournal(journal) {
+    mapJournal = journal;
+    if (!journal) return;
+    const { checkpoint, pending } = journal;
+    const wasPending = new Set(checkpoint.pending);
+    const skipped = new Set(checkpoint.skipped);
+    for (const event of journal.events) {
+      if (event.sequence <= (checkpoint.through[event.writer] || 0)) {
+        if (wasPending.has(event.id)) pending.set(event.id, event);
+        else if (!skipped.has(event.id)) projectJournalHistory(event);
+        continue;
+      }
+      const conflicts = event.command && [...pending.values()].some(other =>
+        other.id !== event.resolves && journalScope(other) === journalScope(event));
+      if (conflicts || (event.command && !applyMapChange(event.command, event.action === 'undo', { quiet: true }))) {
+        if (event.resolves && pending.has(event.resolves)) checkpoint.skipped.push(event.id);
+        else pending.set(event.id, event);
+      } else {
+        resolveJournalEvent(journal, event.resolves);
+        projectJournalHistory(event);
+      }
+      checkpoint.through[event.writer] = event.sequence;
+      journal.checkpointDirty = true;
+    }
+    if (pending.size) announceNoteAction('Some saved edits need review in My maps.');
+  }
+
+  function recordJournalEvent(action, command, resolves) {
+    const journal = mapJournal;
+    if (!journal || activeJmmId !== journal.id) return;
+    const event = { id: createJmmId(), epoch: journal.checkpoint.epoch, writer: journalWriter,
+      sequence: ++journalSequence, action, command, resolves };
+    journal.checkpoint.through[journalWriter] = event.sequence;
+    journal.checkpointDirty = true;
+    journal.buffer.push(event);
+    queueLibraryOperation(() => writeMapJournal(journal)).catch(reportJournalError);
+  }
+
+  async function writeMapJournal(journal) {
+    if (!journal?.buffer.length) return;
+    const batch = journal.buffer.slice();
+    const bytes = fflate.strToU8(JSON.stringify(batch));
+    if (bytes.length > MAX_JMM_BYTES) throw new Error('Transaction journal batch exceeds the size limit.');
+    await mapLibraryStorage('append-map-journal', { id: journal.id }, bytes);
+    journal.buffer.splice(0, batch.length);
+  }
 
   function browserLibraryDb() {
     libraryDb ??= new Promise((resolve, reject) => {
@@ -29521,17 +29778,19 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   async function browserLibrary(action, payload, bytes) {
     const db = await browserLibraryDb();
     const stores = {
-      list: ['maps', 'folders'], read: ['archives'], save: ['maps', 'archives'],
+      list: ['maps', 'folders'], read: ['maps', 'archives'], save: ['maps', 'archives'],
       folder: ['folders'], activate: ['state'], active: ['state'],
-      'read-drive-base': ['archives'], 'write-drive-base': ['archives']
+      'read-drive-base': ['archives'], 'write-drive-base': ['archives'],
+      'read-map-journal': ['archives'], 'append-map-journal': ['archives']
     };
-    const writable = ['save', 'folder', 'activate', 'write-drive-base'].includes(action);
+    const writable = ['save', 'folder', 'activate', 'write-drive-base', 'append-map-journal'].includes(action);
     const tx = db.transaction(stores[action], writable ? 'readwrite' : 'readonly');
     const committed = new Promise((resolve, reject) => {
       tx.oncomplete = resolve;
       tx.onabort = () => reject(tx.error || new Error('Map library write canceled'));
     });
     const baseKey = [payload.id, 'drive-bases'];
+    const journalKey = [payload.id, 'map-journal'];
     function matchesBase(saved, requested) {
       return requested && saved.account === requested.account && saved.id === requested.id &&
         (requested.version == null || String(saved.version) === String(requested.version));
@@ -29545,9 +29804,27 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
           return { maps, folders };
         }
         case 'read': {
-          const saved = await idbResult(tx.objectStore('archives').get(payload.id));
+          const [saved, entry] = await Promise.all([
+            idbResult(tx.objectStore('archives').get(payload.id)), idbResult(tx.objectStore('maps').get(payload.id))
+          ]);
           if (!saved) throw new Error('Map was not found');
-          return { bytes: saved };
+          return { bytes: saved, journalCheckpoint: entry?.journalCheckpoint };
+        }
+        case 'read-map-journal': {
+          const events = await idbResult(tx.objectStore('archives').get(journalKey));
+          return { bytes: events ? fflate.strToU8(JSON.stringify(events)) : undefined };
+        }
+        case 'append-map-journal': {
+          const archive = tx.objectStore('archives');
+          const events = await idbResult(archive.get(journalKey)) || [];
+          const ids = new Set(events.map(event => event.id));
+          for (const event of JSON.parse(fflate.strFromU8(bytes))) {
+            if (ids.has(event.id)) continue;
+            events.push(event);
+            ids.add(event.id);
+          }
+          archive.put(events, journalKey);
+          break;
         }
         case 'save': {
           const maps = tx.objectStore('maps');
@@ -29587,7 +29864,11 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
           return idbResult(tx.objectStore('state').get('active'));
       }
     }
-    const [result] = await Promise.all([accessStore(), committed]);
+    const accessed = accessStore().catch(error => {
+      try { tx.abort(); } catch { /* The storage request may already have aborted it. */ }
+      throw error;
+    });
+    const [result] = await Promise.all([accessed, committed]);
     return result;
   }
   function mapLibraryStorage(action, payload = {}, bytes) {
@@ -29596,7 +29877,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     }
     if (!nativeLibraryEnabled) return browserLibrary(action, payload, bytes);
     return new Promise((resolve, reject) => {
-      const transfer = action === 'read' || action === 'read-drive-base' || (action === 'drive-http' && payload.download)
+      const transfer = ['read', 'read-drive-base', 'read-map-journal'].includes(action) || (action === 'drive-http' && payload.download)
         ? { chunks: [], size: 0 } : null;
       libraryRequest = { request: { action, ...payload, size: bytes?.length || 0 }, bytes, transfer, resolve, reject };
       location.href = 'mindnote:map-library';
@@ -29609,19 +29890,33 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     resolve?.(text);
   };
   window.MindMap.enableNativeMapLibrary = (id, session, supportsClipboard = false, supportsJmmShare = false, supportsFileShare = false,
-      supportsContentClipboard = false) => {
+      supportsContentClipboard = false, restoredLibrary = false, supportsJournal = false) => {
     nativeLibraryEnabled = true;
     nativeJmmShare = supportsJmmShare;
     nativeFileShare = supportsFileShare;
     nativeContentClipboard = supportsContentClipboard;
+    nativeJournalEnabled = supportsJournal;
     libraryActive = mapDocumentId(id);
     librarySession = mapDocumentId(session);
+    if (restoredLibrary && libraryActive === activeJmmId) {
+      librarySaved = { id: libraryActive, data: JSON.stringify(snapshotJmmMap({ finishEditing: false }).map) };
+    }
     if (supportsClipboard) MindMap.readNativeClipboard = () => new Promise(resolve => {
       if (clipboardRequest) { resolve(null); return; }
       clipboardRequest = resolve;
       location.href = 'mindnote:paste-text';
     });
     if (libraryActive) scheduleLibrarySave();
+  };
+  window.MindMap.restoreLibraryJournal = () => {
+    if (!nativeJournalEnabled || !libraryActive || libraryActive !== activeJmmId) return;
+    const id = libraryActive;
+    queueLibraryOperation(async () => {
+      const journal = await readMapJournal(id, recoveredJournalCheckpoint);
+      if (activeJmmId !== id || mapJournal) return;
+      replayMapJournal(journal);
+      if (journal?.checkpointDirty) await saveCurrentLibraryMap();
+    }).catch(reportJournalError);
   };
   window.MindMap.getNativeMapLibraryRequest = () => libraryRequest?.request;
   window.MindMap.readNativeLibraryChunk = offset => {
@@ -29642,11 +29937,9 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     libraryQueue = result.catch(() => {});
     return result;
   }
-  // A Drive update uploads a new JMM before retiring its predecessor. A
-  // simultaneous edit on another device can therefore leave both versions
-  // recoverable rather than replacing either archive in place.
+  // Updates publish a fresh JMM and then move the predecessor out of the sync folder.
   const driveScope = 'https://www.googleapis.com/auth/drive.file';
-  const driveFields = 'id,name,version,modifiedTime,size,md5Checksum,appProperties,trashed';
+  const driveFields = 'id,name,version,modifiedTime,size,md5Checksum,appProperties,trashed,parents';
   const driveTabs = document.getElementById('mapLibraryStores');
   const driveConnect = document.getElementById('mapLibraryDriveConnect');
   const driveSyncButton = document.getElementById('mapLibraryDriveSync');
@@ -29655,9 +29948,11 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   let driveToken = '';
   let driveTokenExpires = 0;
   let driveNative = false;
-  let driveAuthorization;
+  let driveAuthorization, driveConnecting = false;
+  let nextDriveResume = 0;
   let driveSyncScheduled = false;
   let driveStatus = '';
+  let driveConflicts = new Map();
 
   const hostedDriveAvailable = location.protocol === 'https:' ||
     (location.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(location.hostname));
@@ -29686,7 +29981,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   window.MindMap.enableNativeDrive = () => {
     driveNative = true;
     refreshDriveControls();
-    if (localStorage.getItem('mindnote-drive-connected') === 'yes') connectLibraryDrive(false).catch(() => {});
+    resumeNativeDrive();
   };
   window.MindMap.finishDriveAuthorization = result => {
     const pending = driveAuthorization;
@@ -30138,7 +30433,9 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       if (result.driveStatus) throw Object.assign(driveResponseError(result.driveStatus, result.driveError), { status: result.driveStatus });
       return download ? result.bytes : result.data;
     }
-    if (!driveToken || Date.now() >= driveTokenExpires) throw new Error('Reconnect Google Drive to continue syncing.');
+    if (!driveToken || Date.now() >= driveTokenExpires) {
+      throw Object.assign(new Error('Reconnect Google Drive to continue syncing.'), { status: 401 });
+    }
     const headers = { Authorization: 'Bearer ' + driveToken };
     if (contentType) headers['Content-Type'] = contentType;
     const response = await fetch('https://www.googleapis.com' + path, {
@@ -30171,12 +30468,12 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   function drivePath(path, params) {
     return '/drive/v3/' + path + '?' + new URLSearchParams(params);
   }
-  async function driveList(query) {
+  async function driveList(query, { trashed = false } = {}) {
     const files = [];
     let pageToken;
     do {
       const response = await driveHttp(drivePath('files', {
-        q: "trashed = false and (" + query + ")", fields: 'nextPageToken,incompleteSearch,files(' + driveFields + ')',
+        q: 'trashed = ' + trashed + ' and (' + query + ')', fields: 'nextPageToken,incompleteSearch,files(' + driveFields + ')',
         spaces: 'drive', ...(pageToken ? { pageToken } : {})
       }));
       if (response.incompleteSearch) throw new Error('Google Drive could not list every file. Sync again.');
@@ -30186,6 +30483,21 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     return files;
   }
   const driveQuote = value => "'" + String(value).replace(/[\\']/g, '\\$&') + "'";
+  const driveDocumentQuery = id => "appProperties has { key='mindNoteDocument' and value=" + driveQuote(id) + ' }';
+  const drivePredecessors = file => [file.appProperties?.previousRevision, file.appProperties?.mergedRevision].filter(Boolean);
+  function driveAncestors(file, graph) {
+    const distance = new Map([[file.id, 0]]);
+    const queue = [file.id];
+    for (let index = 0; index < queue.length; index++) {
+      const id = queue[index];
+      for (const parent of drivePredecessors(graph.get(id) || {})) {
+        if (distance.has(parent)) continue;
+        distance.set(parent, distance.get(id) + 1);
+        queue.push(parent);
+      }
+    }
+    return distance;
+  }
   async function driveIndex() {
     const folderType = 'application/vnd.google-apps.folder';
     const folders = await driveList("mimeType = '" + folderType + "' and appProperties has { key='mindNoteStore' and value='jmm' }");
@@ -30203,12 +30515,22 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       history.get(id).push(file);
     }
     const revisions = new Map();
+    const graphs = new Map();
     for (const [id, versions] of history) {
-      const superseded = new Set(versions.flatMap(file => [file.appProperties.previousRevision, file.appProperties.mergedRevision]));
-      revisions.set(id, versions.filter(file => !superseded.has(file.id)).sort((a, b) =>
-        b.modifiedTime.localeCompare(a.modifiedTime) || b.id.localeCompare(a.id)));
+      const superseded = new Set(versions.flatMap(drivePredecessors));
+      let heads = versions.filter(file => !superseded.has(file.id));
+      if (heads.length > 1) {
+        const query = driveDocumentQuery(id);
+        const archived = await driveList(query);
+        const trashed = await driveList(query, { trashed: true });
+        const graph = new Map([...archived, ...trashed, ...versions].map(file => [file.id, file]));
+        const ancestors = new Set(heads.flatMap(file => [...driveAncestors(file, graph).keys()].slice(1)));
+        heads = heads.filter(file => !ancestors.has(file.id));
+        graphs.set(id, graph);
+      }
+      revisions.set(id, heads.sort((a, b) => b.modifiedTime.localeCompare(a.modifiedTime) || b.id.localeCompare(a.id)));
     }
-    return { folder: folders[0].id, revisions, history };
+    return { folder: folders[0].id, revisions, history, graphs };
   }
   function driveFilePath(file, query = { fields: driveFields }) {
     return drivePath('files/' + encodeURIComponent(file.id), query);
@@ -30222,6 +30544,32 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       throw new Error('The Drive copy changed. Sync before moving it.');
     }
     await driveJson(driveFilePath(file), 'PATCH', { trashed: true });
+  }
+  async function archiveDriveRevision(file, folders) {
+    const latest = await driveHttp(driveFilePath(file));
+    const parent = latest.parents?.[0];
+    if (!parent || latest.trashed || !sameDriveVersion(latest, file)) {
+      throw new Error('A Drive revision changed. Reopen revision history and try again.');
+    }
+    if (!folders.has(parent)) {
+      const locations = await driveList(driveQuote(parent) + " in parents and mimeType = 'application/vnd.google-apps.folder'" +
+        " and appProperties has { key='mindNoteHistory' and value='jmm' }");
+      locations.sort((a, b) => a.id.localeCompare(b.id));
+      const folder = locations[0] || await driveJson(drivePath('files', { fields: driveFields }), 'POST', {
+        name: 'MindNote Revision History', mimeType: 'application/vnd.google-apps.folder',
+        parents: [parent], appProperties: { mindNoteHistory: 'jmm' }
+      });
+      folders.set(parent, folder.id);
+    }
+    await driveJson(driveFilePath(file, { addParents: folders.get(parent), removeParents: parent, fields: driveFields }), 'PATCH', {});
+  }
+  async function retireDriveRevision(file, folders) {
+    try {
+      await archiveDriveRevision(file, folders);
+    } catch (error) {
+      if (error.status === 401) throw error;
+      driveStatus ||= 'A previous revision is still in the Drive folder. It remains available in Revision history.';
+    }
   }
   async function uploadDriveMap(entry, bytes, folder, previous, mergedRevision) {
     const boundary = 'mindnote-' + createJmmId();
@@ -30463,7 +30811,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       // the user can start editing again while an archive write is pending.
       const selectedId = selected?.id;
       const focusPart = selected?.el.dataset.focusPart;
-      loadJsonData(map, { reflowSavedLayout: true });
+      loadJsonData(map, { reflowSavedLayout: true, preserveMapHistory: true });
       const selection = nodes.find(node => node.id === selectedId);
       if (hasNodeBox(selection)) select(selection, { part: focusPart });
       refreshedView = { id, data: JSON.stringify(snapshotJmmMap({ finishEditing: false }).map) };
@@ -30479,37 +30827,74 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     }
     return true;
   }
-  async function mergeDriveHeads(id, folder, versions) {
-    if (versions.length !== 2 || (id === activeJmmId && driveViewBusy())) return null;
-    const [primary, secondary] = versions;
-    const predecessors = file => [file.appProperties.previousRevision, file.appProperties.mergedRevision].filter(Boolean);
-    const common = predecessors(primary).find(fileId => predecessors(secondary).includes(fileId));
-    if (!common) return null;
-    const base = await commonDriveMap(id, { account: driveAccount.user.permissionId, id: common });
-    if (!base) return null;
-    const { map: remote } = await downloadDriveMap(id, primary);
-    const { map: local } = await downloadDriveMap(id, secondary);
-    // Two devices can publish the same merge before seeing each other's
-    // upload. Keep the newer archive when their content agrees.
-    const content = ({ appVersion, archiveVersion, assets, ...map }) => map;
-    if (sameJmmValue(content(local), content(remote))) {
-      await trashDriveRevision(secondary).catch(() => {});
-      return primary;
+  async function mergeDriveHeads(id, folder, versions, historyFolders, graph) {
+    let heads = versions;
+    if (id === activeJmmId && driveViewBusy()) return heads;
+    const maps = new Map();
+    const tried = new Set();
+    async function readHead(file) {
+      if (!maps.has(file.id)) maps.set(file.id, (await downloadDriveMap(id, file)).map);
+      return maps.get(file.id);
     }
-    const map = mergeDriveMaps(base, local, remote);
-    if (!map) return null;
-    const { bytes } = prepareJmmArchive({ filename: jmmFilename(map.name), map });
-    const updated = await uploadDriveMap({ id, name: map.name }, bytes, folder, primary, secondary);
-    await trashDriveRevision(primary).catch(() => {});
-    await trashDriveRevision(secondary).catch(() => {});
-    return updated;
+    const content = ({ appVersion, archiveVersion, assets, ...map }) => map;
+    while (heads.length > 1) {
+      const ancestors = heads.map(file => driveAncestors(file, graph));
+      const pairs = [];
+      for (let i = 0; i < heads.length; i++) {
+        for (let j = i + 1; j < heads.length; j++) {
+          const [primary, secondary] = [heads[i], heads[j]];
+          const key = [primary.id, secondary.id].sort().join(',');
+          if (tried.has(key)) continue;
+          const common = [...ancestors[i]].filter(([id]) => ancestors[j].has(id))
+            .map(([id, depth]) => ({ id, distance: depth + ancestors[j].get(id) }))
+            .sort((left, right) => left.distance - right.distance);
+          const distance = common[0]?.distance ?? Infinity;
+          pairs.push({ primary, secondary, key, distance, bases: common.filter(item => item.distance === distance) });
+        }
+      }
+      pairs.sort((left, right) => left.distance - right.distance);
+      let merged = false;
+      for (const { primary, secondary, key, bases } of pairs) {
+        tried.add(key);
+        const remote = await readHead(primary);
+        const local = await readHead(secondary);
+        const equal = sameJmmValue(content(local), content(remote));
+        let result = primary;
+        if (!equal || !sameJmmValue(drivePredecessors(primary).sort(), drivePredecessors(secondary).sort())) {
+          // An ambiguous base can mean two earlier merges crossed in flight.
+          // Leave those edits intact unless the two heads already agree.
+          const base = !equal && bases.length === 1 && await commonDriveMap(id, {
+            account: driveAccount.user.permissionId, id: bases[0].id
+          });
+          const map = equal ? remote : base && mergeDriveMaps(base, local, remote);
+          if (!map) continue;
+          const { bytes } = prepareJmmArchive({ filename: jmmFilename(map.name), map: structuredClone(map) });
+          result = await uploadDriveMap({ id, name: map.name }, bytes, folder, primary, secondary);
+          maps.set(result.id, map);
+          graph.set(result.id, result);
+          await retireDriveRevision(primary, historyFolders);
+        }
+        await retireDriveRevision(secondary, historyFolders);
+        heads = [result, ...heads.filter(file => file !== primary && file !== secondary)];
+        merged = true;
+        break;
+      }
+      if (!merged) break;
+    }
+    return heads;
   }
   async function syncDriveMaps() {
-    if (!driveAccount || editingNode) return false;
-    const { folder, revisions } = await driveIndex();
+    if (!driveAccount) return false;
+    if (editingNode) {
+      driveStatus = 'Finish editing to sync this map.';
+      return false;
+    }
+    const { folder, revisions, graphs } = await driveIndex();
     await saveCurrentLibraryMap();
     const { maps } = await mapLibraryStorage('list');
     driveStatus = '';
+    const historyFolders = new Map();
+    const conflicts = new Map();
     let changed = false;
     for (const [id, versions] of revisions) {
       let [file] = versions;
@@ -30520,22 +30905,22 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
         continue;
       }
       if (versions.length > 1) {
-        const merged = await mergeDriveHeads(id, folder, versions);
-        if (merged) {
-          file = merged;
-          changed = true;
-        } else {
-          driveStatus = 'Google Drive has competing versions of a map. Both archives are preserved in Drive.';
-          const conflict = JSON.stringify(versions.map(head => [head.id, head.version]).sort());
+        const heads = await mergeDriveHeads(id, folder, versions, historyFolders, graphs.get(id));
+        [file] = heads;
+        if (heads !== versions) changed = true;
+        if (heads.length > 1) {
+          driveStatus = 'Some edits conflict in Google Drive. Open Revision history to recover either version as a local copy.';
+          const conflict = JSON.stringify(heads.map(head => [head.id, head.version]).sort());
+          conflicts.set(id, { id, name: file.name.replace(/\.jmm$/i, ''), store: 'drive', historyOnly: true,
+            drive: { account: driveAccount.user.permissionId } });
           if (local && (local.drive?.conflict !== conflict) &&
-              (local.revision !== local.drive?.revision || versions.slice(1).some(head => sameDriveVersion(head, local.drive)))) {
+              (local.revision !== local.drive?.revision || heads.some(head => sameDriveVersion(head, local.drive)))) {
             const saved = await mapLibraryStorage('read', { id });
             const copy = await duplicateLibraryArchive(saved.bytes, local.name + ' (local edits)');
             await mapLibraryStorage('save', { id: copy.id, changes: { name: copy.name, updatedAt: Date.now() } }, copy.bytes);
             await mapLibraryStorage('save', { id, changes: { drive: { ...local.drive, conflict } } });
             changed = true;
           }
-          if (!local && await pullDriveMap(id, file, null)) changed = true;
           continue;
         }
       }
@@ -30547,7 +30932,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
         const { bytes } = await mapLibraryStorage('read', { id });
         const updated = await uploadDriveMap(local, bytes, folder, file);
         await mapLibraryStorage('save', { id, changes: { drive: driveBinding(updated, local.revision) } });
-        await trashDriveRevision(file).catch(() => {});
+        await retireDriveRevision(file, historyFolders);
         changed = true;
       }
     }
@@ -30557,22 +30942,56 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       driveStatus ||= 'A map removed from Drive was kept in Local on this device.';
       changed = true;
     }
+    if (driveConflicts.size !== conflicts.size || [...conflicts.keys()].some(id => !driveConflicts.has(id))) changed = true;
+    driveConflicts = conflicts;
     return changed;
   }
   async function connectLibraryDrive(interactive) {
-    if (driveAuthorization) return;
-    if (!await authorizeDrive(interactive)) return;
-    return runLibraryTask(async () => {
-      const account = await driveHttp(drivePath('about', { fields: 'user(permissionId,displayName)' }));
-      if (!account.user?.permissionId) throw new Error('Could not identify the Google Drive account.');
-      driveAccount = account;
-      localStorage.setItem('mindnote-drive-connected', 'yes');
-      await syncDriveMaps();
-      await refreshLibrary();
+    if (driveConnecting) return;
+    driveConnecting = true;
+    try {
+      if (!await authorizeDrive(interactive)) {
+        if (!interactive) {
+          driveStatus = 'Reconnect Google Drive to sync cached maps.';
+          if (libraryDialog.open) renderLibraryMaps();
+        }
+        return;
+      }
+      await runLibraryTask(async () => {
+        const account = await driveHttp(drivePath('about', { fields: 'user(permissionId,displayName)' }));
+        if (!account.user?.permissionId) throw new Error('Could not identify the Google Drive account.');
+        driveAccount = account;
+        localStorage.setItem('mindnote-drive-connected', 'yes');
+        await syncDriveMaps();
+        await refreshLibrary();
+      });
+    } finally {
+      driveConnecting = false;
+    }
+  }
+  function resumeNativeDrive() {
+    if (!driveNative || driveAccount || driveConnecting || document.hidden || !navigator.onLine ||
+        Date.now() < nextDriveResume || localStorage.getItem('mindnote-drive-connected') !== 'yes') return;
+    nextDriveResume = Date.now() + 60000;
+    connectLibraryDrive(false).catch(error => {
+      driveStatus = error.message;
+      if (libraryDialog.open) renderLibraryMaps();
     });
   }
+  function handleDriveSessionError(error) {
+    if (error.status !== 401) return;
+    driveAccount = null;
+    driveToken = '';
+    driveStatus = 'Reconnect Google Drive to continue syncing.';
+    nextDriveResume = Date.now() + 5000;
+    refreshDriveControls();
+  }
   function scheduleDriveSync() {
-    if (!driveAccount || driveSyncScheduled || driveAuthorization || document.hidden || !navigator.onLine || editingNode
+    if (!driveAccount) {
+      resumeNativeDrive();
+      return;
+    }
+    if (driveSyncScheduled || driveConnecting || document.hidden || !navigator.onLine || editingNode
         || document.getElementById('calendarEventForm')) return;
     driveSyncScheduled = true;
     queueLibraryOperation(async () => {
@@ -30582,6 +31001,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
         if (libraryDialog.open && (changed || previousStatus !== driveStatus)) await refreshLibrary();
       } catch (error) {
         driveStatus = error.message;
+        handleDriveSessionError(error);
         if (libraryDialog.open && libraryStore === 'drive') renderLibraryMaps();
       } finally { driveSyncScheduled = false; }
     });
@@ -30621,8 +31041,200 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     libraryStore = cloud ? 'local' : 'drive';
     await refreshLibrary();
   }
+
+  async function showDriveHistory(entry) {
+    if (!driveAccount || entry.drive?.account !== driveAccount.user.permissionId) {
+      throw new Error('Connect the Google Drive account for this map to view its revision history.');
+    }
+    const query = driveDocumentQuery(entry.id);
+    const { revisions } = await driveIndex();
+    const files = await driveList(query);
+    const trashed = await driveList(query, { trashed: true });
+    const heads = revisions.get(entry.id) || [];
+    const versions = [...new Map([...files, ...trashed, ...heads].map(file => [file.id, file])).values()];
+    versions.sort((left, right) => right.modifiedTime.localeCompare(left.modifiedTime) || right.id.localeCompare(left.id));
+    const heading = document.createElement('h3');
+    heading.id = 'mapLibraryHistoryTitle';
+    heading.textContent = 'Revision history for ' + entry.name;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = 'Close history';
+    close.onclick = () => {
+      libraryHistory.hidden = true;
+      libraryHistory.replaceChildren();
+      libraryCards.querySelector(`[data-history-map="${entry.id}"]`)?.focus();
+    };
+    const list = document.createElement('ul');
+    const picker = document.createElement('input');
+    picker.type = 'file';
+    picker.accept = '.zip,application/zip';
+    picker.hidden = true;
+    picker.onchange = () => {
+      const file = picker.files[0];
+      picker.value = '';
+      if (file) runLibraryTask(() => reviewDriveRecovery(entry, file));
+    };
+    for (const file of versions) {
+      const head = heads.some(candidate => sameDriveVersion(candidate, file));
+      const row = document.createElement('li');
+      const label = document.createElement('span');
+      const date = new Date(file.modifiedTime).toLocaleString();
+      const status = head ? (heads.length === 1 ? 'Current shared version' : 'Competing version')
+        : file.trashed ? 'Previous version in Drive Trash' : 'Previous version';
+      label.textContent = `${date} · ${status}` + (file.id === entry.drive.id ? ' · On this device' : '');
+      const recover = document.createElement('button');
+      recover.type = 'button';
+      recover.textContent = 'Recover as local copy';
+      recover.onclick = () => runLibraryTask(async () => {
+        const { bytes } = await downloadDriveMap(entry.id, file);
+        const copy = await duplicateLibraryArchive(bytes, entry.name.slice(0, 118) + ' (recovered ' + date + ')');
+        await mapLibraryStorage('save', { id: copy.id, changes: { name: copy.name, updatedAt: Date.now() } }, copy.bytes);
+        await refreshLibrary();
+        libraryStatus.textContent = 'Recovered a copy in Local.';
+      });
+      row.append(label, recover);
+      list.append(row);
+    }
+    if (!versions.length) {
+      const empty = document.createElement('li');
+      empty.textContent = 'Drive has no available versions for this map.';
+      list.append(empty);
+    }
+    libraryForm.hidden = true;
+    libraryHistory.replaceChildren(heading, close, list, picker);
+    if (heads.length === 2) {
+      const review = jmmDialogButton(document.createDocumentFragment(), 'Review recovery bundle', () => picker.click());
+      close.after(review);
+    }
+    libraryHistory.hidden = false;
+    close.focus();
+  }
+
+  async function driveRecoveryDigest(bytes) {
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return Array.from(hash, value => value.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function reviewDriveRecovery(entry, file) {
+    if (!driveAccount || entry.drive?.account !== driveAccount.user.permissionId) {
+      throw new Error('Connect the Google Drive account for this map.');
+    }
+    if (file.size > MAX_JMM_BYTES + 8192) throw new Error('Recovery bundle exceeds the size limit.');
+    const entries = fflate.unzipSync(new Uint8Array(await file.arrayBuffer()), { filter: item => {
+      return (item.name === 'recovery.json' && item.originalSize <= 4096) ||
+        (item.name === 'map.jmm' && item.originalSize <= MAX_JMM_BYTES);
+    } });
+    if (!entries['recovery.json'] || !entries['map.jmm']) throw new Error('This is not a MindNote recovery bundle.');
+    const manifest = JSON.parse(fflate.strFromU8(entries['recovery.json']));
+    if (manifest.version !== 1 || mapDocumentId(manifest.documentId) !== entry.id || !Array.isArray(manifest.sources) ||
+        manifest.sources.length !== 2 || !manifest.sources.every(digest => typeof digest === 'string' && /^[\da-f]{64}$/.test(digest))) {
+      throw new Error('This recovery bundle does not belong to this map.');
+    }
+    const bytes = entries['map.jmm'];
+    if (await driveRecoveryDigest(bytes) !== manifest.recovered) throw new Error('The recovered JMM failed its integrity check.');
+    const map = decodeJmmBytes(bytes);
+    if (mapDocumentId(map.documentId) !== entry.id) throw new Error('The recovered JMM has a different map ID.');
+    sanitizeMap(map);
+
+    const { revisions } = await driveIndex();
+    const heads = revisions.get(entry.id) || [];
+    const changed = 'The current Drive versions do not match this recovery bundle. Preserve the current versions and prepare a new recovery bundle.';
+    if (heads.length !== 2) throw new Error(changed);
+    const digests = [];
+    for (const head of heads) {
+      const downloaded = await downloadDriveMap(entry.id, head);
+      digests.push(await driveRecoveryDigest(downloaded.bytes));
+    }
+    if (!sameJmmValue(digests.sort(), [...manifest.sources].sort())) throw new Error(changed);
+
+    const heading = document.createElement('h3');
+    heading.id = 'mapLibraryHistoryTitle';
+    heading.textContent = 'Recover ' + entry.name;
+    const summary = document.createElement('p');
+    summary.textContent = `The recovered map has ${map.nodes.length} nodes. Both current Drive versions will remain in Revision history.`;
+    libraryHistory.replaceChildren(heading, summary);
+    const back = jmmDialogButton(libraryHistory, 'Back to history', () => runLibraryTask(() => showDriveHistory(entry)));
+    jmmDialogButton(libraryHistory, 'Apply recovery', () => runLibraryTask(async () => {
+      if (!driveAccount || entry.drive?.account !== driveAccount.user.permissionId) throw new Error('Reconnect Google Drive.');
+      if (entry.id === activeJmmId && driveViewBusy()) throw new Error('Finish editing the map before applying recovery.');
+      await saveCurrentLibraryMap();
+      const { maps } = await mapLibraryStorage('list');
+      const local = maps.find(item => item.id === entry.id);
+      const { folder, revisions } = await driveIndex();
+      const current = revisions.get(entry.id) || [];
+      if (current.length !== 2 || !heads.every(head => current.some(file => sameDriveVersion(head, file)))) throw new Error(changed);
+      const recovered = await uploadDriveMap({ id: entry.id, name: map.name }, bytes, folder, heads[0], heads[1]);
+      driveStatus = '';
+      const historyFolders = new Map();
+      for (const head of heads) await retireDriveRevision(head, historyFolders);
+      await pullDriveMap(entry.id, recovered, local);
+      await refreshLibrary();
+      await showDriveHistory(libraryCatalog.maps.find(item => item.id === entry.id) || entry);
+      libraryStatus.textContent = 'A recovered version is now available on Drive. Earlier versions remain in Revision history.';
+    }));
+    back.focus();
+  }
+
+  function showPendingJournal(entry) {
+    const journal = mapJournal;
+    if (journal?.id !== entry.id || activeJmmId !== entry.id) return;
+    const heading = document.createElement('h3');
+    heading.id = 'mapLibraryHistoryTitle';
+    heading.textContent = 'Pending edits for ' + entry.name;
+    const close = jmmDialogButton(document.createDocumentFragment(), 'Close pending edits', () => {
+      libraryHistory.hidden = true;
+      libraryHistory.replaceChildren();
+    });
+    const list = document.createElement('ul');
+    for (const event of journal.pending.values()) {
+      const { change } = event.command;
+      const destination = event.action === 'undo' ? change.before : change.after;
+      const row = document.createElement('li');
+      const label = document.createElement('span');
+      const node = nodes.find(item => item.id === change.nodeId);
+      const summary = change.type === 'title' ? 'Change title to “' + noteText(destination.html) + '”' :
+        'Move to “' + (nodes.find(item => item.id === destination.parentId)?.text || 'Unavailable destination') + '”';
+      label.textContent = (node?.text || 'Unavailable note') + ' · ' + summary;
+      row.append(label);
+      jmmDialogButton(row, 'Retry', () => runLibraryTask(async () => {
+        if (mapJournal !== journal || activeJmmId !== entry.id || !journal.pending.has(event.id)) return;
+        const earlier = [...journal.pending.values()].find(other => journalScope(other) === journalScope(event));
+        if (earlier !== event || !applyMapChange(event.command, event.action === 'undo')) {
+          throw new Error('This edit still conflicts with the current map.');
+        }
+        resolveJournalEvent(journal, event.id);
+        projectJournalHistory(event);
+        recordJournalEvent(event.action, event.command, event.id);
+        await saveCurrentLibraryMap();
+        await refreshLibrary();
+        showPendingJournal(entry);
+      }));
+      jmmDialogButton(row, 'Dismiss', () => {
+        if (!window.confirm('Dismiss this pending edit? Its original entry will remain in the journal.')) return;
+        runLibraryTask(async () => {
+          if (mapJournal !== journal || activeJmmId !== entry.id || !journal.pending.has(event.id)) return;
+          resolveJournalEvent(journal, event.id);
+          recordJournalEvent('discard', undefined, event.id);
+          await saveCurrentLibraryMap();
+          await refreshLibrary();
+          showPendingJournal(entry);
+        });
+      });
+      list.append(row);
+    }
+    if (!journal.pending.size) {
+      const empty = document.createElement('li');
+      empty.textContent = 'No pending edits.';
+      list.append(empty);
+    }
+    libraryForm.hidden = true;
+    libraryHistory.replaceChildren(heading, close, list);
+    libraryHistory.hidden = false;
+    close.focus();
+  }
   window.addEventListener('online', scheduleDriveSync);
   window.addEventListener('focus', scheduleDriveSync);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleDriveSync(); });
   setInterval(scheduleDriveSync, 5000);
 
   function mapLibraryThumbnail() {
@@ -30638,16 +31250,21 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     if (!finishEditing && editingNode) return;
     const snapshot = snapshotJmmMap({ finishEditing });
     const id = snapshot.map.documentId;
+    const journal = mapJournal?.id === id ? mapJournal : null;
+    const checkpoint = journal?.checkpointDirty ? captureJournalCheckpoint(journal) : null;
     const thumbnail = mapLibraryThumbnail();
     const data = JSON.stringify(snapshot.map);
     const previous = librarySaved?.id === id ? librarySaved : null;
     const contentChanged = data !== previous?.data;
-    if (!contentChanged && (!thumbnail || thumbnail === previous.thumbnail)) return;
+    if (!contentChanged && !checkpoint && (!thumbnail || thumbnail === previous.thumbnail)) return;
     const changes = { name: snapshot.map.name.slice(0, 160) };
     if (thumbnail) changes.thumbnail = thumbnail;
     if (contentChanged) changes.updatedAt = Date.now();
+    if (checkpoint) changes.journalCheckpoint = checkpoint;
     const bytes = contentChanged ? prepareJmmArchive(snapshot).bytes : undefined;
+    await writeMapJournal(journal);
     const entry = await mapLibraryStorage('save', { id, changes }, bytes);
+    if (checkpoint && sameJmmValue(checkpoint, captureJournalCheckpoint(journal))) journal.checkpointDirty = false;
     librarySaved = { id, data, thumbnail: thumbnail || previous?.thumbnail };
     librarySaveError = '';
     return entry;
@@ -30683,9 +31300,11 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     await mapLibraryStorage('activate', { id: activeJmmId, session });
     libraryActive = activeJmmId;
     librarySession = session;
+    replayMapJournal(await readMapJournal(libraryActive));
   }
-  async function switchLibraryMap(map, layout, { reflowSavedLayout = false } = {}) {
+  async function switchLibraryMap(map, layout, { reflowSavedLayout = false, journalCheckpoint } = {}) {
     const id = map.documentId;
+    const journal = await readMapJournal(id, journalCheckpoint);
     if (layout) MindMap.offerJmmLayout(id, layout);
     const session = createJmmId();
     await mapLibraryStorage('activate', { id, session });
@@ -30693,6 +31312,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     libraryActive = id;
     librarySession = session;
     librarySaved = { id, data: JSON.stringify(snapshotJmmMap({ finishEditing: false }).map) };
+    replayMapJournal(journal);
     MindMap.markRecoveryChanged();
   }
   window.MindMap.openExternalReference = reference => queueLibraryOperation(async () => {
@@ -30705,12 +31325,12 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
         if (!entry) {
           throw new Error('Import the owning map in My maps to open this reference. Map UUID ' + id);
         }
-        const { bytes, layout } = await mapLibraryStorage('read', { id });
+        const { bytes, layout, journalCheckpoint } = await mapLibraryStorage('read', { id });
         const map = decodeJmmBytes(bytes);
         if (mapDocumentId(map.documentId) !== id) throw new Error('Invalid library map');
         if (!map.nodes.some(node => Number(node.id) === reference.targetId)) throw new Error('The source node is missing from the owning map.');
         await keepCurrentLibraryMap();
-        await switchLibraryMap(map, layout, { reflowSavedLayout: entry.store === 'drive' });
+        await switchLibraryMap(map, layout, { reflowSavedLayout: entry.store === 'drive', journalCheckpoint });
       }
       const target = nodes.find(node => node.id === reference.targetId);
       if (!target) throw new Error('The source node is missing from the owning map.');
@@ -30737,10 +31357,10 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
         brushSettings: map.brushSettings, mapInk: map.ink
       }
     });
-    const changes = { name: name.slice(0, 160), updatedAt: Date.now() };
+    const changes = { name: name.slice(0, 160), updatedAt: Date.now(), journalCheckpoint: journalCheckpoint(id, { epoch: createJmmId() }) };
     if (!existing) changes.folderId = targetLibraryFolder();
     await mapLibraryStorage('save', { id, changes }, archive.bytes);
-    await switchLibraryMap({ ...source, documentId: id, name }, layout);
+    await switchLibraryMap({ ...source, documentId: id, name }, layout, { journalCheckpoint: changes.journalCheckpoint });
     libraryDialog.close();
   }
   window.MindMap.importNativeLibraryMap = layout => {
@@ -30783,7 +31403,9 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   function renderLibraryMaps() {
     const folder = libraryFolder.value;
     const tag = libraryTag.value;
-    const maps = libraryCatalog.maps.filter(entry => (entry.store || 'local') === libraryStore &&
+    const known = new Set(libraryCatalog.maps.map(entry => entry.id));
+    const pending = [...driveConflicts.values()].filter(entry => !known.has(entry.id) && entry.drive.account === driveAccount?.user.permissionId);
+    const maps = [...libraryCatalog.maps, ...pending].filter(entry => (entry.store || 'local') === libraryStore &&
       (libraryStore === 'drive' || ((folder === '*' || (entry.folderId || '') === folder) && (!tag || entry.tags?.includes(tag)))));
     document.querySelector('.map-library-content > .map-library-filters:not(#mapLibraryStores)').hidden = libraryStore === 'drive';
     for (const id of ['mapLibraryNew', 'mapLibraryImport', 'mapLibraryNewFolder']) {
@@ -30799,12 +31421,16 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       open.type = 'button';
       open.className = 'map-library-open';
       open.onclick = () => runLibraryTask(async () => {
+        if (entry.historyOnly) {
+          await showDriveHistory(entry);
+          return;
+        }
         if (entry.id !== libraryActive || entry.id !== activeJmmId) {
           await keepCurrentLibraryMap();
-          const { bytes, layout } = await mapLibraryStorage('read', { id: entry.id });
+          const { bytes, layout, journalCheckpoint } = await mapLibraryStorage('read', { id: entry.id });
           const map = decodeJmmBytes(bytes);
           if (mapDocumentId(map.documentId) !== entry.id) throw new Error('Invalid library map');
-          await switchLibraryMap(map, layout, { reflowSavedLayout: entry.store === 'drive' });
+          await switchLibraryMap(map, layout, { reflowSavedLayout: entry.store === 'drive', journalCheckpoint });
         }
         libraryDialog.close();
       });
@@ -30837,7 +31463,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       edit.textContent = 'Details';
       edit.setAttribute('aria-label', 'Details for ' + entry.name);
       edit.onclick = () => showLibraryForm('details', entry);
-      if (!driveTabs.hidden) {
+      if (!driveTabs.hidden && !entry.historyOnly) {
         const transfer = document.createElement('button');
         transfer.type = 'button';
         transfer.textContent = 'Transfer';
@@ -30863,7 +31489,19 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
         actions.append(transfer);
         card.append(choices);
       }
-      actions.append(edit);
+      if (!entry.historyOnly) actions.append(edit);
+      if (entry.store === 'drive') {
+        const history = document.createElement('button');
+        history.type = 'button';
+        history.textContent = 'Revision history';
+        history.dataset.historyMap = entry.id;
+        history.setAttribute('aria-label', 'Revision history for ' + entry.name);
+        history.onclick = () => runLibraryTask(() => showDriveHistory(entry));
+        actions.append(history);
+      }
+      if (mapJournal?.id === entry.id && activeJmmId === entry.id && mapJournal.pending.size) {
+        jmmDialogButton(actions, 'Pending edits', () => showPendingJournal(entry));
+      }
       libraryCards.appendChild(card);
     }
     libraryStatus.textContent = librarySaveError || (libraryStore === 'drive'
@@ -30890,6 +31528,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       try {
         await task();
       } catch (error) {
+        handleDriveSessionError(error);
         if (!libraryDialog.open) libraryDialog.showModal();
         libraryStatus.textContent = error.message || 'Map library operation failed';
       } finally {
@@ -30977,6 +31616,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       return;
     }
     libraryForm.hidden = true;
+    libraryHistory.hidden = true;
+    libraryHistory.replaceChildren();
     if (!libraryDialog.open) libraryDialog.showModal();
     runLibraryTask(refreshLibrary);
   }
@@ -30987,6 +31628,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   driveTabs.querySelectorAll('[data-map-store]').forEach(tab => {
     tab.onclick = () => {
       libraryStore = tab.dataset.mapStore;
+      libraryHistory.hidden = true;
+      libraryHistory.replaceChildren();
       renderLibraryMaps();
       if (libraryStore === 'drive') scheduleDriveSync();
     };
@@ -31028,12 +31671,17 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     queueLibraryOperation(async () => {
       const id = await mapLibraryStorage('active');
       if (!mapDocumentId(id) || activeJmmId) return;
-      const { bytes } = await mapLibraryStorage('read', { id });
+      const { bytes, journalCheckpoint } = await mapLibraryStorage('read', { id });
       const map = decodeJmmBytes(bytes);
       if (mapDocumentId(map.documentId) !== id || activeJmmId) return;
+      const journal = await readMapJournal(id, journalCheckpoint);
+      if (activeJmmId) return;
       loadJsonData(map);
       libraryActive = id;
-    }).catch(console.error);
+      librarySaved = { id, data: JSON.stringify(snapshotJmmMap({ finishEditing: false }).map) };
+      replayMapJournal(journal);
+      if (journal?.checkpointDirty) await saveCurrentLibraryMap();
+    }).catch(reportJournalError);
   }
   const tbBackBtn = document.getElementById('tbBack');
   let backPressedAt = null;
@@ -31624,6 +32272,7 @@ function moveSibling(n, delta) {
   const from = arr.indexOf(n);
   const to = arr.indexOf(target);
   if (from < 0 || to < 0) return;
+  const position = !n._inBody && !n._isShadow && !n.parent._isShadow ? captureMoveState(n) : null;
   arr.splice(from, 1);
   arr.splice(to, 0, n);
   const restore = index => {
@@ -31631,10 +32280,9 @@ function moveSibling(n, delta) {
     arr.splice(index, 0, n);
     layoutAffectedBranches([n]);
   };
-  pushHistory({
-    undo: () => restore(from),
-    redo: () => restore(to)
-  });
+  if (!position || !MindMap.recordMapChange?.({ type: 'move', nodeId: n.id, before: position, after: captureMoveState(n) })) {
+    pushHistory({ undo: () => restore(from), redo: () => restore(to) });
+  }
   layoutAffectedBranches([n]);
   selectAndPan(n);
 }
