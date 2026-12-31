@@ -26,6 +26,35 @@ internal class MapLibrary(private val directory: File) {
         return AtomicFile(File(directory, "$id.map"))
     }
 
+    private fun driveBases(id: String): List<AtomicFile> {
+        require(uuid.matches(id))
+        return listOf(AtomicFile(File(directory, "$id.drive-base")), AtomicFile(File(directory, "$id.drive-next")))
+    }
+
+    private fun matchesDriveBase(saved: JSONObject, requested: JSONObject): Boolean =
+        saved.optString("account") == requested.optString("account") &&
+            saved.optString("id") == requested.optString("id") &&
+            (!requested.has("version") || saved.optString("version") == requested.optString("version"))
+
+    fun readDriveBase(id: String, binding: JSONObject, copy: (InputStream) -> Unit): Boolean = synchronized(lock) {
+        driveBases(id).any { file ->
+            val stream = try { DataInputStream(file.openRead()) } catch (_: FileNotFoundException) { return@any false }
+            stream.use { input ->
+                if (!matchesDriveBase(metadata(input), binding)) return@use false
+                copy(input)
+                true
+            }
+        }
+    }
+
+    fun writeDriveBase(id: String, binding: JSONObject, preserve: JSONObject?, write: (OutputStream) -> Unit) = synchronized(lock) {
+        val files = driveBases(id)
+        val keepFirst = preserve != null && try {
+            DataInputStream(files[0].openRead()).use { matchesDriveBase(metadata(it), preserve) }
+        } catch (_: FileNotFoundException) { false }
+        writeRecord(files[if (keepFirst) 1 else 0], binding, write)
+    }
+
     private fun metadata(input: DataInputStream): JSONObject {
         val size = input.readInt()
         if (size !in 1..MaxMetadataBytes) throw IOException("Invalid map library record")
@@ -67,18 +96,30 @@ internal class MapLibrary(private val directory: File) {
         previous.use { input ->
             if (input == null && writeMap == null) throw IOException("Map was not found")
             val entry = input?.let(::metadata) ?: JSONObject().put("id", id)
-            for (key in listOf("name", "folderId", "tags", "updatedAt", "thumbnail")) {
+            val drive = entry.optJSONObject("drive")
+            if (input != null && writeMap != null && !changes.has("drive") && drive != null &&
+                entry.optString("store") == "drive" && entry.optString("revision") == drive.optString("revision")) {
+                writeDriveBase(id, drive, null) { input.copyTo(it) }
+            }
+            for (key in listOf("name", "folderId", "tags", "updatedAt", "thumbnail", "store", "revision", "drive")) {
                 if (changes.has(key)) entry.put(key, changes.get(key))
             }
-            val header = entry.toString().encodeToByteArray()
-            if (header.size > MaxMetadataBytes) throw IOException("Map details are too large")
-            atomicWrite(file) { output ->
-                val record = DataOutputStream(output)
-                record.writeInt(header.size)
-                record.write(header)
+            writeRecord(file, entry) { record ->
                 if (writeMap != null) writeMap(record) else input!!.copyTo(record)
             }
+            if (changes.optString("store") == "local") driveBases(id).forEach { it.delete() }
             entry
+        }
+    }
+
+    private fun writeRecord(file: AtomicFile, entry: JSONObject, write: (OutputStream) -> Unit) {
+        val header = entry.toString().encodeToByteArray()
+        if (header.size > MaxMetadataBytes) throw IOException("Map details are too large")
+        atomicWrite(file) { output ->
+            val record = DataOutputStream(output)
+            record.writeInt(header.size)
+            record.write(header)
+            write(record)
         }
     }
 

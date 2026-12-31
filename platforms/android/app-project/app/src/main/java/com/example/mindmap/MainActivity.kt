@@ -6,9 +6,12 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +19,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import android.util.AtomicFile
 import android.util.Base64
+import android.view.PixelCopy
 import android.view.View
 import android.webkit.ConsoleMessage
 import android.webkit.MimeTypeMap
@@ -26,11 +30,17 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import com.google.android.gms.tasks.Tasks
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
@@ -39,6 +49,8 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -53,16 +65,20 @@ class MainActivity : AppCompatActivity() {
         const val PENDING_JMM = "pendingJmm"
         const val PICKED_JMM = "pickedJmm"
         const val PENDING_ATTACHMENT_EDIT = "pendingAttachmentEdit"
+        const val PENDING_PHOTO = "pendingPhoto"
         const val JMM_LAYOUT_PREFS = "jmm_layout"
         const val RECOVERY_INTERVAL_MS = 750L
         const val RECOVERY_HTML_API = "window.MindMap.restoreNativeRecovery"
         const val LIBRARY_HTML_API = "window.MindMap.enableNativeMapLibrary"
+        val APP_HTML_SCHEMA = Regex("""(?m)^[ \t]*const[ \t]+SCHEMA_VERSION[ \t]*=[ \t]*(\d+)[ \t]*;""")
         const val JMM_MIME = "application/vnd.mindmap.jmm"
         const val MAX_JMM_BYTES = 64 * 1024 * 1024
         const val MAX_ATTACHMENT_BYTES = 32 * 1024 * 1024
         const val TRANSFER_CHUNK_BYTES = 256 * 1024
         const val ATTACHMENT_PREVIEW_CACHE = "attachment-previews"
         const val ATTACHMENT_EDIT_CACHE = "attachment-edits"
+        const val IMAGE_CAPTURE_CACHE = "image-captures"
+        const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
         const val EDIT_GRANTS = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
         val DOCUMENT_UUID = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
         val recoveryLock = Any()
@@ -85,6 +101,11 @@ class MainActivity : AppCompatActivity() {
         val version = PackageInfoCompat.getLongVersionCode(packageManager.getPackageInfo(packageName, 0))
         AtomicFile(File(noBackupFilesDir, "mindmap-$version.html"))
     }
+    private val bundledAppSchema by lazy {
+        assets.open("mindmap.html").bufferedReader().useLines { lines ->
+            lines.firstNotNullOfOrNull(::appHtmlSchema)
+        }
+    }
     private val recoveryFile by lazy { AtomicFile(File(noBackupFilesDir, "working-map.jmm")) }
     private val mapLibrary by lazy { MapLibrary(File(noBackupFilesDir, "map-library")) }
     private val libraryPrefs by lazy { getSharedPreferences("map_library", MODE_PRIVATE) }
@@ -100,15 +121,39 @@ class MainActivity : AppCompatActivity() {
     private var pendingJmm: Uri? = null
     private var pendingJmmFromPicker = false
     private var handlingLibraryRequest = false
+    @Volatile private var driveAccessToken: String? = null
+    private var authorizingDrive = false
+    private val calendars by lazy { CalendarIntegration(this) }
+    private var authorizingCalendar = false
     private var preparingExport = false
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pickingJmm = false
     private var importingJmm = false
     private var importingAttachment = false
+    private var pendingPhoto: File? = null
     private var bundledPageReady = false
     private var attachmentEdit: AttachmentEdit? = null
     private var attachmentEditorClosed = false
     private var applyingAttachmentEdit = false
+
+    private val driveConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { reply ->
+        if (reply.resultCode != RESULT_OK) finishDriveAuthorization()
+        else runCatching { Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(reply.data) }
+            .onSuccess(::acceptDriveAuthorization)
+            .onFailure { finishDriveAuthorization("Google Drive authorization could not be completed.") }
+    }
+
+    private val googleCalendarConsent = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { reply ->
+        if (reply.resultCode != RESULT_OK) finishCalendarAuthorization("google", false)
+        else runCatching { Identity.getAuthorizationClient(this).getAuthorizationResultFromIntent(reply.data) }
+            .onSuccess(::acceptCalendarAuthorization)
+            .onFailure { finishCalendarAuthorization("google", false, "Google Calendar authorization could not be completed.") }
+    }
+
+    private val systemCalendarConsent = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        val granted = calendars.hasSystemAccess()
+        finishCalendarAuthorization("system", granted, if (granted) null else "Allow calendar access in Android to sync events and reminders.")
+    }
 
     private val createExport = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val snapshot = pendingExport ?: return@registerForActivityResult
@@ -148,6 +193,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val takeImagePhoto = registerForActivityResult(ActivityResultContracts.TakePicture()) { captured ->
+        val file = pendingPhoto ?: return@registerForActivityResult
+        pendingPhoto = null
+        if (captured && importingAttachment && file.length() > 0) {
+            importCapturedImage(file, "Photo.jpg")
+        } else {
+            file.delete()
+            if (importingAttachment) finishAttachmentImport(if (captured) "The camera returned an empty photo" else null)
+            else if (captured) Toast.makeText(this, "MindNote reopened during capture. Take the photo again to attach it.", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private val attachmentEditor = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         // Editors can write back to the granted URI and still return RESULT_CANCELED.
         attachmentEditorClosed = true
@@ -159,6 +216,7 @@ class MainActivity : AppCompatActivity() {
         pendingExport = savedInstanceState?.getString(PENDING_EXPORT)?.let { File(cacheDir, it) }
         pendingJmm = savedInstanceState?.getString(PENDING_JMM)?.let(Uri::parse)
         pendingJmmFromPicker = savedInstanceState?.getBoolean(PICKED_JMM) == true
+        pendingPhoto = savedInstanceState?.getString(PENDING_PHOTO)?.let { File(File(cacheDir, IMAGE_CAPTURE_CACHE), it) }
         savedInstanceState?.getBundle(PENDING_ATTACHMENT_EDIT)?.let { state ->
             val file = File(File(cacheDir, ATTACHMENT_EDIT_CACHE), state.getString("file").orEmpty())
             val filename = state.getString("filename")
@@ -196,6 +254,13 @@ class MainActivity : AppCompatActivity() {
                         pickJmm(view)
                     } else if (command == "map-library") {
                         handleMapLibraryRequest(view)
+                    } else if (command == "drive-connect" || command == "drive-resume") {
+                        authorizeDrive(command == "drive-connect")
+                    } else if (command == "calendar-google-connect") {
+                        authorizeCalendar()
+                    } else if (command == "calendar-system-connect") {
+                        if (calendars.hasSystemAccess()) finishCalendarAuthorization("system", true)
+                        else systemCalendarConsent.launch(CalendarIntegration.systemPermissions)
                     } else if (command == "paste-text") {
                         readClipboardText(view)
                     } else if (command == "paste-content") {
@@ -208,6 +273,10 @@ class MainActivity : AppCompatActivity() {
                         pickAttachment(if (command == "pick-pdf-attachment") "application/pdf" else "*/*")
                     } else if (command == "pick-image-attachment") {
                         pickAttachment("image/*")
+                    } else if (command == "capture-image-photo") {
+                        captureImagePhoto()
+                    } else if (command == "capture-image-screenshot") {
+                        captureImageScreenshot(view)
                     } else if (command != null) {
                         val parts = command.split('/', limit = 4)
                         val action = parts[0]
@@ -306,6 +375,20 @@ class MainActivity : AppCompatActivity() {
         importPendingJmm()
     }
 
+    private fun appHtmlSchema(html: String): Int? =
+        APP_HTML_SCHEMA.find(html)?.groupValues?.get(1)?.toIntOrNull()
+
+    private fun appHtmlCompatibilityError(html: String): String? {
+        if (!html.contains(RECOVERY_HTML_API) || !html.contains(LIBRARY_HTML_API)) {
+            return "Select a MindNote HTML version that supports the map library."
+        }
+        val schema = appHtmlSchema(html)
+        val bundled = bundledAppSchema
+        if (schema == null || bundled == null) return "Could not verify the JMM format for this app HTML."
+        if (schema < bundled) return "This app HTML cannot open the JMM format supported by the bundled editor."
+        return null
+    }
+
     private fun loadAppHtml() {
         bundledPageReady = false
         recoveryAvailable = false
@@ -323,8 +406,9 @@ class MainActivity : AppCompatActivity() {
                 null
             }
         } else null
-        if (override == null || !override.contains(LIBRARY_HTML_API)) {
-            if (override != null) showMapMessage("The loaded app HTML is older. Using the bundled MindNote with the map library.")
+        val incompatibility = override?.let(::appHtmlCompatibilityError)
+        if (override == null || incompatibility != null) {
+            if (incompatibility != null) showMapMessage("$incompatibility Using the bundled editor.")
             webView.loadUrl(BUNDLED_URL)
         } else {
             webView.loadDataWithBaseURL(BUNDLED_URL, override, "text/html", "UTF-8", BUNDLED_URL)
@@ -356,6 +440,7 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         pendingExport?.let { outState.putString(PENDING_EXPORT, it.name) }
         pendingJmm?.let { outState.putString(PENDING_JMM, it.toString()) }
+        pendingPhoto?.let { outState.putString(PENDING_PHOTO, it.name) }
         outState.putBoolean(PICKED_JMM, pendingJmmFromPicker)
         attachmentEdit?.let { draft ->
             outState.putBundle(PENDING_ATTACHMENT_EDIT, Bundle().apply {
@@ -393,6 +478,7 @@ class MainActivity : AppCompatActivity() {
             val session = libraryPrefs.getString("session", null)?.let(::documentId)
             val sessionArgument = session?.let(JSONObject::quote) ?: "null"
             var restored = false
+            var restoredLibrary = false
             try {
                 supported = evaluateBundledJavascript(view, "typeof window.MindMap?.restoreNativeRecovery === 'function'", page) == "true"
                 if (supported) synchronized(recoveryLock) {
@@ -428,6 +514,7 @@ class MainActivity : AppCompatActivity() {
                         "window.MindMap.openNativeJmm(${storedJmmLayout(active)})", page))
                     if (!result.optBoolean("opened")) throw IOException(result.optString("error"))
                     restored = true
+                    restoredLibrary = true
                 } catch (e: Exception) {
                     android.util.Log.w("MindNote", "Could not restore the library map", e)
                     showMapMessage("Could not reopen the last library map")
@@ -436,10 +523,15 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed || page != recoveryPage) return@runOnUiThread
                 val id = if (restored && active != null) JSONObject.quote(active) else "null"
-                view.evaluateJavascript("window.MindMap.enableNativeMapLibrary($id, $sessionArgument, true, true, true, true)") {
+                val capabilities = """
+                    window.MindMap?.enableNativeImageCapture?.();
+                    window.MindMap?.enableNativeMapLibrary?.($id, $sessionArgument, true, true, true, true, $restoredLibrary);
+                """.trimIndent()
+                view.evaluateJavascript(capabilities) {
                     if (isFinishing || isDestroyed || page != recoveryPage) return@evaluateJavascript
                     bundledPageReady = true
                     recoveryAvailable = supported
+                    view.evaluateJavascript("window.MindMap?.enableNativeDrive?.();window.MindMap?.enableNativeCalendars?.()", null)
                     view.visibility = View.VISIBLE
                     applyAttachmentEdit()
                     importPendingJmm()
@@ -552,6 +644,137 @@ class MainActivity : AppCompatActivity() {
     private fun documentId(value: String): String? =
         value.takeIf(DOCUMENT_UUID::matches)?.lowercase()
 
+    private fun driveAuthorizationRequest(): AuthorizationRequest =
+        AuthorizationRequest.builder().setRequestedScopes(listOf(Scope(DRIVE_SCOPE)))
+            .setOptOutIncludingGrantedScopes(true).build()
+
+    private fun authorizeDrive(interactive: Boolean) {
+        if (authorizingDrive) return
+        authorizingDrive = true
+        Identity.getAuthorizationClient(this).authorize(driveAuthorizationRequest())
+            .addOnSuccessListener(this) { result ->
+                val consent = result.pendingIntent
+                if (consent == null) acceptDriveAuthorization(result)
+                else if (!interactive) finishDriveAuthorization()
+                else runCatching { driveConsent.launch(IntentSenderRequest.Builder(consent.intentSender).build()) }
+                    .onFailure { finishDriveAuthorization("Could not open Google Drive consent.") }
+            }
+            .addOnFailureListener(this) {
+                finishDriveAuthorization(if (interactive)
+                    "Google Drive could not connect. Check the Google account and this build’s OAuth registration." else null)
+            }
+    }
+
+    private fun acceptDriveAuthorization(result: AuthorizationResult) {
+        val token = result.accessToken?.takeIf { DRIVE_SCOPE in result.grantedScopes }
+        driveAccessToken = token
+        finishDriveAuthorization(if (token == null) "Google Drive access was not granted." else null, token != null)
+    }
+
+    private fun finishDriveAuthorization(error: String? = null, authorized: Boolean = false) {
+        authorizingDrive = false
+        val result = JSONObject().put("authorized", authorized)
+        if (error != null) result.put("error", error)
+        if (bundledPageReady && !isDestroyed && webView.url?.substringBefore('#') == BUNDLED_URL) {
+            webView.evaluateJavascript("window.MindMap?.finishDriveAuthorization?.($result)", null)
+        }
+    }
+
+    private fun authorizeCalendar() {
+        if (authorizingCalendar) return
+        authorizingCalendar = true
+        Identity.getAuthorizationClient(this).authorize(calendars.googleAuthorizationRequest())
+            .addOnSuccessListener(this) { result ->
+                val consent = result.pendingIntent
+                if (consent == null) acceptCalendarAuthorization(result)
+                else runCatching { googleCalendarConsent.launch(IntentSenderRequest.Builder(consent.intentSender).build()) }
+                    .onFailure { finishCalendarAuthorization("google", false, "Could not open Google Calendar consent.") }
+            }
+            .addOnFailureListener(this) { finishCalendarAuthorization("google", false,
+                "Google Calendar could not connect. Check the Google account and this build’s OAuth registration.") }
+    }
+
+    private fun acceptCalendarAuthorization(result: AuthorizationResult) {
+        val granted = calendars.acceptGoogleAuthorization(result)
+        finishCalendarAuthorization("google", granted, if (granted) null else "Google Calendar access was not granted.")
+    }
+
+    private fun finishCalendarAuthorization(provider: String, authorized: Boolean, error: String? = null) {
+        if (provider == "google") authorizingCalendar = false
+        val result = JSONObject().put("provider", provider).put("authorized", authorized).put("error", error)
+        if (bundledPageReady && !isDestroyed && webView.url?.substringBefore('#') == BUNDLED_URL) {
+            webView.evaluateJavascript("window.MindMap?.finishCalendarAuthorization?.($result)", null)
+        }
+    }
+
+    private fun driveRequest(view: WebView, request: JSONObject, page: Int): String {
+        val token = driveAccessToken ?: run {
+            val authorization = runCatching {
+                Tasks.await(Identity.getAuthorizationClient(this).authorize(driveAuthorizationRequest()), 20, TimeUnit.SECONDS)
+            }.getOrNull()
+            authorization?.accessToken?.takeIf { DRIVE_SCOPE in authorization.grantedScopes }
+                ?.also { driveAccessToken = it } ?: return JSONObject().put("driveStatus", 401).toString()
+        }
+        val path = request.getString("path")
+        val endpoint = path.substringBefore('?')
+        val method = request.getString("method")
+        val size = request.optLong("size")
+        val download = request.optBoolean("download")
+        val file = Regex("/drive/v3/files/[A-Za-z0-9_-]{1,256}").matches(endpoint)
+        val allowed = when (method) {
+            "GET" -> size == 0L && (file || endpoint in setOf("/drive/v3/files", "/drive/v3/about"))
+            "POST" -> !download && endpoint in setOf("/drive/v3/files", "/upload/drive/v3/files")
+            "PATCH" -> !download && file
+            else -> false
+        }
+        if (!allowed || path.length > 16384 || size !in 0L..(MAX_JMM_BYTES + 65536L)) throw IOException("Invalid Drive request")
+        val connection = URL("https://www.googleapis.com$path").openConnection() as HttpURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 20000
+            connection.readTimeout = 60000
+            connection.requestMethod = method
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            if (size > 0) {
+                val type = request.getString("contentType")
+                if (type != "application/json" && !Regex("multipart/related; boundary=mindnote-[a-f0-9-]{36}").matches(type)) {
+                    throw IOException("Invalid Drive upload type")
+                }
+                connection.setRequestProperty("Content-Type", type)
+                connection.doOutput = true
+                connection.setFixedLengthStreamingMode(size)
+                connection.outputStream.buffered().use { writeEditorFile(view, it, size, "readNativeLibraryChunk", page) }
+            }
+            val status = connection.responseCode
+            if (status == 401) driveAccessToken = null
+            if (status !in 200..299) {
+                val error = runCatching {
+                    connection.errorStream?.let { readGoogleJson(it, 32 * 1024).optJSONObject("error") }
+                }.getOrNull()
+                return JSONObject().put("driveStatus", status).put("driveError", error ?: JSONObject.NULL).toString()
+            }
+            val result = JSONObject()
+            if (download) transferToEditor(view, connection.inputStream, MAX_JMM_BYTES, "Drive JMM exceeds the size limit.",
+                "appendNativeLibraryChunk", page)
+            else result.put("data", readGoogleJson(connection.inputStream, 4 * 1024 * 1024))
+            return result.toString()
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun readGoogleJson(stream: InputStream, limit: Int): JSONObject = stream.use { input ->
+        val data = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            if (data.size() + count > limit) throw IOException("Google response is too large")
+            data.write(buffer, 0, count)
+        }
+        JSONObject(data.toString("UTF-8"))
+    }
+
     private fun storedJmmLayout(id: String): String {
         val layout = getSharedPreferences(JMM_LAYOUT_PREFS, MODE_PRIVATE).getString(id, null)
         return if (layout != null) "JSON.parse(${JSONObject.quote(layout)})" else "null"
@@ -569,6 +792,12 @@ class MainActivity : AppCompatActivity() {
                 fun mapId() = id ?: throw IOException("Invalid map ID")
                 when (request.getString("action")) {
                     "list" -> mapLibrary.catalog().toString()
+                    "drive-http" -> driveRequest(view, request, page)
+                    "calendar-google-http" -> calendars.googleRequest(request.getString("path"), ::readGoogleJson).toString()
+                    "calendar-system-list" -> calendars.systemCalendars().toString()
+                    "calendar-system-events" -> calendars.systemEvents(request).toString()
+                    "calendar-system-save" -> calendars.saveSystemEvent(request).toString()
+                    "calendar-system-delete" -> calendars.deleteSystemEvent(request.getString("key")).toString()
                     "read" -> {
                         val key = mapId()
                         mapLibrary.read(key) {
@@ -576,6 +805,21 @@ class MainActivity : AppCompatActivity() {
                                 "appendNativeLibraryChunk", page)
                         }
                         "({layout: ${storedJmmLayout(key)}})"
+                    }
+                    "read-drive-base" -> {
+                        val found = mapLibrary.readDriveBase(mapId(), request.getJSONObject("binding")) {
+                            transferToEditor(view, it, MAX_JMM_BYTES, "JMM file exceeds the size limit",
+                                "appendNativeLibraryChunk", page)
+                        }
+                        JSONObject().put("found", found).toString()
+                    }
+                    "write-drive-base" -> {
+                        val size = request.getLong("size")
+                        if (size !in 1L..MAX_JMM_BYTES.toLong()) throw IOException("Invalid Drive base size")
+                        mapLibrary.writeDriveBase(mapId(), request.getJSONObject("binding"), request.optJSONObject("preserve")) {
+                            writeEditorFile(view, it, size, "readNativeLibraryChunk", page)
+                        }
+                        "{}"
                     }
                     "save" -> {
                         val size = request.optLong("size")
@@ -675,17 +919,97 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun pickAttachment(mimeType: String) {
-        if (importingAttachment) return
-        if (preparingExport || attachmentEdit != null || pickingJmm || importingJmm || fileCallback != null) {
-            finishAttachmentImport("Wait for the current file operation to finish")
-            return
-        }
-        importingAttachment = true
+        if (!beginAttachmentImport()) return
         try {
             openAttachmentDocument.launch(arrayOf(mimeType))
         } catch (e: ActivityNotFoundException) {
             finishAttachmentImport("No document picker is available")
         }
+    }
+
+    private fun beginAttachmentImport(): Boolean {
+        if (importingAttachment) return false
+        if (preparingExport || attachmentEdit != null || pickingJmm || importingJmm || fileCallback != null) {
+            finishAttachmentImport("Wait for the current file operation to finish")
+            return false
+        }
+        importingAttachment = true
+        return true
+    }
+
+    private fun newImageCapture(prefix: String, suffix: String): File {
+        val dir = File(cacheDir, IMAGE_CAPTURE_CACHE)
+        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Could not create the image capture folder")
+        return File.createTempFile(prefix, suffix, dir)
+    }
+
+    private fun captureImagePhoto() {
+        if (!beginAttachmentImport()) return
+        try {
+            val file = newImageCapture("photo-", ".jpg")
+            pendingPhoto = file
+            takeImagePhoto.launch(attachmentUri(file, "Photo.jpg"))
+        } catch (e: Exception) {
+            pendingPhoto?.delete()
+            pendingPhoto = null
+            finishAttachmentImport(if (e is ActivityNotFoundException) "No camera app is available" else "Could not open the camera")
+        }
+    }
+
+    private fun captureImageScreenshot(view: WebView) {
+        if (!beginAttachmentImport()) return
+        if (view.width <= 0 || view.height <= 0) {
+            finishAttachmentImport("The MindNote view is not ready to capture")
+            return
+        }
+        val scale = minOf(1f, 4096f / maxOf(view.width, view.height))
+        val bitmap = Bitmap.createBitmap(maxOf(1, (view.width * scale).roundToInt()),
+            maxOf(1, (view.height * scale).roundToInt()), Bitmap.Config.ARGB_8888)
+        fun captureDrawnView() {
+            try {
+                val canvas = Canvas(bitmap)
+                canvas.scale(scale, scale)
+                view.draw(canvas)
+                saveImageScreenshot(bitmap)
+            } catch (e: Exception) {
+                bitmap.recycle()
+                finishAttachmentImport("Could not capture the MindNote view")
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 26) {
+            val location = IntArray(2)
+            view.getLocationInWindow(location)
+            val area = Rect(location[0], location[1], location[0] + view.width, location[1] + view.height)
+            try {
+                PixelCopy.request(window, area, bitmap, { result ->
+                    if (result == PixelCopy.SUCCESS) saveImageScreenshot(bitmap) else captureDrawnView()
+                }, recoveryHandler)
+            } catch (e: IllegalArgumentException) {
+                captureDrawnView()
+            }
+        } else captureDrawnView()
+    }
+
+    private fun saveImageScreenshot(bitmap: Bitmap) {
+        Thread {
+            var file: File? = null
+            try {
+                file = newImageCapture("screenshot-", ".png")
+                file.outputStream().use { output ->
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) throw IOException("Could not encode screenshot")
+                }
+                importCapturedImage(file, "Screenshot.png")
+            } catch (e: Exception) {
+                file?.delete()
+                runOnUiThread { finishAttachmentImport("Could not save the captured screenshot") }
+            } finally {
+                bitmap.recycle()
+            }
+        }.start()
+    }
+
+    private fun importCapturedImage(file: File, filename: String) {
+        importAttachment(attachmentUri(file, filename), file)
     }
 
     private fun finishAttachmentImport(message: String? = null) {
@@ -696,7 +1020,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun importAttachment(uri: Uri) {
+    private fun importAttachment(uri: Uri, temporaryFile: File? = null) {
         val view = webView
         Thread {
             try {
@@ -715,6 +1039,8 @@ class MainActivity : AppCompatActivity() {
                 android.util.Log.w("MindNote", "Could not attach the selected file", e)
                 val message = if (e is IOException) e.message else null
                 runOnUiThread { finishAttachmentImport("Could not attach file: ${message ?: "Could not read the selected document"}") }
+            } finally {
+                temporaryFile?.delete()
             }
         }.start()
     }
@@ -764,9 +1090,7 @@ class MainActivity : AppCompatActivity() {
                 !html.contains("id=\"tbBack\"") || !html.contains("window.MindMap.prepareNativeJmm")) {
                 throw IOException("Select the MindNote mindmap.html file")
             }
-            if (!html.contains(RECOVERY_HTML_API) || !html.contains(LIBRARY_HTML_API)) {
-                throw IOException("Select a MindNote HTML version that supports the map library")
-            }
+            appHtmlCompatibilityError(html)?.let { throw IOException(it) }
             data
         } catch (e: Exception) {
             showMapMessage("Could not load app HTML: ${e.message ?: "Could not read the selected file"}")

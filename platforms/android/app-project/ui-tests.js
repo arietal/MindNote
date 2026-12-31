@@ -1,6 +1,7 @@
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
-const { readFile } = require('node:fs/promises');
+const { mkdtemp, readFile, rm } = require('node:fs/promises');
+const { tmpdir } = require('node:os');
 const path = require('path');
 const { fileURLToPath, pathToFileURL } = require('url');
 
@@ -25,6 +26,17 @@ async function downloadMapArchive(page) {
   const save = page.getByRole('dialog', { name: 'Export JMM archive' }).getByRole('button', { name: 'Save JMM', exact: true });
   const [download] = await Promise.all([page.waitForEvent('download'), save.click()]);
   return download;
+}
+
+async function openExtrusionOptions(editor, gesture) {
+  await editor.getByRole('button', { name: 'Extrude profile', exact: true })[gesture]();
+  const options = editor.getByRole('button', { name: 'Extrusion options', exact: true });
+  if (await options.isVisible()) await options[gesture]();
+}
+
+async function faceSketchPlane(editor, gesture = 'tap') {
+  const top = editor.getByRole('button', { name: 'Top view', exact: true });
+  if (await top.getAttribute('aria-pressed') !== 'true') await top[gesture]();
 }
 
 function pdfFixture(pageSizes, sourceText = '', artwork = '0 0 0 rg 60 520 240 130 re f\n') {
@@ -163,7 +175,10 @@ async function run() {
       assert.deepEqual(await measureBody(), defaultSize);
       assert.deepEqual(await canvasView(), initialView);
 
-      const handle = await note.locator('.resize').boundingBox();
+      const resizeGrip = note.locator(':scope > .body > .resize');
+      assert.ok(await resizeGrip.isHidden());
+      await note.locator(':scope > .body > .body-content').click();
+      const handle = await resizeGrip.boundingBox();
       const x = handle.x + handle.width / 2;
       const y = handle.y + handle.height / 2;
       await mapPage.mouse.move(x, y);
@@ -620,7 +635,10 @@ async function run() {
       await props.getByRole('tab', { name: 'Layout' }).tap();
       await props.getByRole('combobox', { name: 'Content block layout' }).selectOption('absolute');
       await props.getByRole('tab', { name: 'Data' }).tap();
-      await props.getByRole('textbox', { name: 'Variable name' }).fill('$demo');
+      const variable = props.getByRole('textbox', { name: 'Variable name' });
+      await variable.fill('$demo');
+      assert.equal(await variable.evaluate(field => field.validity.valid), false);
+      await variable.fill('demo');
       await props.getByRole('tab', { name: 'Tasks' }).tap();
       await props.getByRole('checkbox', { name: 'Enable checkbox' }).check();
       await props.getByRole('button', { name: 'Apply', exact: true }).tap();
@@ -633,6 +651,84 @@ async function run() {
       assert.deepEqual(saved, ['ellipse', true, '#fce4ec',
         'linear-gradient(#ddd 1px, transparent 1px), linear-gradient(90deg, #ddd 1px, transparent 1px)',
         'absolute', 'demo', true, '#43a047']);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('pill colors inherit independently, preserve inline text color, and survive JMM import', async () => {
+    const preview = await browser.newPage({ viewport: { width: 393, height: 760 }, isMobile: true, hasTouch: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 4, nodes: [
+          { id: 9750, titleHtml: 'Parent' },
+          { id: 9751, parentId: 9750, titleHtml: 'Child <span style="color: #43a047">accent</span>' },
+          { id: 9752, parentId: 9751, titleHtml: 'Grandchild', pillShape: 'underline' },
+          { id: 9753, parentId: 9750, titleHtml: 'Other branch' }
+        ] });
+      });
+      const props = preview.getByRole('dialog', { name: 'Node properties' });
+      const palette = preview.getByRole('dialog', { name: 'Choose color' });
+      const open = id => preview.evaluate(id => showNodeSettings(nodes.find(node => node.id === id)), id);
+      const mode = label => props.getByRole('combobox', { name: label, exact: true });
+      const apply = () => props.getByRole('button', { name: 'Apply', exact: true }).tap();
+      const choose = async (label, color) => {
+        await props.getByRole('button', { name: 'Choose ' + label.toLowerCase(), exact: true }).tap();
+        await palette.locator('[data-color="' + color + '"]').tap();
+        await palette.waitFor({ state: 'detached' });
+        assert.equal(await mode(label).inputValue(), 'custom');
+      };
+      const styles = () => preview.evaluate(() => nodes.map(node => {
+        const pill = node.el.querySelector(':scope > .titlebar');
+        const title = pill.querySelector('.title');
+        const style = getComputedStyle(pill);
+        const inline = title.querySelector('span');
+        return [style.borderBottomColor, style.backgroundColor, getComputedStyle(title).color,
+          inline ? getComputedStyle(inline).color : null];
+      }));
+      const initial = await styles();
+      assert.notEqual(initial[0][0], initial[1][0], 'The existing depth palette remains visible');
+      await open(9750);
+      assert.equal(await mode('Pill color').inputValue(), 'auto');
+      await mode('Pill color').selectOption('custom');
+      await choose('Pill color', '#e53935');
+      await choose('Pill background color', '#fff9c4');
+      await choose('Pill text color', '#8e24aa');
+      await apply();
+      const parentColors = ['rgb(229, 57, 53)', 'rgb(255, 249, 196)', 'rgb(142, 36, 170)'];
+      const accent = 'rgb(67, 160, 71)';
+      assert.deepEqual(await styles(), [
+        [...parentColors, null], [...parentColors, accent], [...parentColors, null], [...parentColors, null]
+      ]);
+      await open(9751);
+      await choose('Pill background color', '#e3f2fd');
+      await apply();
+      const childColors = [parentColors[0], 'rgb(227, 242, 253)', parentColors[2]];
+      const customized = [
+        [...parentColors, null], [...childColors, accent], [...childColors, null], [...parentColors, null]
+      ];
+      assert.deepEqual(await styles(), customized);
+      await preview.evaluate(() => {
+        const child = nodes[1];
+        selectAndPan(child);
+        openTiptapEditor(child, 'title');
+      });
+      const edit = preview.locator('.node.editing > .titlebar > .title .ProseMirror');
+      assert.equal(await edit.evaluate(el => getComputedStyle(el).color), parentColors[2]);
+      assert.equal(await edit.getByText('accent', { exact: true }).evaluate(el => getComputedStyle(el).color), accent);
+      await preview.locator('#tbDone').tap();
+      await preview.evaluate(() => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        select(null);
+      });
+      assert.deepEqual(await styles(), customized);
+      await open(9751);
+      await mode('Pill background color').selectOption('auto');
+      await apply();
+      assert.deepEqual(await styles(), [
+        [...parentColors, null], [...parentColors, accent], [...parentColors, null], [...parentColors, null]
+      ]);
     } finally {
       await preview.close();
     }
@@ -1779,18 +1875,22 @@ async function run() {
           { id: 4139, parentId: 4137, side: 'right', titleHtml: 'Right note', x: 700, y: 250,
             bodyHtml: '<p>Right body</p>', rolledUp: false, bodyW: 210, bodyH: 120 }
         ] });
-        select(nodes[1]);
+        select(nodes[2], { part: 'body' });
         panToNodeInstant(nodes[1]);
       });
+      const rightBody = preview.locator('.node').filter({ hasText: 'Right note' }).locator(':scope > .body.open');
+      const rightGrip = rightBody.locator(':scope > .resize');
+      const [right, rightHandle] = await Promise.all([rightBody.boundingBox(), rightGrip.boundingBox()]);
+      assert.ok(Math.abs(rightHandle.x + rightHandle.width - right.x - right.width) <= 3);
+      await preview.evaluate(() => select(nodes[1], { part: 'body' }));
+      await rightGrip.waitFor({ state: 'hidden' });
       const leftBody = preview.locator('.node.selected > .body.open');
       const grip = leftBody.locator(':scope > .resize');
-      const rightBody = preview.locator('.node').filter({ hasText: 'Right note' }).locator(':scope > .body.open');
-      const [body, handle, right, rightHandle] = await Promise.all([
-        leftBody.boundingBox(), grip.boundingBox(), rightBody.boundingBox(), rightBody.locator(':scope > .resize').boundingBox()
+      const [body, handle] = await Promise.all([
+        leftBody.boundingBox(), grip.boundingBox()
       ]);
       assert.ok(Math.abs(handle.x - body.x) <= 3, 'The left resize grip should sit at the left edge');
       assert.ok(Math.abs(handle.y + handle.height - body.y - body.height) <= 3, 'The resize grip should sit at the bottom edge');
-      assert.ok(Math.abs(rightHandle.x + rightHandle.width - right.x - right.width) <= 3);
 
       const geometry = () => preview.evaluate(() => {
         const note = nodes.find(n => n.id === 4138);
@@ -1897,7 +1997,7 @@ async function run() {
             rolledUp: false, bodyW: 220, bodyH: 140 }
         ] });
         const note = nodes[1];
-        select(note);
+        select(note, { part: 'body' });
         panToNodeInstant(note);
         const rect = note.el.querySelector('.resize').getBoundingClientRect();
         const bottom = canvas.getBoundingClientRect().top + canvas.clientHeight;
@@ -2080,14 +2180,14 @@ async function run() {
             { id: 4148, parentId: 4147, inBody: true, isNestedMapRoot: true, titleHtml: 'Child', x: 100, y: 62,
               bodyW: 155, bodyH: 108, rolledUp: false }
           ] });
-          select(nodes[1]);
+          select(nodes[1], { part: 'body' });
           panToNodeInstant(nodes[0]);
         }, bodyType);
         if (fullScreen) {
           await preview.evaluate(() => select(nodes[0]));
           await preview.locator('#tbMax').tap();
           await preview.locator('#maxOverlay.open').waitFor();
-          await preview.evaluate(() => select(nodes[1]));
+          await preview.evaluate(() => select(nodes[1], { part: 'body' }));
         }
         const scroll = () => preview.evaluate(() => {
           const owner = nodes[0];
@@ -2228,7 +2328,7 @@ async function run() {
         panToNodeInstant(nodes[1]);
       });
       const geometry = () => preview.evaluate(() => {
-        const [, task, sibling, child] = nodes;
+        const [task, sibling, child] = [8512, 8513, 8514].map(id => nodes.find(node => node.id === id));
         const titlebar = task.el.querySelector(':scope > .titlebar');
         return {
           width: task.el.offsetWidth,
@@ -2239,14 +2339,16 @@ async function run() {
         };
       });
       const apply = async (enabled, progress) => {
-        await preview.evaluate(() => showNodeSettings(nodes[1]));
+        await preview.evaluate(() => showNodeSettings(nodes.find(node => node.id === 8512)));
         const properties = preview.getByRole('dialog', { name: 'Node properties' });
         await properties.getByRole('tab', { name: 'Tasks' }).click();
         const checkbox = properties.getByRole('checkbox', { name: 'Enable checkbox' });
         const progressBar = properties.getByRole('checkbox', { name: 'Show as progress bar' });
-        if (enabled) await checkbox.check();
-        await progressBar.setChecked(progress);
-        if (!enabled) await checkbox.uncheck();
+        if (enabled) {
+          await checkbox.check();
+          await progressBar.setChecked(progress);
+          await properties.getByRole('checkbox', { name: 'Summarize children' }).setChecked(progress);
+        } else await checkbox.uncheck();
         await properties.getByRole('button', { name: 'Apply', exact: true }).click();
         const layout = await geometry();
         assert.equal(layout.siblingGap, 24);
@@ -2259,6 +2361,13 @@ async function run() {
       assert.ok(checkboxWidth > initialWidth);
       assert.ok(await apply(true, true) > checkboxWidth);
       assert.equal(await apply(false, false), initialWidth);
+      const restoredSettings = await preview.evaluate(() => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        const task = nodes.find(node => node.id === 8512);
+        return [task.checkEnabled, task.checkProgress, task.checkSummary];
+      });
+      assert.deepEqual(restoredSettings, [false, false, false]);
+      assert.equal(await apply(true, false), checkboxWidth);
     } finally {
       await preview.close();
     }
@@ -2548,6 +2657,7 @@ async function run() {
       });
       const touch = await preview.context().newCDPSession(preview);
       const command = preview.getByRole('button', { name: 'Center map', exact: true });
+      const more = preview.locator('.type-menu').getByRole('button', { name: 'More', exact: true });
       const point = { x: 75, y: 120 };
       for (const useTouch of [false, true]) {
         const before = await preview.evaluate(zoom => {
@@ -2556,11 +2666,13 @@ async function run() {
         }, useTouch ? 0.6 : 1.4);
         if (useTouch) {
           await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
-          await command.waitFor();
+          await more.waitFor();
           await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          await more.tap();
           await command.tap();
         } else {
           await preview.mouse.click(point.x, point.y, { button: 'right' });
+          await more.click();
           await command.click();
         }
         const { zoom, deltaX, deltaY, positions } = await preview.evaluate(() => {
@@ -2833,6 +2945,22 @@ async function run() {
       await mapPage.keyboard.press('Control+Shift+z');
       assert.equal(await mapPage.evaluate(() => selected.id), inserted.id);
 
+      await selectNode(views.description);
+      await mapPage.keyboard.press('Shift+Enter');
+      const before = await mapPage.evaluate(() => ({ id: selected.id, source: selected._source?.id }));
+      const reportOrder = () => mapPage.evaluate(() => [
+        nodes.find(n => n.id === 4061).children.map(n => n.id),
+        ...nodes.filter(n => n._sourceId === 4061).map(n => n.children.map(child => child._sourceId))
+      ]);
+      const expectedOrder = [before.source, 4062, inserted.sourceId, 4063];
+      assert.deepEqual(await reportOrder(), Array(3).fill(expectedOrder));
+      assert.equal(await mapPage.evaluate(() => selected.side), 'left');
+      await mapPage.keyboard.press('Control+z');
+      assert.deepEqual(await reportOrder(), Array(3).fill(expectedOrder.slice(1)));
+      await mapPage.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await reportOrder(), Array(3).fill(expectedOrder));
+      assert.equal(await mapPage.evaluate(() => selected.id), before.id);
+
       await selectNode(views.report);
       await mapPage.keyboard.press('Enter');
       assert.deepEqual(await mapPage.evaluate(() => [
@@ -3028,6 +3156,1070 @@ async function run() {
       await title.dblclick();
       await editor.waitFor();
       assert.equal(await preview.evaluate(() => window.getSelection().toString()), '');
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Calendar adds structured events from the day plus and preserves the surrounding map layout', async () => {
+    const page = await browser.newPage({ viewport: { width: 1240, height: 920 }, timezoneId: 'UTC', reducedMotion: 'reduce' });
+    page.setDefaultTimeout(8500);
+    try {
+      await page.clock.setFixedTime(new Date('2028-02-15T12:00:00Z'));
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, nodes: [
+          { id: 9480, titleHtml: 'Planner', x: 230, y: 160 },
+          { id: 9481, parentId: 9480, titleHtml: 'Calendar', calendar: 'index', x: 450, y: 220 },
+          { id: 9482, parentId: 9481, titleHtml: 'All months', calendar: 'archive', x: 685, y: 280, folded: false },
+          { id: 9483, parentId: 9480, titleHtml: 'Manually positioned', x: 230, y: 435 },
+          { id: 9484, titleHtml: 'Another map', x: 652, y: 480 }
+        ] });
+        selectAndPan(nodes[1]);
+      });
+      const geometry = () => page.evaluate(() => nodes.filter(node => node.id <= 9484).map(node => [node.id, node.x, node.y]));
+      const before = await geometry();
+      const launcher = page.getByRole('button', { name: 'Open calendar', exact: true });
+      await launcher.click();
+      const toolbar = page.getByRole('navigation', { name: 'Calendar month' });
+      await toolbar.getByText('February 2028', { exact: true }).waitFor();
+      const day = page.locator('#maxOverlay .calendar-day[aria-current="date"]');
+      assert.equal(await day.getAttribute('data-calendar-content'), null);
+      await day.locator(':scope > .body > .body-content').click();
+      await page.getByRole('button', { name: 'Add event', exact: true }).filter({visible: true}).click();
+      const form = page.getByRole('dialog', { name: 'Add event' });
+      await form.getByLabel('Event title').fill('Prototype review');
+      await form.getByLabel('Start time', { exact: true }).fill('10:45');
+      await form.getByLabel('Duration in minutes').fill('35');
+      await form.getByLabel('Location').fill('Workshop');
+      await form.getByLabel('Notes').fill('Bring the test sample.');
+      await form.getByRole('button', { name: 'Save event' }).click();
+      await day.getByText('Prototype review', { exact: true }).waitFor();
+      assert.equal(await day.getAttribute('data-calendar-content'), '');
+      assert.match(await day.getByRole('table').innerText(), /10:45/);
+      await page.locator('#tbMax').click();
+      const full = page.locator('#maxOverlay > .node.calendar-day.maximized');
+      assert.match(await full.getByRole('table').innerText(), /35 min[\s\S]*Workshop/);
+      const pinned = await full.locator(':scope > .body').evaluate(body => {
+        const top = body.querySelector(':scope > .calendar-day-events').getBoundingClientRect();
+        const notes = body.querySelector(':scope > .body-content').getBoundingClientRect();
+        return top.bottom <= notes.top;
+      });
+      assert.equal(pinned, true);
+      await page.keyboard.press('Escape');
+      await toolbar.getByRole('button', { name: 'Next', exact: true }).click();
+      await toolbar.getByText('March 2028', { exact: true }).waitFor();
+      await toolbar.getByRole('button', { name: 'March 2028, jump to month' }).click();
+      const picker = page.getByRole('dialog', { name: 'Jump to month' });
+      assert.equal(await picker.getByRole('button', { name: 'March', exact: true }).getAttribute('aria-current'), 'date');
+      await picker.getByRole('spinbutton', { name: 'Year' }).fill('2030');
+      await picker.getByRole('button', { name: 'November', exact: true }).click();
+      await toolbar.getByText('November 2030', { exact: true }).waitFor();
+      await toolbar.getByRole('button', { name: 'Today', exact: true }).click();
+      await day.getByText('Prototype review', { exact: true }).waitFor();
+      await page.keyboard.press('Escape');
+      await launcher.waitFor();
+      assert.deepEqual(await geometry(), before);
+      await page.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      await launcher.click();
+      await day.getByText('Prototype review', { exact: true }).click();
+      const edit = page.getByRole('dialog', { name: 'Edit event' });
+      assert.equal(await edit.getByLabel('Notes').inputValue(), 'Bring the test sample.');
+      page.once('dialog', dialog => dialog.accept());
+      await edit.getByRole('button', { name: 'Delete event' }).click();
+      await edit.waitFor({ state: 'hidden' });
+      assert.equal(await day.getAttribute('data-calendar-content'), null);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Hosted Google sign-in opens for Drive and Calendar with the published client ID', async () => {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 800 }, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(8500);
+    try {
+      await page.context().setOffline(false);
+      const url = 'https://arietal.github.io/MindNote/';
+      let html = await readFile(fileURLToPath(MAP_URL), 'utf8');
+      const tag = /(<meta name="mindnote-google-oauth-client-id" content=")([^"]*)"/;
+      assert.ok(tag.test(html));
+      const expectedId = html.match(tag)[2] || 'mindnote-pages-test.apps.googleusercontent.com';
+      html = html.replace(tag, (_, prefix) => prefix + expectedId + '"');
+      await page.route(url, route => route.fulfill({ contentType: 'text/html', body: html }));
+      await page.addInitScript(() => {
+        window.prompt = () => { throw new Error('The published app prompted for a client ID'); };
+        window.signIns = [];
+        window.google = { accounts: { oauth2: { initTokenClient: options => ({
+          requestAccessToken: request => {
+            window.signIns.push([options.client_id, options.scope, options.include_granted_scopes, request.prompt]);
+            options.callback({ access_token: 'fixture-token', expires_in: 3600 });
+          }
+        }) } } };
+      });
+      await page.route('https://www.googleapis.com/**', route => {
+        const path = new URL(route.request().url()).pathname;
+        const json = path.endsWith('/about') ? { user: { permissionId: 'fixture-account', displayName: 'Fixture' } }
+          : path.endsWith('/calendarList') ? { items: [{ id: 'main', summary: 'Fixture calendar', primary: true }] }
+          : path.startsWith('/calendar/') ? { items: [] } : { files: [] };
+        return route.fulfill({ json });
+      });
+      await page.goto(url);
+      await page.waitForFunction(() => initComplete);
+      await page.locator('#tbBack').click();
+      const library = page.getByRole('dialog', { name: 'My maps' });
+      await library.getByRole('button', { name: 'Google Drive', exact: true }).click();
+      await library.getByRole('button', { name: 'Connect Google Drive', exact: true }).click();
+      await library.getByRole('button', { name: 'Sync now', exact: true }).waitFor();
+      await library.getByRole('button', { name: 'Close', exact: true }).click();
+      await page.evaluate(() => {
+        localStorage.setItem('mindnote-drive-client', 'previous-client.apps.googleusercontent.com');
+        loadJsonData({ schemaVersion: 9, nodes: [{ id: 9460, titleHtml: 'Calendar', calendar: 'index' }] });
+        selectAndPan(nodes[0]);
+      });
+      await page.getByRole('button', { name: 'Open calendar', exact: true }).click();
+      await page.getByRole('button', { name: 'Calendars', exact: true }).click();
+      const sources = page.getByRole('dialog', { name: 'Calendar sources' });
+      await sources.getByRole('button', { name: 'Connect Google Calendar', exact: true }).click();
+      await sources.getByRole('checkbox', { name: 'Fixture calendar' }).waitFor();
+      assert.deepEqual(await page.evaluate(() => window.signIns), [
+        [expectedId, 'https://www.googleapis.com/auth/drive.file', false, 'select_account'],
+        [expectedId, 'https://www.googleapis.com/auth/calendar.readonly', false, 'select_account']
+      ]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Google Calendar shows selected events and reopens its last sync offline', async () => {
+    const page = await browser.newPage({ viewport: { width: 1240, height: 920 }, timezoneId: 'UTC', reducedMotion: 'reduce' });
+    page.setDefaultTimeout(8500);
+    try {
+      await page.context().setOffline(false);
+      await page.clock.setFixedTime(new Date('2028-02-15T12:00:00Z'));
+      await page.route('https://mindnote.test/MindNote.html', route => route.fulfill({ path: fileURLToPath(MAP_URL), contentType: 'text/html' }));
+      await page.addInitScript(() => {
+        window.google = { accounts: { oauth2: { initTokenClient: options => ({
+          requestAccessToken: () => {
+            if (options.scope !== 'https://www.googleapis.com/auth/calendar.readonly') throw new Error('Unexpected OAuth scope');
+            options.callback({ access_token: 'test-token', expires_in: 3600 });
+          }
+        }) } } };
+        localStorage.setItem('mindnote-drive-client', 'test-client.apps.googleusercontent.com');
+      });
+      let requests = 0;
+      await page.route('https://www.googleapis.com/calendar/v3/**', route => {
+        requests++;
+        const request = route.request();
+        assert.equal(request.method(), 'GET');
+        assert.equal(request.headers().authorization, 'Bearer test-token');
+        const url = new URL(request.url());
+        const data = url.pathname.endsWith('/calendarList') ? { items: [
+          { id: 'work', summary: 'Work', primary: true }, { id: 'personal', summary: 'Personal' }
+        ] } : { items: [url.pathname.includes('/personal/') ? {
+          id: '2', summary: 'Vacation', start: { date: '2028-02-15' }, end: { date: '2028-02-17' }
+        } : { id: '1', summary: 'Team stand-up', start: { dateTime: '2028-02-15T09:00:00Z' }, end: { dateTime: '2028-02-15T09:30:00Z' } }] };
+        return route.fulfill({ json: data });
+      });
+      const fixture = { schemaVersion: 9, nodes: [{ id: 9470, titleHtml: 'Calendar', calendar: 'index' }] };
+      async function reopen() {
+        await page.goto('https://mindnote.test/MindNote.html');
+        await page.waitForFunction(() => initComplete);
+        await page.evaluate(map => { loadJsonData(map); selectAndPan(nodes[0]); }, fixture);
+        await page.getByRole('button', { name: 'Open calendar', exact: true }).click();
+      }
+      await reopen();
+      await page.getByRole('button', { name: 'Calendars', exact: true }).click();
+      const sources = page.getByRole('dialog', { name: 'Calendar sources' });
+      await sources.getByRole('button', { name: 'Connect Google Calendar' }).click();
+      await sources.getByRole('checkbox', { name: 'Personal' }).check();
+      await sources.getByRole('button', { name: 'Done', exact: true }).click();
+      const testDay = page.locator('#maxOverlay .calendar-day[aria-current="date"]');
+      await testDay.getByText('Team stand-up', { exact: true }).waitFor();
+      await testDay.getByText('Vacation', { exact: true }).waitFor();
+      assert.equal(await page.locator('#maxOverlay .calendar-day').getByText('Vacation', { exact: true }).count(), 2);
+      assert.equal(await testDay.getAttribute('data-calendar-content'), '');
+      assert.doesNotMatch(await page.evaluate(() => MindMap.prepareJmmSave().content), /Vacation|Team stand-up/);
+      const syncedRequests = requests;
+      await page.addInitScript(() => Object.defineProperty(navigator, 'onLine', { get: () => false }));
+      await reopen();
+      await testDay.getByText('Team stand-up', { exact: true }).waitFor();
+      await testDay.getByText('Vacation', { exact: true }).waitFor();
+      assert.equal(requests, syncedRequests);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Calendar form sends Android reminder writes and reflects changes to the linked event', async () => {
+    const page = await browser.newPage({ viewport: { width: 1240, height: 920 }, timezoneId: 'UTC', reducedMotion: 'reduce' });
+    page.setDefaultTimeout(8500);
+    try {
+      await page.clock.setFixedTime(new Date('2028-02-15T12:00:00Z'));
+      const url = 'https://mindnote.test/MindNote.html';
+      await page.context().setOffline(false);
+      // Chrome does not handle the intent URLs that Android's WebView intercepts.
+      const html = (await readFile(fileURLToPath(MAP_URL), 'utf8'))
+        .replace("location.href = provider === 'google' ? 'mindnote:calendar-google-connect' : 'mindnote:calendar-system-connect';",
+          "queueMicrotask(() => MindMap.finishCalendarAuthorization({ provider, authorized: true }));")
+        .replace("location.href = 'mindnote:map-library';", "window.dispatchEvent(new Event('mock-native-map-library'));");
+      await page.route(url, route => route.fulfill({ contentType: 'text/html', body: html }));
+      await page.goto(url);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, nodes: [{ id: 9490, titleHtml: 'Calendar', calendar: 'index' }] });
+        selectAndPan(nodes[0]);
+        MindMap.enableNativeMapLibrary(null, null);
+        MindMap.enableNativeCalendars();
+        const mock = window.androidEventsFixture = { requests: [], events: [] };
+        window.addEventListener('mock-native-map-library', () => {
+          const request = MindMap.getNativeMapLibraryRequest();
+          if (!request?.action.startsWith('calendar-system-')) return;
+          mock.requests.push(structuredClone(request));
+          let result = {};
+          if (request.action === 'calendar-system-list') result = { calendars: [
+            { id: '1', label: 'Device calendar', primary: true, writable: true },
+            { id: '2', label: 'Shared calendar', primary: false, writable: false }
+          ] };
+          if (request.action === 'calendar-system-events') result = { events: mock.events };
+          if (request.action === 'calendar-system-save') {
+            mock.events = [{ id: '7', calendarId: request.calendarId, start: request.start, end: request.start + request.event.duration * 60000,
+              link: request.key, title: request.event.title, reminder: request.event.reminder, allDay: false,
+              notes: request.event.notes, location: request.event.location }];
+          }
+          if (request.action === 'calendar-system-delete') mock.events = [];
+          MindMap.finishNativeMapLibraryRequest(result);
+        });
+      });
+      await page.getByRole('button', { name: 'Open calendar', exact: true }).click();
+      await page.getByRole('button', { name: 'Calendars', exact: true }).click();
+      const sources = page.getByRole('dialog', { name: 'Calendar sources' });
+      await sources.getByRole('button', { name: 'Connect Android calendar' }).click();
+      await sources.getByRole('checkbox', { name: 'Device calendar' }).waitFor();
+      await sources.getByRole('button', { name: 'Done', exact: true }).click();
+      await sources.waitFor({ state: 'hidden' });
+      const day = page.locator('#maxOverlay .calendar-day[aria-current="date"]');
+      await day.locator(':scope > .body > .body-content').click();
+      await page.getByRole('button', { name: 'Add event', exact: true }).filter({ visible: true }).click();
+      const form = page.getByRole('dialog', { name: 'Add event' });
+      await form.getByLabel('Event title', { exact: true }).fill('Test reminder');
+      await form.locator('[name="destination"]').selectOption('1');
+      await form.locator('[name="reminder"]').selectOption('15');
+      await form.getByRole('button', { name: 'Save event' }).click();
+      await day.getByText('Test reminder', { exact: true }).waitFor();
+      assert.equal(await day.getByText('Test reminder', { exact: true }).count(), 1);
+      const write = await page.evaluate(() => androidEventsFixture.requests.find(request => request.action === 'calendar-system-save'));
+      assert.equal(write.calendarId, '1');
+      assert.equal(write.event.reminder, 15);
+      assert.equal(write.start, Date.parse('2028-02-15T09:00:00Z'));
+      assert.ok(write.key.endsWith('/' + write.event.id));
+      await page.evaluate(() => { androidEventsFixture.events[0].title = 'Moved in Android'; });
+      await page.getByRole('button', { name: 'Calendars', exact: true }).click();
+      await sources.getByRole('button', { name: 'Sync now' }).click();
+      await sources.getByRole('button', { name: 'Done', exact: true }).click();
+      await sources.waitFor({ state: 'hidden' });
+      await day.getByText('Moved in Android', { exact: true }).click();
+      const edit = page.getByRole('dialog', { name: 'Edit event' });
+      assert.equal(await edit.getByLabel('Event title', { exact: true }).inputValue(), 'Moved in Android');
+      page.once('dialog', dialog => dialog.accept());
+      await edit.getByRole('button', { name: 'Delete event' }).click();
+      await edit.waitFor({ state: 'hidden' });
+      assert.equal(await day.getAttribute('data-calendar-content'), null);
+      assert.equal(await page.evaluate(() => androidEventsFixture.requests.find(request => request.action === 'calendar-system-delete')?.key), write.key);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Calendar opens the local month and saves day notes, the shared grid, and layered month ink', async () => {
+    const options = { offline: true, viewport: { width: 1180, height: 920 }, timezoneId: 'America/Los_Angeles', reducedMotion: 'reduce' };
+    const now = new Date('2028-03-01T03:30:00Z');
+    const preview = await browser.newPage(options);
+    preview.setDefaultTimeout(8500);
+    let fresh;
+    const calendar = page => page.getByRole('navigation', { name: 'Calendar month' });
+    const day = (page, number) => page.locator('#maxOverlay .calendar-day').filter({
+      has: page.locator('.title').getByText(String(number), { exact: true })
+    });
+    const dayBody = note => note.locator(':scope > .body > .body-content');
+    const monthInk = page => page.locator('#maxOverlay .calendar-month-body > .body-canvas > svg.body-ink');
+    try {
+      await preview.clock.setFixedTime(now);
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, name: 'Planner', nodes: [{ id: 9130, titleHtml: 'Planner' }] });
+        selectAndPan(nodes[0]);
+      });
+      const add = await preview.locator('#btnAddChild').boundingBox();
+      await preview.mouse.move(add.x + add.width / 2, add.y + add.height / 2);
+      await preview.mouse.down();
+      const menu = preview.locator('.type-menu');
+      await menu.getByRole('button', { name: 'More', exact: true }).waitFor();
+      await preview.mouse.up();
+      await menu.getByRole('button', { name: 'More', exact: true }).click();
+      await menu.getByRole('button', { name: 'Calendar', exact: true }).click();
+      await calendar(preview).getByText('February 2028', { exact: true }).waitFor();
+      assert.equal(await preview.locator('#maxOverlay .calendar-day').count(), 29);
+      assert.equal(await day(preview, 29).getAttribute('aria-current'), 'date');
+      assert.equal(await day(preview, 29).getAttribute('data-calendar-content'), null);
+      assert.equal(await preview.evaluate(() => nodes.find(node => node.calendar === 'archive').folded), true);
+
+      await dayBody(day(preview, 29)).dblclick();
+      await preview.locator('#maxOverlay .ProseMirror[contenteditable="true"]').fill('Leap day follow-up.');
+      await preview.locator('#tbDone').click();
+      assert.equal(await day(preview, 29).getAttribute('data-calendar-content'), '');
+      const itemBounds = await preview.evaluate(() => {
+        const owner = editorSaved.node.children.find(node => node.calendar === '2028-02-15');
+        const spot = visibleBodySpot(owner);
+        const embedded = createFloatingAt({ ...spot, y: 210 }, 'label');
+        return [embedded.el.getBoundingClientRect().top, owner.el.getBoundingClientRect().bottom];
+      });
+      assert.ok(itemBounds[0] > itemBounds[1]);
+      assert.equal(await day(preview, 15).getAttribute('data-calendar-content'), '');
+      assert.equal(await day(preview, 16).getAttribute('data-calendar-content'), null);
+
+      await dayBody(day(preview, 8)).click();
+      const resize = await day(preview, 8).locator(':scope > .body > .resize').boundingBox();
+      await preview.mouse.move(resize.x + 4, resize.y + 4);
+      await preview.mouse.down();
+      await preview.mouse.move(resize.x + 23, resize.y + 18, { steps: 5 });
+      await preview.mouse.up();
+      const sizes = await preview.evaluate(() => {
+        const month = editorSaved.node;
+        return { size: month.calendarCellSize, days: month.children.map(node => [node.bodyW, node.bodyH]),
+          aligned: month.children[0].x === month.children[7].x && month.children[0].y === month.children[1].y };
+      });
+      assert.ok(sizes.size[0] > 140 && sizes.size[1] > 82);
+      assert.deepEqual(sizes.days, Array.from({ length: 29 }, () => sizes.size));
+      assert.equal(sizes.aligned, true);
+
+      await calendar(preview).getByRole('button', { name: 'Month ink', exact: true }).click();
+      const layerButton = preview.locator('#tbLayers');
+      const layers = preview.getByRole('dialog', { name: 'Layers', exact: true });
+      await layerButton.click();
+      await layers.getByRole('textbox', { name: 'Layer name' }).fill('Across the week');
+      await layers.getByRole('button', { name: 'Add layer' }).click();
+      await layers.getByRole('button', { name: 'Done', exact: true }).click();
+      const overlay = preview.locator('#inkOverlay');
+      if (!await overlay.isVisible()) await calendar(preview).getByRole('button', { name: 'Month ink', exact: true }).click();
+      await overlay.waitFor();
+      const first = await dayBody(day(preview, 8)).boundingBox();
+      const last = await dayBody(day(preview, 10)).boundingBox();
+      await preview.mouse.move(first.x + first.width / 2, first.y + 15);
+      await preview.mouse.down();
+      await preview.mouse.move(last.x + last.width / 2, last.y + 20, { steps: 12 });
+      await preview.mouse.up();
+      await preview.locator('#tbDone').click();
+      await monthInk(preview).locator('polyline').waitFor();
+
+      await calendar(preview).getByRole('button', { name: 'Next', exact: true }).click();
+      await calendar(preview).getByText('March 2028', { exact: true }).waitFor();
+      assert.equal(await monthInk(preview).count(), 0);
+      await calendar(preview).getByRole('button', { name: 'Previous', exact: true }).click();
+      await calendar(preview).getByRole('button', { name: 'Previous', exact: true }).click();
+      await calendar(preview).getByText('January 2028', { exact: true }).waitFor();
+      await calendar(preview).getByRole('button', { name: 'Today', exact: true }).click();
+      await dayBody(day(preview, 29)).getByText('Leap day follow-up.', { exact: true }).waitFor();
+      assert.equal(await monthInk(preview).count(), 1);
+
+      const download = await downloadMapArchive(preview);
+      const bytes = await readFile(await download.path());
+      fresh = await browser.newPage(options);
+      fresh.setDefaultTimeout(8500);
+      await fresh.clock.setFixedTime(now);
+      await fresh.goto(MAP_URL);
+      await fresh.waitForFunction(() => initComplete);
+      await fresh.evaluate(encoded => {
+        MindMap.beginNativeJmm();
+        MindMap.appendNativeJmmChunk(encoded);
+        MindMap.stageNativeJmm('Planner.jmm');
+        if (!MindMap.openNativeJmm(null).opened) throw new Error('Calendar JMM did not reopen');
+      }, bytes.toString('base64'));
+      await fresh.getByRole('button', { name: 'Open calendar', exact: true }).click();
+      await calendar(fresh).getByText('February 2028', { exact: true }).waitFor();
+      assert.equal(await day(fresh, 15).getAttribute('data-calendar-content'), '');
+      await dayBody(day(fresh, 29)).getByText('Leap day follow-up.', { exact: true }).waitFor();
+      assert.deepEqual(await fresh.evaluate(() => editorSaved.node.calendarCellSize), sizes.size);
+      await monthInk(fresh).locator('polyline').waitFor();
+      await fresh.locator('#tbLayers').click();
+      await fresh.getByRole('button', { name: 'Hide Across the week', exact: true }).click();
+      assert.equal(await monthInk(fresh).count(), 0);
+      assert.equal(await fresh.locator('#maxOverlay .calendar-day:visible').count(), 29);
+      await fresh.getByRole('button', { name: 'Show Across the week', exact: true }).click();
+      await fresh.getByRole('dialog', { name: 'Layers', exact: true }).getByRole('button', { name: 'Done', exact: true }).click();
+      await monthInk(fresh).locator('polyline').waitFor();
+      assert.equal(await fresh.evaluate(() => nodes.find(node => node.calendar === 'archive').folded), true);
+      await calendar(fresh).getByRole('button', { name: 'All months', exact: true }).click();
+      assert.deepEqual(await fresh.evaluate(() => selected.children.map(month => month.calendar)), ['2028-01', '2028-02', '2028-03']);
+    } finally {
+      await fresh?.close();
+      await preview.close();
+    }
+  });
+
+  test('Calendar grid resizing keeps existing and new month ink anchored to the same days', async () => {
+    const options = { offline: true, viewport: { width: 1320, height: 980 }, timezoneId: 'UTC', reducedMotion: 'reduce' };
+    const preview = await browser.newPage(options);
+    preview.setDefaultTimeout(8500);
+    let reopened;
+    const open = page => page.getByRole('button', { name: 'Open calendar', exact: true }).click();
+    const ink = page => page.locator('#maxOverlay .calendar-month-body > .body-canvas > svg.body-ink polyline');
+    const now = new Date('2028-02-15T12:00:00Z');
+    const alignment = page => ink(page).evaluateAll(strokes => {
+      const days = editorSaved.node.children;
+      const first = days[0].el.getBoundingClientRect();
+      const pitchX = days[1].el.getBoundingClientRect().left - first.left;
+      const pitchY = days[7].el.getBoundingClientRect().top - first.top;
+      return strokes.map(stroke => {
+        const matrix = stroke.getScreenCTM();
+        const points = stroke.points;
+        return [points.getItem(0), points.getItem(points.numberOfItems - 1)].map(point => {
+          const { x, y } = point.matrixTransform(matrix);
+          return [(x - first.left) / pitchX, (y - first.top) / pitchY].map(value => Math.round(value * 100) / 100);
+        });
+      });
+    });
+    try {
+      await preview.clock.setFixedTime(now);
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        // A 1.0.140 month that was already resized before its ink was saved.
+        const [width, height] = [168, 96];
+        const stroke = (color, y) => inkToSvg([{
+          pts: [[8 + 2.5 * (width + 6), 32 + y * (height + 40)], [8 + 4.5 * (width + 6), 32 + (1 + y) * (height + 40)]],
+          color, tool: 'pen', width: 4, alpha: .65, dash: '4', penStyle: 'ballpoint'
+        }], 1280, 800);
+        const layerId = '13000000-0000-4000-8000-000000000001';
+        loadJsonData({ schemaVersion: 9, appVersion: '1.0.140', name: 'Calendar alignment', nodes: [
+          { id: 9200, calendar: 'index', titleHtml: 'Calendar' },
+          { id: 9201, parentId: 9200, calendar: 'archive', titleHtml: 'All months' },
+          { id: 9202, parentId: 9201, calendar: '2028-02', bodyType: 'canvas', titleHtml: 'February 2028',
+            calendarCellSize: [width, height], bodyHtml: stroke('#2361b8', .62), bodyHiddenLayers: [layerId],
+            bodyInkLayers: [{ id: layerId, name: 'Milestones', pages: { 0: stroke('#913bbb', .75) } }] },
+          ...Array.from({ length: 29 }, (_, i) => ({ id: 9210 + i, parentId: 9202, titleHtml: String(i + 1), inBody: true,
+            isNestedMapRoot: true, calendar: '2028-02-' + String(i + 1).padStart(2, '0') }))
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      await open(preview);
+      await ink(preview).first().waitFor();
+      const old = [[[.5, .62], [2.5, 1.62]]];
+      assert.deepEqual(await alignment(preview), old);
+      const day = preview.locator('#maxOverlay .calendar-day').nth(7);
+      await day.locator(':scope > .body > .body-content').click();
+      const grip = await day.locator(':scope > .body > .resize').boundingBox();
+      await preview.mouse.move(grip.x + 4, grip.y + 4);
+      await preview.mouse.down();
+      await preview.mouse.move(grip.x + 50, grip.y + 23, { steps: 5 });
+      await preview.waitForFunction(() => editorSaved.node.calendarCellSize[0] > 168);
+      assert.deepEqual(await alignment(preview), old);
+      await preview.mouse.up();
+      const size = () => preview.evaluate(() => editorSaved.node.calendarCellSize);
+      const enlarged = await size();
+      assert.ok(enlarged[0] > 168 && enlarged[1] > 96);
+      await preview.evaluate(() => doUndo());
+      assert.deepEqual(await size(), [168, 96]);
+      assert.deepEqual(await alignment(preview), old);
+      await preview.evaluate(() => doRedo());
+      assert.deepEqual(await size(), enlarged);
+      assert.deepEqual(await alignment(preview), old);
+
+      const monthInk = preview.getByRole('button', { name: 'Month ink', exact: true });
+      await monthInk.click();
+      await preview.locator('#tbLayers').click();
+      const layers = preview.getByRole('dialog', { name: 'Layers', exact: true });
+      await layers.getByRole('button', { name: 'Show Milestones', exact: true }).click();
+      await layers.getByRole('button', { name: 'Done', exact: true }).click();
+      const legacy = [...old, [[.5, .75], [2.5, 1.75]]];
+      assert.deepEqual(await alignment(preview), legacy);
+      await monthInk.click();
+      await preview.locator('#inkOverlay').waitFor();
+      const [first, last] = await preview.evaluate(() => {
+        const days = editorSaved.node.children;
+        const rect = days[0].el.getBoundingClientRect();
+        const pitchX = days[1].el.getBoundingClientRect().left - rect.left;
+        const pitchY = days[7].el.getBoundingClientRect().top - rect.top;
+        return [[.5, 1.6], [2.5, 2.6]].map(([x, y]) => [rect.left + x * pitchX, rect.top + y * pitchY]);
+      });
+      await preview.mouse.move(...first);
+      await preview.mouse.down();
+      await preview.mouse.move(...last, { steps: 12 });
+      await preview.mouse.up();
+      await preview.locator('#tbDone').click();
+      const expected = [legacy[0], [[.5, 1.6], [2.5, 2.6]], legacy[1]];
+      assert.deepEqual(await alignment(preview), expected);
+
+      const download = await downloadMapArchive(preview);
+      reopened = await browser.newPage(options);
+      reopened.setDefaultTimeout(8500);
+      await reopened.clock.setFixedTime(now);
+      await reopened.goto(MAP_URL);
+      await reopened.waitForFunction(() => initComplete);
+      const bytes = await readFile(await download.path());
+      await reopened.evaluate(encoded => {
+        MindMap.beginNativeJmm();
+        MindMap.appendNativeJmmChunk(encoded);
+        MindMap.stageNativeJmm('Calendar alignment.jmm');
+        if (!MindMap.openNativeJmm(null).opened) throw new Error('Calendar JMM did not reopen');
+      }, bytes.toString('base64'));
+      await open(reopened);
+      await ink(reopened).first().waitFor();
+      assert.deepEqual(await alignment(reopened), expected);
+      assert.equal(await ink(reopened).first().getAttribute('stroke-dasharray'), '4');
+      assert.equal(await ink(reopened).last().getAttribute('stroke'), '#913bbb');
+    } finally {
+      await reopened?.close();
+      await preview.close();
+    }
+  });
+
+  test('Calendar opens while the All months branch is hidden by a fold', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 850 }, offline: true,
+      timezoneId: 'UTC', reducedMotion: 'reduce' });
+    preview.setDefaultTimeout(8500);
+    try {
+      await preview.clock.setFixedTime(new Date('2028-02-15T12:00:00Z'));
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, nodes: [
+          { id: 9410, titleHtml: 'Planner' },
+          { id: 9411, parentId: 9410, titleHtml: 'Calendar', calendar: 'index', folded: true },
+          { id: 9412, parentId: 9411, titleHtml: 'All months', calendar: 'archive' }
+        ] });
+        selectAndPan(nodes[1]);
+      });
+      const launch = preview.getByRole('button', { name: 'Open calendar', exact: true });
+      const nav = preview.getByRole('navigation', { name: 'Calendar month' });
+      const archiveState = () => preview.evaluate(() => {
+        const archive = nodes.find(node => node.calendar === 'archive');
+        return [archive.parent.folded, archive.folded, archive.el.isConnected];
+      });
+      assert.deepEqual(await archiveState(), [true, true, false]);
+      await launch.click();
+      await nav.getByText('February 2028', { exact: true }).waitFor();
+      await nav.getByRole('button', { name: 'Next', exact: true }).click();
+      await nav.getByText('March 2028', { exact: true }).waitFor();
+      assert.deepEqual(await archiveState(), [true, true, false]);
+      await preview.keyboard.press('Escape');
+      await launch.waitFor();
+      assert.deepEqual(await archiveState(), [true, true, false]);
+      await launch.click();
+      await nav.getByText('February 2028', { exact: true }).waitFor();
+      await nav.getByRole('button', { name: 'All months', exact: true }).click();
+      assert.deepEqual(await archiveState(), [false, false, true]);
+      assert.deepEqual(await preview.evaluate(() => selected.children.map(month => month.calendar)), ['2028-02', '2028-03']);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Calendar touch editing keeps the tapped day when the editing toolbar opens', async () => {
+    const preview = await browser.newPage({ offline: true, viewport: { width: 393, height: 844 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce', timezoneId: 'UTC' });
+    try {
+      await preview.clock.setFixedTime(new Date('2028-02-29T12:00:00Z'));
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, nodes: [{ id: 9140, titleHtml: 'Calendar', calendar: 'index' },
+          { id: 9141, parentId: 9140, titleHtml: 'All months', calendar: 'archive' }] });
+        selectAndPan(nodes[0]);
+      });
+      await preview.getByRole('button', { name: 'Open calendar', exact: true }).tap();
+      const day = preview.locator('#maxOverlay .calendar-day[aria-current="date"]');
+      const body = day.locator(':scope > .body > .body-content');
+      await preview.waitForFunction(() => editorSaved?.node.calendar === '2028-02'
+        && editorSaved.node.children.every(node => getComputedStyle(node.el).opacity === '1'));
+      const bounds = await body.boundingBox();
+      const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+      await preview.touchscreen.tap(x, y);
+      await preview.touchscreen.tap(x, y);
+      const editor = preview.locator('#maxOverlay .ProseMirror[contenteditable="true"]');
+      await editor.waitFor();
+      assert.equal(await preview.evaluate(() => editingNode.calendar), '2028-02-29');
+      await editor.fill('A note from the phone.');
+      await preview.locator('#tbDone').tap();
+      await body.getByText('A note from the phone.', { exact: true }).waitFor();
+      assert.equal(await day.getAttribute('data-calendar-content'), '');
+      const toolbar = preview.getByRole('navigation', { name: 'Calendar month' });
+      await toolbar.getByRole('button', { name: 'February 2028, jump to month' }).tap();
+      const picker = preview.getByRole('dialog', { name: 'Jump to month' });
+      await picker.getByRole('button', { name: 'Next year' }).tap();
+      assert.equal(await picker.getByRole('spinbutton', { name: 'Year' }).inputValue(), '2029');
+      await picker.getByRole('button', { name: 'September', exact: true }).tap();
+      await toolbar.getByText('September 2029', { exact: true }).waitFor();
+      await toolbar.getByRole('button', { name: 'Today', exact: true }).tap();
+      await body.getByText('A note from the phone.', { exact: true }).waitFor();
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Matrix aligns cards by area and moves and reorders real branches', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1280, height: 880 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => loadJsonData({ schemaVersion: 2, name: 'Sprint', nodes: [
+        { id: 8580, titleHtml: 'Sprint', name: 'root' },
+        { id: 8581, parentId: 8580, titleHtml: 'Inbox', name: 'inbox', side: 'left',
+          pillColors: { outline: '#526386', background: '#edf3ff' } },
+        { id: 8582, parentId: 8580, titleHtml: 'In Progress' },
+        { id: 8583, parentId: 8580, titleHtml: 'Done' },
+        { id: 8584, parentId: 8580, titleHtml: 'Deferred', name: 'deferred',
+          pillColors: { outline: '#765589', background: '#f4edf8' } },
+        { id: 8590, parentId: 8581, titleHtml: 'Inspect samples', side: 'left',
+          bodyHtml: '<p>Check the supporting documents.</p>', bodyW: 250, bodyH: 126, rolledUp: false,
+          pillColors: { background: 'auto' } },
+        { id: 8591, parentId: 8581, titleHtml: 'Review photos' },
+        { id: 8592, parentId: 8582, titleHtml: 'Update report' },
+        { id: 8593, parentId: 8582, titleHtml: 'Measure tolerances' },
+        { id: 8594, parentId: 8590, titleHtml: 'Measurement notes', name: 'measurement_notes', side: 'right' }
+      ] }));
+      await preview.evaluate(() => showNodeSettings(nodes[0]));
+      const properties = preview.getByRole('dialog', { name: 'Node properties' });
+      await properties.getByRole('tab', { name: 'Layout' }).click();
+      await properties.getByRole('combobox', { name: 'Branch layout' }).selectOption('matrix');
+      await properties.getByRole('button', { name: 'Apply', exact: true }).click();
+      const lanes = preview.locator('#edges > .matrix-lane');
+      assert.equal(await lanes.count(), 4);
+      const rectangles = await lanes.evaluateAll(items => items.map(item => ({
+        x: item.x.baseVal.value, y: item.y.baseVal.value,
+        width: item.width.baseVal.value, height: item.height.baseVal.value
+      })));
+      assert.ok(rectangles.slice(1).every((rect, index) =>
+        rect.y === rectangles[0].y && rect.height === rectangles[0].height
+        && rect.x > rectangles[index].x + rectangles[index].width));
+      const alignment = await preview.evaluate(() => {
+        const rect = id => nodes.find(node => node.id === id);
+        return {
+          first: [rect(8590).y, rect(8592).y], second: [rect(8591).y, rect(8593).y],
+          bottom: rect(8590).y + nodeH(rect(8590)), nestedY: rect(8594).y
+        };
+      });
+      assert.equal(alignment.first[0], alignment.first[1]);
+      assert.equal(alignment.second[0], alignment.second[1]);
+      assert.ok(alignment.second[0] > alignment.bottom && alignment.second[0] > alignment.nestedY);
+      await preview.evaluate(() => {
+        const bounds = nodeMapBounds();
+        restoreJmmViewport({ zoom: 0.95, originX: 0, originY: 0,
+          centerX: (bounds.minX + bounds.maxX) / 2, centerY: (bounds.minY + bounds.maxY) / 2 });
+      });
+      const dragToLane = async (name, id, where) => {
+        await preview.waitForFunction(() => !nodes.some(node =>
+          node.el.isConnected && node.el.getAnimations().some(animation => animation.playState === 'running')));
+        const title = preview.locator('.titlebar > .title').getByText(name, { exact: true });
+        const target = preview.locator(`[data-matrix-column="${id}"]`);
+        await target.waitFor();
+        const start = await title.boundingBox();
+        const lane = await target.boundingBox();
+        await preview.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+        await preview.mouse.down();
+        await preview.mouse.move(lane.x + lane.width * where, lane.y + lane.height * .7, { steps: 9 });
+        assert.equal(await preview.locator('.matrix-drop-marker').count(), 1);
+        await preview.mouse.up();
+      };
+      const state = () => preview.evaluate(() => {
+        const card = nodes.find(node => node.id === 8590);
+        return {
+          columns: nodes[0].children.map(node => node.id), parent: card.parent.id,
+          background: pillColorFor(card, 'background'), nested: card.children.map(child => child.id),
+          deferred: evalFormula('COLLECT(CHILDREN($deferred),GETVALUE($_,"title"))', namedFormulaNodes(nodes), nodes[0])
+        };
+      });
+      await dragToLane('Inspect samples', 8584, .5);
+      assert.deepEqual(await state(), {
+        columns: [8581, 8582, 8583, 8584], parent: 8584, background: '#f4edf8',
+        nested: [8594], deferred: ['Inspect samples']
+      });
+      await preview.evaluate(() => doUndo());
+      assert.equal((await state()).parent, 8581);
+      assert.equal((await state()).background, '#edf3ff');
+      await preview.evaluate(() => doRedo());
+      assert.equal((await state()).parent, 8584);
+      await dragToLane('Deferred', 8582, .12);
+      assert.deepEqual((await state()).columns, [8581, 8584, 8582, 8583]);
+      await preview.keyboard.press('Shift+ArrowLeft');
+      assert.deepEqual((await state()).columns, [8584, 8581, 8582, 8583]);
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.deepEqual((await state()).columns, [8584, 8581, 8582, 8583]);
+      assert.equal((await state()).parent, 8584);
+      assert.equal(await lanes.count(), 4);
+      await preview.evaluate(() => nodes.find(node => node.id === 8581).el.querySelector(':scope > .fold').click());
+      await dragToLane('Inspect samples', 8581, .5);
+      assert.deepEqual(await preview.evaluate(() => {
+        const moved = nodes.find(node => node.id === 8590);
+        return [moved.parent.id, moved.parent.folded, moved.el.isConnected, selected.id];
+      }), [8581, true, false, 8581]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Matrix lanes stay enclosed by rectangular clouds as the branch changes height', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 750 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => loadJsonData({ schemaVersion: 2, name: 'Sprint', nodes: [
+        { id: 8604, titleHtml: 'Projects', cloud: { shape: 'rect' } },
+        { id: 8605, parentId: 8604, titleHtml: 'Kanban', branchLayout: 'matrix', cloud: { shape: 'rect' } },
+        { id: 8606, parentId: 8605, titleHtml: 'Inbox' },
+        { id: 8607, parentId: 8605, titleHtml: 'Done' },
+        { id: 8608, parentId: 8606, titleHtml: 'Inspect cover',
+          bodyHtml: '<p>Check the hinges.</p>', bodyW: 225, bodyH: 155, rolledUp: true }
+      ] }));
+      const cloud = preview.locator('#clouds > [data-cloud-node="8605"]');
+      const height = () => cloud.evaluate(path => path.getBBox().height);
+      const checkPadding = async () => {
+        const margins = await preview.evaluate(() => {
+          const lanes = [...edgesSvg.querySelectorAll('.matrix-lane')].map(lane => lane.getBBox());
+          if (lanes.length !== 2) throw new Error('Expected both Matrix columns');
+          return [8604, 8605].flatMap(id => {
+            const outline = document.querySelector(`#clouds > [data-cloud-node="${id}"]`).getBBox();
+            return lanes.map(lane => [
+              lane.x - outline.x, lane.y - outline.y,
+              outline.x + outline.width - lane.x - lane.width,
+              outline.y + outline.height - lane.y - lane.height
+            ]);
+          });
+        });
+        assert.ok(margins.flat().every(margin => margin >= 8), JSON.stringify(margins));
+      };
+      await checkPadding();
+      const collapsedBody = await height();
+      await preview.evaluate(() => {
+        nodes.find(node => node.id === 8608).setRolled(false, { animate: false });
+        renderMapLayout();
+      });
+      assert.ok(await height() > collapsedBody);
+      await checkPadding();
+      await preview.evaluate(() => nodes.find(node => node.id === 8605).el.querySelector(':scope > .fold').click());
+      assert.equal(await preview.locator('#edges > .matrix-lane').count(), 0);
+      assert.ok(await height() < collapsedBody);
+      await preview.evaluate(() => nodes.find(node => node.id === 8605).el.querySelector(':scope > .fold').click());
+      await checkPadding();
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Matrix board clouds stay separated and follow the map root during a drag between maps', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 750 }, reducedMotion: 'reduce' });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => loadJsonData({ schemaVersion: 2, name: 'Project boards', nodes: [
+        { id: 8689, titleHtml: 'Other map', x: 200, y: 630 },
+        { id: 8690, titleHtml: 'Projects', x: 420, y: 100 },
+        { id: 8691, parentId: 8690, titleHtml: 'Research', branchLayout: 'matrix', cloud: { shape: 'rect' } },
+        { id: 8692, parentId: 8691, titleHtml: 'Inbox', cloud: { shape: 'rect' } },
+        { id: 8693, parentId: 8691, titleHtml: 'Done', cloud: { shape: 'rect' } },
+        { id: 8694, parentId: 8692, titleHtml: 'Read results', bodyHtml: '<p>Review the measurements.</p>',
+          bodyW: 250, bodyH: 155, rolledUp: true },
+        { id: 8695, parentId: 8690, titleHtml: 'Build', branchLayout: 'matrix', cloud: { shape: 'rect' } },
+        { id: 8696, parentId: 8695, titleHtml: 'Inbox' },
+        { id: 8697, parentId: 8695, titleHtml: 'Done' },
+        { id: 8698, parentId: 8697, titleHtml: 'Prepare prototype' }
+      ] }));
+      const gap = (first, second, axis) => preview.evaluate(({ first, second, axis }) => {
+        const box = id => document.querySelector(`#clouds > [data-cloud-node="${id}"]`).getBBox();
+        const a = box(first);
+        const b = box(second);
+        return b[axis] - a[axis] - (axis === 'x' ? a.width : a.height);
+      }, { first, second, axis });
+      assert.ok(await gap(8691, 8695, 'y') > 2, 'Stacked board frames need a visible gap');
+      assert.ok(await gap(8692, 8693, 'x') > 2, 'Column clouds need a visible gap');
+      await preview.evaluate(() => {
+        nodes.find(node => node.id === 8694).setRolled(false, { animate: false });
+        layoutHierarchical(nodes[0]);
+      });
+      assert.ok(await gap(8691, 8695, 'y') > 2, 'Opening a card must make room for the taller board frame');
+      await preview.evaluate(() => {
+        const root = nodes.find(node => node.id === 8690);
+        root.branchLayout = 'top-down';
+        layoutHierarchical(nodes[0]);
+        selectAndPan(root);
+      });
+      assert.ok(await gap(8691, 8695, 'x') > 2, 'Side-by-side board frames need a visible gap');
+      const frames = () => preview.evaluate(() => {
+        const moved = nodes.find(node => node.id === 8690);
+        return { root: [moved.x, moved.y], stationary: [nodes[0].x, nodes[0].y],
+          shapes: [...document.querySelectorAll('#clouds > [data-cloud-node], #edges > .matrix-lane')].map(shape => {
+            const { x, y, width, height } = shape.getBBox();
+            return [x - moved.x, y - moved.y, width, height].map(value => Math.round(value));
+          })
+        };
+      });
+      const before = await frames();
+      assert.equal(before.shapes.length, 8);
+      const title = preview.locator('#content .title').getByText('Projects', { exact: true });
+      const rect = await title.boundingBox();
+      const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+      await preview.mouse.move(x, y);
+      await preview.mouse.down();
+      await preview.mouse.move(x + 83, y + 57, { steps: 6 });
+      const during = await frames();
+      assert.ok(during.root[0] > before.root[0] && during.root[1] > before.root[1]);
+      assert.deepEqual(during.stationary, before.stationary);
+      assert.deepEqual(during.shapes, before.shapes);
+      await preview.mouse.up();
+      assert.deepEqual(await frames(), during);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Main canvas taskbar long press shows a full map name without toggling or blocking a swipe', async () => {
+    const preview = await browser.newPage({ viewport: { width: 393, height: 844 }, offline: true,
+      hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+    const name = 'Archive for quarterly research plans and project documentation';
+    preview.setDefaultTimeout(8500);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(names => {
+        loadJsonData({ schemaVersion: 9, nodes: names.map((titleHtml, index) => ({
+          id: 9700 + index, titleHtml, x: 100 + index * 420, y: 180
+        })) });
+        selectAndPan(nodes[0]);
+      }, [name, 'Research and measurements', 'Assembly and hardware', 'Documentation and firmware']);
+      const taskbar = preview.getByRole('navigation', { name: 'Canvas maps' });
+      const open = taskbar.getByRole('button', { name: `${name}, open`, exact: true });
+      const minimized = taskbar.getByRole('button', { name: `${name}, minimized`, exact: true });
+      const tip = preview.getByRole('tooltip').filter({ hasText: name });
+      const visibleMap = () => preview.evaluate(() => nodes[0].el.getClientRects().length > 0);
+      const touch = await preview.context().newCDPSession(preview);
+      async function hold(button) {
+        const rect = await button.boundingBox();
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
+          { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) }
+        ] });
+        await tip.waitFor();
+        assert.equal(await tip.textContent(), name);
+        const tooltip = await tip.boundingBox();
+        assert.ok(tooltip.x >= 0 && tooltip.x + tooltip.width <= 393 && tooltip.y + tooltip.height < rect.y);
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await tip.waitFor();
+      }
+      await hold(open);
+      assert.equal(await open.getAttribute('aria-current'), 'true');
+      assert.equal(await visibleMap(), true);
+      await open.tap();
+      await minimized.waitFor();
+      assert.equal(await tip.isVisible(), false);
+      await hold(minimized);
+      assert.equal(await visibleMap(), false);
+      await minimized.tap();
+      await open.waitFor();
+      assert.equal(await open.getAttribute('aria-current'), 'true');
+
+      const bar = await taskbar.boundingBox();
+      const y = Math.round(bar.y + bar.height / 2);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 335, y }] });
+      for (const x of [290, 245, 200, 155, 110, 65, 20]) {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y }] });
+      }
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await preview.waitForFunction(() => document.getElementById('mapTaskbar').scrollLeft > 45);
+      assert.equal(await preview.locator('.map-taskbar-tooltip').count(), 0);
+      assert.equal(await open.isVisible(), true);
+      assert.equal(await visibleMap(), true);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Main canvas taskbar restores maps without overlapping another map or changing branch layout', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1050, height: 760 }, offline: true, reducedMotion: 'reduce' });
+    const archiveName = 'Archive for quarterly research plans and project documentation';
+    preview.setDefaultTimeout(8500);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(archiveName => loadJsonData({ schemaVersion: 9, name: 'Desk',
+        documentId: 'a4c6e813-7591-47b8-8e2d-6f23795ebc22', nodes: [
+          { id: 9670, titleHtml: 'Projects', x: 180, y: 210 },
+          { id: 9671, parentId: 9670, titleHtml: 'Work board', x: 410, y: 245, type: 'board',
+            boardW: 390, boardH: 210, _manualSize: true, cloud: { board: true },
+            boardInk: [{ color: '#443377', width: 2, points: [[20, 45], [60, 70]] }] },
+          { id: 9672, parentId: 9671, titleHtml: 'Folded work', x: 540, y: 290, folded: true },
+          { id: 9673, parentId: 9672, titleHtml: 'Details', x: 645, y: 322 },
+          { id: 9674, titleHtml: 'Reference', x: 960, y: 300 },
+          { id: 9675, titleHtml: archiveName, x: 2400, y: 200 }
+        ] }), archiveName);
+      const position = id => preview.evaluate(id => {
+        const node = nodes.find(n => n.id === id);
+        return [node.x, node.y];
+      }, id);
+      const selectNode = id => preview.evaluate(id => selectAndPan(nodes.find(n => n.id === id)), id);
+      const minimize = async id => {
+        await selectNode(id);
+        await preview.locator('.node.selected > .titlebar > .dots').click();
+        await preview.getByRole('button', { name: 'Minimize map', exact: true }).click();
+      };
+      const inView = id => preview.waitForFunction(id => {
+        const node = nodes.find(n => n.id === id);
+        const box = node.el.querySelector('.titlebar').getBoundingClientRect();
+        const view = canvas.getBoundingClientRect();
+        return selected === node && box.width > 0 && box.left >= view.left - 1 && box.right <= view.right + 1
+          && box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
+      }, id);
+      const taskbar = preview.getByRole('navigation', { name: 'Canvas maps' });
+      const projects = taskbar.getByRole('button', { name: /^Projects,/ });
+      const archive = taskbar.getByRole('button', { name: /^Archive for quarterly research/ });
+      const archiveShade = () => archive.evaluate(button => getComputedStyle(button).backgroundColor);
+      const cloud = preview.locator('#clouds > [data-cloud-node="9671"]');
+      const ink = preview.locator('#annLayer polyline[data-anchor="9671"]');
+      const before = await Promise.all([9670, 9671, 9672, 9673].map(position));
+      assert.equal(await taskbar.getByRole('button', { name: /, open$/ }).count(), 3);
+      const archivePosition = await position(9675);
+      await archive.hover();
+      assert.equal(await archive.getAttribute('title'), archiveName);
+      assert.equal(await archive.textContent(), archiveName);
+      assert.equal(await archive.locator('.map-taskbar-title').evaluate(label =>
+        label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow === 'ellipsis'), true);
+      const openShade = await archiveShade();
+      await archive.click();
+      await inView(9675);
+      assert.deepEqual(await position(9675), archivePosition);
+      assert.equal(await archive.getAttribute('aria-current'), 'true');
+      const currentShade = await archiveShade();
+      assert.notEqual(currentShade, openShade);
+      await archive.press('Enter');
+      await taskbar.getByRole('button', { name: `${archiveName}, minimized`, exact: true }).waitFor();
+      assert.equal(await archive.getAttribute('title'), archiveName);
+      assert.equal(await archive.textContent(), archiveName);
+      const minimizedShade = await archiveShade();
+      assert.notEqual(minimizedShade, openShade);
+      assert.notEqual(minimizedShade, currentShade);
+      assert.equal(await archive.evaluate(button => getComputedStyle(button).borderStyle), 'dashed');
+      await archive.press('Space');
+      await inView(9675);
+      assert.deepEqual(await position(9675), archivePosition);
+      await selectNode(9671);
+      assert.equal(await projects.getAttribute('aria-current'), 'true');
+      await preview.locator('.node.selected > .titlebar > .dots').click();
+      assert.equal(await preview.getByRole('button', { name: 'Minimize map', exact: true }).count(), 0);
+      await projects.click();
+      await taskbar.getByRole('button', { name: 'Projects, minimized', exact: true }).waitFor();
+      assert.equal(await projects.getAttribute('aria-current'), null);
+      assert.equal(await preview.locator('#content .title').getByText('Work board', { exact: true }).isVisible(), false);
+      assert.equal(await cloud.count(), 0);
+      assert.equal(await ink.isVisible(), false);
+      assert.equal(await preview.evaluate(() => {
+        multi.add(nodes.find(node => node.id === 9671));
+        syncMulti();
+        return multi.size;
+      }), 0);
+
+      await minimize(9675);
+      assert.equal(await taskbar.getByRole('button', { name: /, minimized$/ }).count(), 2);
+      assert.equal(await taskbar.getByRole('button', { name: 'Reference, open' }).count(), 1);
+      await projects.click();
+      await inView(9670);
+      assert.deepEqual(await position(9670), before[0]);
+      assert.equal(await ink.isVisible(), true);
+      await taskbar.getByRole('button', { name: 'Projects, open', exact: true }).waitFor();
+      await taskbar.getByRole('button', { name: `${archiveName}, minimized`, exact: true }).waitFor();
+
+      await minimize(9670);
+      await selectNode(9674);
+      await inView(9674);
+      const ref = await preview.locator('.node.selected > .titlebar > .title').boundingBox();
+      const x = ref.x + ref.width / 2, y = ref.y + ref.height / 2;
+      await preview.mouse.move(x, y);
+      await preview.mouse.down();
+      await preview.mouse.move(x - 205, y, { steps: 8 });
+      await preview.mouse.up();
+      const stationary = await position(9674);
+
+      const saved = await preview.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+      await preview.reload();
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(data => loadJsonData(data), saved);
+      assert.equal(await taskbar.getByRole('button').count(), 3);
+      assert.equal(await taskbar.getByRole('button', { name: /, minimized$/ }).count(), 2);
+      await projects.press('Enter');
+      await inView(9670);
+      const restored = await Promise.all([9670, 9671, 9672, 9673].map(position));
+      assert.notDeepEqual(restored[0], before[0]);
+      assert.deepEqual(await position(9674), stationary);
+      assert.deepEqual(restored.map(([x, y]) => [x - restored[0][0], y - restored[0][1]]),
+        before.map(([x, y]) => [x - before[0][0], y - before[0][1]]));
+      assert.equal(await preview.locator('#content .title').getByText('Details', { exact: true }).isVisible(), false);
+      assert.equal(await preview.evaluate(() => {
+        const boxes = mainCanvasMapBounds();
+        const a = boxes.get(nodes.find(node => node.id === 9670));
+        const b = boxes.get(nodes.find(node => node.id === 9674));
+        return a.maxX <= b.minX || b.maxX <= a.minX || a.maxY <= b.minY || b.maxY <= a.minY;
+      }), true);
+      await cloud.waitFor();
+      await archive.click();
+      await inView(9675);
+      assert.equal(await taskbar.getByRole('button', { name: /, open$/ }).count(), 3);
+      assert.equal(await archive.getAttribute('aria-current'), 'true');
+
+      await preview.evaluate(() => loadJsonData({ schemaVersion: 9, nodes: [{ id: 9690, titleHtml: 'Single map' }] }));
+      assert.equal(await taskbar.isVisible(), false);
+      await preview.evaluate(() => createFloatingAt({ x: 480, y: 180, root: nodes[0] }, 'canvas'));
+      assert.equal(await taskbar.getByRole('button', { name: /, open$/ }).count(), 2);
+      await preview.evaluate(() => doUndo());
+      assert.equal(await taskbar.isVisible(), false);
+      await minimize(9690);
+      await taskbar.getByRole('button', { name: 'Single map, minimized' }).click();
+      await inView(9690);
+      assert.equal(await taskbar.isVisible(), false);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Matrix Entry Form creates a styled card in the chosen column and survives saving', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 750 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => loadJsonData({ schemaVersion: 2, name: 'Sprint', nodes: [
+        { id: 8610, titleHtml: 'Sprint', branchLayout: 'matrix' },
+        { id: 8611, parentId: 8610, titleHtml: 'Inbox' },
+        { id: 8612, parentId: 8610, titleHtml: 'Ready to test',
+          pillColors: { background: '#f3ede2', text: '#573620' } }
+      ] }));
+      await preview.evaluate(() => showNodeMenu(nodes[0], nodes[0].el.querySelector('.titlebar')));
+      await preview.getByRole('button', { name: 'Entry Form', exact: true }).click();
+      const dialog = preview.getByRole('dialog', { name: 'Entry Form' });
+      const column = dialog.getByRole('combobox', { name: 'Column' });
+      assert.deepEqual(await column.locator('option').allTextContents(), ['Inbox', 'Ready to test']);
+      await column.selectOption({ label: 'Ready to test' });
+      await dialog.getByRole('textbox', { name: 'Card title' }).fill('Inspect <cover>');
+      await dialog.getByRole('textbox', { name: 'Body' }).fill('Check the hinges.\nMeasure <2 mm.');
+      await dialog.getByRole('button', { name: 'Create card', exact: true }).click();
+      const cardState = () => preview.evaluate(() => {
+        const card = nodes.find(node => noteText(node.titleHtml) === 'Inspect <cover>');
+        if (!card) return null;
+        const font = node => getComputedStyle(node.el.querySelector('.title'));
+        return {
+          parent: card.parent.id, body: card.bodyHtml,
+          styles: [pillColorFor(card, 'background'), pillColorFor(card, 'text')],
+          shapes: [pillShapeFor(card.parent), pillShapeFor(card)],
+          headingStyles: [Number(font(card.parent).fontWeight) >= 700,
+            parseFloat(font(card.parent).fontSize) > parseFloat(font(card).fontSize)],
+          connectors: edgesSvg.querySelectorAll('path[data-src][data-tgt]').length
+        };
+      });
+      const expected = { parent: 8612, body: '<p>Check the hinges.</p><p>Measure &lt;2 mm.</p>',
+        styles: ['#f3ede2', '#573620'], shapes: ['underline', 'rectangle'], headingStyles: [true, true], connectors: 0 };
+      assert.deepEqual(await cardState(), expected);
+      await preview.evaluate(() => doUndo());
+      assert.equal(await cardState(), null);
+      await preview.evaluate(() => doRedo());
+      assert.deepEqual(await cardState(), expected);
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.deepEqual(await cardState(), expected);
     } finally {
       await preview.close();
     }
@@ -3404,7 +4596,7 @@ async function run() {
       await assertAttached();
 
       await preview.evaluate(() => panToNodeInstant(nodes.find(node => node.name === 'total')));
-      const fold = preview.locator('.node:has(> .titlebar > .formula-value[data-formula="=SUM($expenses:1)"]) > .fold');
+      const fold = preview.locator('.node:has(> .titlebar > .formula-value[data-formula="=SUM($root.$expenses:1)"]) > .fold');
       await fold.tap();
       assert.equal(await preview.evaluate(() => nodes.find(node => node.name === 'total').children[0].el.isConnected), false);
       await fold.tap();
@@ -3554,17 +4746,1241 @@ async function run() {
   // === Formulas ===
   test('formula SUM evaluates', async () => {
     const r = await page.evaluate(() => {
-      nodes[0].name = 'base';
-      nodes[0].titleHtml = '10';
       const f = createNode('=SUM($base, 5)', 400, 200, nodes[0]);
+      createNode('10', 600, 200, f).name = 'base';
       evaluateFormulas();
       return f.el.querySelector('.title').textContent;
     });
     if (r !== '15') throw new Error('expected 15, got ' + r);
   });
+  test('formula scope resolves local, qualified, and explicit canvas variables', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1250, height: 900 } });
+    try {
+      await preview.goto(MAP_URL);
+      const results = await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 4, name: 'Scope', nodes: [
+          { id: 9600, titleHtml: 'First map', name: 'root', bodyHtml: '<p>Scopes</p>', rolledUp: false, bodyW: 400, bodyH: 170 },
+          { id: 9601, parentId: 9600, titleHtml: '=MUL($value, 2)', name: 'left' },
+          { id: 9602, parentId: 9601, titleHtml: '3', name: 'value' },
+          { id: 9603, parentId: 9600, titleHtml: 'Right', name: 'right', folded: true },
+          { id: 9604, parentId: 9603, titleHtml: 'Nested', name: 'nested' },
+          { id: 9605, parentId: 9604, titleHtml: '7', name: 'value' },
+          { id: 9606, parentId: 9600, titleHtml: '=SUM($root.$left.$value,$root.$right..$value)' },
+          { id: 9610, titleHtml: 'Second map', name: '@remote' },
+          { id: 9611, parentId: 9610, titleHtml: '12', name: '@shared' },
+          { id: 9612, parentId: 9610, titleHtml: '99', name: 'value' }
+        ] });
+        const [root, branch] = nodes;
+        const read = (expr, owner = root) => evalFormula(expr, namedFormulaNodes(nodes), owner);
+        let explanation;
+        const conflict = evalFormula('$value', namedFormulaNodes(nodes), root, message => { explanation = message; });
+        const qualified = nodes.find(node => node.id === 9606)._formulaValue;
+        const copy = copyDroppedBranch(branch);
+        attachDroppedNode(copy, { parent: root, side: 'right', x: 300, y: 240, insertAt: root.children.length });
+        copy.children[0].titleHtml = '9';
+        layoutAffectedBranches([copy]);
+        const global = read('$@shared', branch);
+        const qualifiedGlobal = read('$@remote.$@shared', branch);
+        nodes.find(node => node.id === 9612).name = '@shared';
+        const globalConflict = read('$@shared', branch);
+        nodes.find(node => node.id === 9612).name = 'value';
+        return {
+          local: read('$value', branch), privateCopy: [branch._formulaValue, copy._formulaValue],
+          noSibling: read('$right', branch), explicitRoot: read('$root..$nested.$value', branch),
+          direct: read('$right.$value'), recursive: read('$right..$value'), qualified,
+          conflict, explanation, global, qualifiedGlobal, globalConflict,
+          noImplicitGlobal: read('$shared', branch)
+        };
+      });
+      assert.deepEqual({ ...results, explanation: undefined }, {
+        local: 3, privateCopy: ['6', '18'], noSibling: '#REF!', explicitRoot: 7,
+        direct: '#REF!', recursive: 7, qualified: '10', conflict: '#AMBIG!', explanation: undefined,
+        global: 12, qualifiedGlobal: 12, globalConflict: '#AMBIG!', noImplicitGlobal: '#REF!'
+      });
+      assert.match(results.explanation, /Rename a variable or qualify it/);
+      await preview.evaluate(() => {
+        const root = nodes[0];
+        selectAndPan(root);
+        openTiptapEditor(root, 'body');
+      });
+      await preview.keyboard.press('End');
+      await preview.keyboard.type(' =$right.');
+      const popup = preview.locator('.formula-autocomplete');
+      await popup.getByRole('option', { name: '$nested', exact: true }).waitFor();
+      assert.equal(await popup.getByRole('option', { name: '$value', exact: true }).count(), 0);
+      await preview.keyboard.type('.');
+      await popup.getByRole('option', { name: '$value', exact: true }).click();
+      assert.equal(await preview.locator('.ProseMirror .formula-editing').textContent(), '=$right..$value');
+      await preview.locator('#tbDone').click();
+      await preview.evaluate(() => showNodeSettings(nodes[0]));
+      await preview.getByRole('tab', { name: 'Data', exact: true }).click();
+      const input = preview.getByRole('textbox', { name: 'Variable name' });
+      await input.fill('@canvas');
+      assert.equal(await input.evaluate(field => field.validity.valid), false);
+      await input.fill('root');
+      assert.match(await preview.locator('#nsVariableHelp').textContent(), /canvas-wide variable/);
+    } finally {
+      await preview.close();
+    }
+  });
+  test('the demo 3D branch preserves the imported example and resolves its variables', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1200, height: 850 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const result = await preview.evaluate(() => {
+        const demo = nodes[0];
+        const branch = demo.children.find(node => node.text === '3D');
+        const model = branch?.children.find(node => node.bodyType === 'model3d');
+        const height = nodes.find(node => node.name === 'tile_h');
+        const data = model.children.find(node => node.name === 'tile_data');
+        const record = model.canvasModels[0];
+        const evaluate = expr => evalFormula(expr, namedFormulaNodes(nodes), model);
+        return { root: demo.name, title: model.text, tools: record.model.solids.map(item => item.kind),
+          tile: height._formulaValue, wireframe: record.wireframe, hiddenLines: record.hideHiddenLines,
+          inputs: data.children.map(node => noteText(node.titleHtml)),
+          variables: ['tile_w', 'tile_c', 'tile_h', 'NW', 'NC', 'NH'].map(name => evaluate('$' + name)) };
+      });
+      assert.deepEqual(result, { root: 'root', title: '3D Model', tools: ['extrusion', 'linear'],
+        tile: '3', wireframe: true, hiddenLines: true, inputs: ['H', 'W', 'C', '#H', '#W', '#C', 'Tile dimensions'],
+        variables: [4, 4, 3, 2, 2, 2] });
+      await preview.evaluate(() => {
+        const branch = nodes[0].children.find(node => node.text === '3D');
+        branch.el.querySelector(':scope > .fold').click();
+        const model = branch.children.find(node => node.bodyType === 'model3d');
+        model.setRolled(false, { animate: false });
+        selectAndPan(model);
+      });
+      const modelImage = preview.locator('.node.selected .model-node-view img');
+      await modelImage.waitFor();
+      const source = await modelImage.getAttribute('src');
+      const copiedValues = await preview.evaluate(() => {
+        const root = nodes[0];
+        const branch = root.children.find(node => node.text === '3D');
+        const original = branch.children.find(node => node.bodyType === 'model3d');
+        const copy = copyDroppedBranch(branch);
+        attachDroppedNode(copy, { parent: root, side: 'right', x: 900, y: 600, insertAt: root.children.length });
+        const copiedModel = copy.children.find(node => node.bodyType === 'model3d');
+        collectSubtree(copy).find(node => node.name === 'W').titleHtml = '10';
+        layoutHierarchical(root);
+        const named = namedFormulaNodes(nodes);
+        return [evalFormula('$tile_w', named, original), evalFormula('$tile_w', named, copiedModel)];
+      });
+      assert.deepEqual(copiedValues, [4, 5]);
+      assert.equal(await modelImage.getAttribute('src'), source);
+      await preview.evaluate(() => {
+        const original = nodes[0].children.find(node => node.text === '3D');
+        collectSubtree(original).find(node => node.name === 'W').titleHtml = '10';
+        layoutHierarchical(nodes[0]);
+      });
+      await preview.waitForFunction(src => document.querySelector('.node.selected .model-node-view img')?.src !== src, source);
+    } finally {
+      await preview.close();
+    }
+  });
+  test('formula pills update after editing a referenced title and through undo and redo', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [
+          { id: 8500, titleHtml: 'Formula map', name: 'root' },
+          { id: 8501, parentId: 8500, titleHtml: '10', name: 'amount' },
+          { id: 8502, parentId: 8500, titleHtml: 'Subtotal', name: 'subtotal' },
+          { id: 8503, parentId: 8500, titleHtml: '=MUL($root.$subtotal,2)' }
+        ] });
+      });
+      const edit = async (id, value) => {
+        await preview.evaluate(id => {
+          const node = nodes.find(item => item.id === id);
+          select(node);
+          panToNodeInstant(node);
+          openTiptapEditor(node, 'title');
+          tiptapEditor.commands.focus();
+        }, id);
+        await preview.keyboard.press('Control+a');
+        await preview.keyboard.type(value);
+        await preview.getByRole('button', { name: 'Done', exact: true }).click();
+      };
+      const pills = () => preview.evaluate(() => [8502, 8503].map(id =>
+        nodes.find(node => node.id === id).el.querySelector(':scope > .titlebar > .title').textContent.trim()));
+      await edit(8502, '=SUM($root.$amount,5) ');
+      assert.match(await preview.evaluate(() => nodes.find(node => node.id === 8502).titleHtml), /data-formula="=SUM\(\$root\.\$amount,5\)"/);
+      assert.equal((await pills())[0], '15');
+      await edit(8501, '1000');
+      assert.deepEqual(await pills(), ['1005', '2010']);
+      await preview.evaluate(() => doUndo());
+      assert.deepEqual(await pills(), ['15', '30']);
+      await preview.evaluate(() => doRedo());
+      assert.deepEqual(await pills(), ['1005', '2010']);
+      await edit(8502, '7');
+      assert.deepEqual(await pills(), ['7', '14']);
+      await preview.evaluate(() => doUndo());
+      assert.deepEqual(await pills(), ['1005', '2010']);
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.deepEqual(await pills(), ['1005', '2010']);
+      await edit(8501, '0xF');
+      assert.deepEqual(await pills(), ['0x14', '0x28']);
+    } finally {
+      await preview.close();
+    }
+  });
+  test('formula pills detect circular references and recover when a source changes', async () => {
+    const results = await page.evaluate(() => {
+      const named = {
+        total: { titleHtml: '=SUM($adjusted,5)' },
+        adjusted: { titleHtml: '=$total' },
+        fallback: { titleHtml: '=IF(0,$fallback,7)' }
+      };
+      const values = [evalFormula('$total', named), evalFormula('$adjusted', named), evalFormula('$fallback', named)];
+      named.adjusted.titleHtml = '<span class="formula-value" data-formula="=SUM(0x5,0b101)">=cached</span>';
+      values.push(evalFormula('$total', named));
+      return values;
+    });
+    assert.deepEqual(results, ['#CYCLE!', '#CYCLE!', 7, '0xF']);
+  });
   test('formula IF evaluates', async () => {
     const r = await page.evaluate(() => evalFormula('IF(1>0, "yes", "no")', {}));
     if (r !== 'yes') throw new Error('expected yes, got ' + r);
+  });
+  test('formula LET returns its value and defines a scoped variable across a JMM round trip', async () => {
+    const preview = await browser.newPage({ offline: true, viewport: { width: 1100, height: 800 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const initial = await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, nodes: [
+          { id: 9700, name: 'root', titleHtml: '=SUM($root.$left.$width,$root.$right.$width,$@shared,$tableWidth)' },
+          { id: 9701, parentId: 9700, name: 'left', titleHtml: '=LET($width, MUL($raw, 2))' },
+          { id: 9702, parentId: 9701, name: 'raw', titleHtml: '4' },
+          { id: 9703, parentId: 9700, name: 'right', titleHtml: '=LET($width, 5)' },
+          { id: 9704, parentId: 9700, titleHtml: '=IF(false, LET($unused, 3), 0)' },
+          { id: 9705, titleHtml: '=LET($@shared, 0xA)' },
+          { id: 9706, parentId: 9700, titleHtml: 'Table',
+            bodyHtml: '<table><tr><td data-formula="=LET($tableWidth, ADD(2, 3))">5</td></tr></table>' }
+        ] });
+        const [root, left] = nodes;
+        const scope = namedFormulaNodes(nodes);
+        const read = (expr, owner = root) => evalFormula(expr, scope, owner);
+        const standalone = createFormulaEvaluator({});
+        return {
+          pill: root._formulaValue, width: left._formulaValue, own: read('$width', left),
+          qualified: read('$root.$left.$width'), ambiguous: read('$width'),
+          inactive: read('$unused'), cycle: read('LET($self, $self + 1)'),
+          invalid: read('LET($left.$width, 7)'), base: read('$@shared'),
+          options: formulaCompletionNames(scope, root, '$left.'),
+          nested: standalone.expression('SUM(LET($x, 2), LET($x, $x + 1), $x)'),
+          assigned: standalone.expression('$x')
+        };
+      });
+      assert.deepEqual(initial, { pill: '0x1C', width: '8', own: 8, qualified: 8, ambiguous: '#AMBIG!',
+        inactive: '#REF!', cycle: '#CYCLE!', invalid: '#ERR', base: '0xA',
+        options: ['raw', 'width'], nested: 8, assigned: 3 });
+      await preview.evaluate(() => {
+        nodes[2].titleHtml = '9';
+        renderMapLayout(true, true);
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+      });
+      const saved = await preview.evaluate(() => {
+        const [root, left] = nodes;
+        const right = nodes.find(node => node.name === 'right');
+        const read = (expr, owner) => evalFormula(expr, namedFormulaNodes(nodes), owner);
+        return [root._formulaValue, read('$width', left), read('$width', right), read('$tableWidth', root)];
+      });
+      assert.deepEqual(saved, ['0x26', 18, 5, 5]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('formula LET resolves forward references and qualified names, and rejects cycles', async () => {
+    const preview = await browser.newPage({ offline: true, viewport: { width: 1100, height: 800 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const cases = [
+        ['SUM(LET($my,5),$my)', 10],
+        ['SUM(LET($my = 5), $my)', 10],
+        ['SUM($my,LET($my,5))', 10],
+        ['SUM($a, LET($a, $b + 1), LET($b, 2))', 8],
+        ['SUM($x, IF(false, LET($x, 1), LET($x, 5)))', 10],
+        ['IF(false, LET($unused, 5), $unused)', '#REF!'],
+        ['SUM($unused, false && LET($unused, 5))', '#REF!'],
+        ['LET($self, $self + 1)', '#CYCLE!'],
+        ['SUM($left, LET($left, $right), LET($right, $left))', '#CYCLE!'],
+        ['IF($choice, LET($choice, 5), 0)', '#CYCLE!'],
+        ['IF(false, LET($self, $self), 0)', 0]
+      ];
+      const values = await preview.evaluate(expressions => expressions.map(expr => evalFormula(expr, {})),
+        cases.map(([expr]) => expr));
+      assert.deepEqual(values, cases.map(([, value]) => value));
+
+      const scoped = await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, name: 'LET scopes', nodes: [
+          { id: 9710, titleHtml: 'LET scopes', name: 'main', bodyHtml: '<p>Example</p>', rolledUp: false, bodyW: 400, bodyH: 185 },
+          { id: 9711, parentId: 9710, name: 'var', titleHtml: '= SUM($var.$var,LET($var,5))' },
+          { id: 9712, parentId: 9710, name: 'draw', titleHtml: 'Draw' },
+          { id: 9713, parentId: 9712, titleHtml: 'Inside draw' },
+          { id: 9714, parentId: 9713, titleHtml: '=LET($var, 7)' }
+        ] });
+        const [root, formula] = nodes;
+        const named = namedFormulaNodes(nodes);
+        const read = expr => evalFormula(expr, named, root);
+        return {
+          pill: formula._formulaValue,
+          direct: read('$var.$var'), descendant: read('$draw..$var'),
+          tooShallow: read('$draw.$var'), ambiguous: read('$var'),
+          directCompletion: formulaCompletionNames(named, root, '$var.'),
+          descendantCompletion: formulaCompletionNames(named, root, '$draw..'),
+          quotedCompletion: formulaCompletionNames(named, root, '', '=CONCAT("LET($fake,9)", $fa').includes('fake'),
+          forwardCompletion: formulaCompletionNames(named, root, '', '=SUM($m').includes('my')
+        };
+      });
+      assert.deepEqual(scoped, { pill: '10', direct: 5, descendant: 7, tooShallow: '#REF!', ambiguous: '#AMBIG!',
+        directCompletion: ['var'], descendantCompletion: ['var'], quotedCompletion: false, forwardCompletion: false });
+
+      await preview.evaluate(() => {
+        selectAndPan(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      await preview.keyboard.press('End');
+      await preview.keyboard.type(' =SUM(LET($my,5),$m');
+      const suggestion = preview.getByRole('option', { name: '$my', exact: true });
+      await suggestion.click();
+      await preview.keyboard.type(') ');
+      const result = preview.locator('.ProseMirror .formula-value');
+      assert.equal(await result.textContent(), '10');
+      assert.equal(await result.getAttribute('data-formula'), '=SUM(LET($my,5),$my)');
+      await preview.locator('#tbDone').click();
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('formula error highlights committed tokens and explains them on hover', async () => {
+    const preview = await browser.newPage({ offline: true, viewport: { width: 1100, height: 800 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const problems = await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 10, nodes: [
+          { id: 2010, name: 'root', titleHtml: 'Formulas', bodyHtml: '<p>Example</p>', rolledUp: false, bodyW: 450, bodyH: 200 },
+          { id: 2011, parentId: 2010, name: 'number', titleHtml: '5' }
+        ] });
+        const owner = nodes[0];
+        const expressions = ['SUM($root.$missing,', 'SOM(5,', 'SUM(1;2)', 'DIV(5,0)', 'FORMAT("{:.2q}",5)', 'IF(false,$missing,5)'];
+        return expressions.map(expr => {
+          const error = createFormulaEvaluator(namedFormulaNodes(nodes)).diagnose(expr, owner);
+          return error ? [error.code, expr.slice(error.range.start, error.range.end)] : null;
+        });
+      });
+      assert.deepEqual(problems, [['#REF!', '$missing'], ['#ERR', 'SOM'], ['#ERR', ';'], ['#NUM', '0'], ['#ERR', '"{:.2q}"'], null]);
+      await preview.evaluate(() => {
+        selectAndPan(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      await preview.keyboard.press('End');
+      await preview.keyboard.type(' =SUM($miss');
+      const highlighted = () => preview.evaluate(() =>
+        [...(CSS.highlights.get('mindnote-formula-error') || [])].map(range => range.toString()));
+      assert.deepEqual(await highlighted(), []);
+      await preview.keyboard.type(', 1');
+      assert.deepEqual(await highlighted(), ['$miss']);
+      const token = await preview.evaluate(() => {
+        const [range] = CSS.highlights.get('mindnote-formula-error');
+        const rect = range.getBoundingClientRect();
+        return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+      });
+      await preview.mouse.move(token.x, token.y);
+      const tooltip = preview.locator('.formula-error-tip');
+      await tooltip.waitFor({ state: 'visible' });
+      assert.match(await tooltip.textContent(), /Check the spelling/);
+      await preview.evaluate(() => {
+        const [range] = CSS.highlights.get('mindnote-formula-error');
+        const selected = window.getSelection();
+        selected.removeAllRanges();
+        selected.addRange(range.cloneRange());
+      });
+      await preview.keyboard.type('$number');
+      assert.deepEqual(await highlighted(), []);
+      await preview.keyboard.press('End');
+      await preview.keyboard.type(') ');
+      assert.equal(await preview.locator('.ProseMirror .formula-value').textContent(), '6');
+      await preview.locator('#tbDone').click();
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('named table parameters drive 3D slicing and keep cell shortcuts and names through JMM', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 900, height: 880 }, hasTouch: true });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 10, name: 'Table parameters', nodes: [
+          { id: 2020, titleHtml: 'Project', name: 'project' },
+          { id: 2021, parentId: 2020, titleHtml: 'Parameters', bodyW: 475, bodyH: 260, rolledUp: false,
+            bodyHtml: '<table><thead><tr><th>Name</th><th>Value</th><th>Position</th></tr></thead><tbody>' +
+              '<tr><td>H</td><td>12</td><td data-formula="=$_row*10+$_column">23</td></tr>' +
+              '<tr><td>Number H</td><td>3</td><td></td></tr><tr><td>Gap</td><td>2</td><td></td></tr></tbody></table>' },
+          { id: 2022, parentId: 2020, titleHtml: 'Tiles', bodyType: 'model3d', bodyW: 300, bodyH: 240, rolledUp: false,
+            canvasModels: [{ id: 1, model: { solids: [{ id: 1, name: 'Tensor', kind: 'box', position: [0,0,0],
+              rotation: [0,0,0], scale: [1,1,1], size: [12,8,6] }] } }] },
+          { id: 2023, parentId: 2020, name: 'tile_2', titleHtml: '4' }
+        ] });
+        selectAndPan(nodes[1]);
+        openTiptapEditor(nodes[1], 'body');
+      });
+      const selectCell = (row, column) => page.evaluate(([row, column]) => {
+        focusTableContent(tiptapEditor, tiptapEditor.view.dom.querySelector('table').rows[row].cells[column]);
+      }, [row, column]);
+      const properties = async (name, row, column) => {
+        await selectCell(row, column);
+        await page.getByRole('button', { name: 'Table cell actions' }).click();
+        await page.getByRole('menuitem', { name, exact: true }).click();
+        return page.getByRole('dialog', { name, exact: true });
+      };
+      let dialog = await properties('Table properties', 1, 0);
+      const name = dialog.getByRole('textbox', { name: 'Variable name' });
+      for (const invalid of ['_params', '$params']) {
+        await name.fill(invalid);
+        assert.equal(await name.evaluate(field => field.validity.valid), false);
+      }
+      await name.fill('params');
+      await dialog.getByRole('button', { name: 'Apply' }).click();
+      dialog = await properties('Row properties', 1, 0);
+      await dialog.getByRole('textbox', { name: 'Variable name' }).fill('height');
+      await dialog.getByRole('button', { name: 'Apply' }).click();
+      dialog = await properties('Column properties', 1, 1);
+      await dialog.getByRole('textbox', { name: 'Variable name' }).fill('amount');
+      await dialog.getByRole('button', { name: 'Background color' }).click();
+      await page.getByRole('dialog', { name: 'Choose color' }).locator('[data-color="#e3f2fd"]').click();
+      await dialog.getByRole('button', { name: 'Apply' }).click();
+
+      await selectCell(1, 0);
+      await page.keyboard.press('Shift+ArrowDown');
+      const focused = () => page.evaluate(() => {
+        const cell = editorTableCell();
+        return [cell.parentElement.rowIndex, cell.cellIndex];
+      });
+      assert.deepEqual(await focused(), [2, 0]);
+      assert.equal(await page.locator('.ProseMirror table tr').nth(2).getAttribute('data-table-row'), 'height');
+      assert.equal(await page.locator('.ProseMirror table tr').nth(2).locator('td').nth(2).textContent(), '33');
+      await page.keyboard.press('End');
+      await page.keyboard.press('ArrowRight');
+      assert.deepEqual(await focused(), [2, 1]);
+      await page.keyboard.press('ArrowDown');
+      assert.deepEqual(await focused(), [3, 1]);
+      await selectCell(3, 2);
+      await page.keyboard.press('Tab');
+      assert.deepEqual(await focused(), [4, 0]);
+      assert.equal(await page.locator('.ProseMirror table tr').count(), 5);
+      await page.locator('#tbDone').click();
+
+      const read = () => page.evaluate(() => {
+        const owner = nodes.find(node => node.id === 2022);
+        const expressions = [
+          '$project..$params.GETVALUE($height,$amount)',
+          '$project..$params.GETROW("height")',
+          '$project..$params.GETCOLUMN($amount)',
+          'REF(CONCAT("project.$tile_",2))',
+          '$_row'
+        ];
+        return expressions.map(expr => evalFormula(expr, namedFormulaNodes(nodes), owner));
+      });
+      assert.deepEqual(await read(), [12, ['H', 12, 33], ['Value', 3, 12, 2, ''], 4, '#REF!']);
+      assert.deepEqual(await page.evaluate(() => inlineFormulaMatches('Height =$project..$params.GETVALUE($height,$amount) mm')
+        .map(match => match.formula)), ['=$project..$params.GETVALUE($height,$amount)']);
+
+      await page.evaluate(() => selectAndPan(nodes.find(node => node.id === 2022)));
+      const open = () => page.locator('.node.selected .model-node-view').getByRole('button', { name: '3D modeling', exact: true }).click();
+      await open();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const sheet = editor.locator('.modeling-sheet');
+      const tool = label => editor.getByRole('button', { name: label, exact: true });
+      await tool('Slicer').click();
+      await sheet.getByLabel('Slice mode').selectOption('interval');
+      const interval = '=DIV($project..$params.GETVALUE($height,$amount),$project..$params.GETVALUE($Number_H,$amount))';
+      const gap = '=$project..$params.GETVALUE($Gap,$amount)';
+      await sheet.getByLabel('X interval', { exact: true }).fill('=$project..$params.GETVALUE($height,$am');
+      await editor.getByRole('option', { name: '$amount', exact: true }).waitFor();
+      await sheet.getByLabel('X interval', { exact: true }).fill(interval);
+      await sheet.getByLabel('X gap', { exact: true }).fill('=DIV(1,0)');
+      assert.equal(await editor.locator('.formula-input-mirror .formula-problem-text').textContent(), '0');
+      await sheet.getByLabel('X gap', { exact: true }).fill(gap);
+      await tool('Slice solid').click();
+      await editor.getByText('Solid sliced.', { exact: true }).waitFor();
+      await tool('Done').click();
+      const slices = () => page.evaluate(() => nodes.find(node => node.id === 2022).canvasModels[0].model.solids.at(-1).slice);
+      assert.equal((await slices()).intervals[0], 4);
+      assert.equal((await slices()).gaps[0], 2);
+      await page.evaluate(() => {
+        const params = nodes.find(node => node.id === 2021);
+        const template = document.createElement('template');
+        template.innerHTML = params.bodyHtml;
+        const table = template.content.querySelector('table');
+        table.rows[3].cells[1].textContent = '3';
+        params.bodyHtml = template.innerHTML;
+        renderMapLayout(true, true);
+        const saved = JSON.parse(MindMap.prepareJmmSave().content);
+        if (saved.schemaVersion !== 11) throw new Error('Expected the named-table JMM schema');
+        loadJsonData(saved);
+        selectAndPan(nodes.find(node => node.id === 2022));
+      });
+      assert.deepEqual(await read(), [12, ['H', 12, 33], ['Value', 3, 12, 3, ''], 4, '#REF!']);
+      await open();
+      await tool('Slicer').click();
+      assert.equal(await sheet.getByLabel('X interval', { exact: true }).inputValue(), interval);
+      await tool('Apply changes').click();
+      assert.equal((await slices()).gaps[0], 3);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('formula list functions compose with nested lists, ranges, and item scope', async () => {
+    const cases = [
+      ['LIST(1,2,3)', [1, 2, 3]], ['LIST(LIST(1,2),LIST(3))', [[1, 2], [3]]],
+      ['LIST(RANGE(1,6,2))', [1, 3, 5]], ['LIST(RANGE(6,0,-2))', [6, 4, 2]],
+      ['LIST(RANGE(4,1))', []],
+      ['LIST(RANGE(1,4,0))', '#NUM'], ['LIST(RANGE(10001))', '#NUM'],
+      ['HEAD(RANGE(6),2)', [0, 1]], ['TAIL(LIST(0,1,2,3),2)', [2, 3]],
+      ['TAIL(LIST(0,1,2,3),-1)', [3]], ['REVERSE(LIST(1,2,3))', [3, 2, 1]],
+      ['SUBRANGE(RANGE(8),1,7,2)', [1, 3, 5]], ['SUBRANGE(RANGE(4),null,null,-1)', [3, 2, 1, 0]],
+      ['FLATTEN(LIST(1,LIST(2,LIST(3)),LIST()))', [1, 2, 3]],
+      ['SORT(LIST(12,3,1,3))', [1, 3, 3, 12]], ['SORT(LIST("a","C","b"),true)', ['b', 'a', 'C']],
+      ['UNIQUE(LIST(LIST(1),LIST(1),"1",1,1))', [[1], '1', 1]],
+      ['COLLECT(RANGE(1,5),SQR($_))', [1, 4, 9, 16]],
+      ['COLLECT(RANGE(3))', [0, 1, 2]],
+      ['FILTER(RANGE(6),MOD($_,2)==0)', [0, 2, 4]],
+      ['COLLECT(LIST(2,3),SUM(FILTER(RANGE($_),$_>0),$_))', [3, 6]],
+      ['COLLECT(LIST(2,3),SUM(LET($item,$_+1),$item))', [6, 8]],
+      ['SUM(LET($item,10),COLLECT(LIST(2,3),SUM(LET($item,$_+1),$item)),$item)', 34],
+      ['SUM(LIST(0x5,0b101))', '0xA'], ['$_', '#REF!'],
+      ['LEFT("MindNote",4)', 'Mind'], ['RIGHT("MindNote",4)', 'Note']
+    ];
+    const actual = await page.evaluate(cases => {
+      const named = namedFormulaNodes(nodes);
+      return cases.map(([expr]) => evalFormula(expr, named, nodes[0]));
+    }, cases);
+    for (let i = 0; i < cases.length; i++) assert.deepEqual(actual[i], cases[i][1], cases[i][0]);
+    assert.deepEqual(await page.evaluate(() => {
+      const value = evalFormula('RANGE(1000000000)', namedFormulaNodes(nodes), nodes[0]);
+      return [value.length, formulaDisplayText(value), formulaItemScopeAtCaret('FILTER(LIST(1,2),MOD($_,')];
+    }), [1000000000, 'RANGE(0, 1000000000, 1)', true]);
+  });
+
+  test('relative table references shift cells and bands and preserve fixed targets through JMM', async () => {
+    const preview = await browser.newPage({ offline: true });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 11, name: 'Table offsets', nodes: [
+          { id: 2020, titleHtml: 'Project', name: 'project' },
+          { id: 2021, parentId: 2020, titleHtml: 'Parameters', bodyW: 475, bodyH: 260, rolledUp: false,
+            bodyHtml: '<table data-table-variable="params"><thead><tr><th>key</th><th>from</th><th>gap</th><th>value</th></tr></thead><tbody>' +
+              '<tr data-table-row="first"><td>first</td><td data-formula="=RIGHT($_,2)"></td><td>0</td><td>12</td></tr>' +
+              '<tr data-table-row="next"><td>next</td><td data-formula="=$params.RIGHT($_,2)"></td><td>1</td><td>24</td></tr>' +
+              '<tr data-table-row="last"><td>last</td><td data-formula="=RIGHT(UP($_),2)"></td><td data-formula="=SUM(HEAD($params.UP($params.ROW($last)),2))"></td><td data-formula="=DOWN(UP($_))"></td></tr>' +
+              '</tbody></table>' }
+        ] });
+      });
+      const external = () => preview.evaluate(() => [
+        '$params.RIGHT($first,$from,2)', 'SUM(HEAD($params.UP($params.ROW($next)),2))',
+        'HEAD($params.LEFT($params.COLUMN($value)),3)', 'REVERSE($params.GETROW($first))',
+        '$params.GETVALUE($last,$value)', '$params.RIGHT($first,$value)'
+      ].map(expr => evalFormula(expr, namedFormulaNodes(nodes), nodes[0])));
+      assert.deepEqual(await external(), [12, 12, ['gap', 0, 1], [12, 0, 12, 'first'], '#CYCLE!', '#REF!']);
+      await preview.evaluate(() => {
+        selectAndPan(nodes[1]);
+        openTiptapEditor(nodes[1], 'body');
+      });
+      const cell = (row, column) => preview.locator('.ProseMirror tr').nth(row).locator('td, th').nth(column);
+      const state = async (row, column) => [await cell(row,column).getAttribute('data-formula'), await cell(row,column).textContent()];
+      const change = (action, row, column) => preview.evaluate(([action, row, column]) => {
+        const table = tiptapEditor.view.dom.querySelector('table');
+        changeTableStructure(action, table.rows[row].cells[column]);
+      }, [action, row, column]);
+      assert.deepEqual(await state(1, 1), ['=RIGHT($_,2)', '12']);
+      assert.deepEqual(await state(2, 1), ['=$params.RIGHT($_,2)', '24']);
+      assert.deepEqual(await state(3, 1), ['=RIGHT(UP($_),2)', '24']);
+      assert.deepEqual(await state(3, 2), ['=SUM(HEAD($params.UP($params.ROW($last)),2))', '24']);
+      await change('insertColumnBefore', 1, 2);
+      assert.deepEqual(await state(1, 1), ['=RIGHT($_, 3)', '12']);
+      assert.deepEqual(await state(2, 1), ['=$params.RIGHT($_, 3)', '24']);
+      await change('insertRowBefore', 3, 1);
+      assert.deepEqual(await state(4, 1), ['=RIGHT(UP($_, 2), 3)', '24']);
+      assert.deepEqual(await state(4, 3), ['=SUM(HEAD($params.UP($params.ROW($last), 2),2))', '24']);
+      await change('deleteColumn', 1, 2);
+      assert.deepEqual(await state(1, 1), ['=RIGHT($_, 2)', '12']);
+      await change('deleteColumn', 1, 3);
+      assert.deepEqual(await state(1, 1), ['=#REF!', '#REF!']);
+      await preview.evaluate(() => {
+        closeTiptapEditor();
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        selectAndPan(nodes[1]);
+        openTiptapEditor(nodes[1], 'body');
+      });
+      assert.deepEqual(await state(1, 1), ['=#REF!', '#REF!']);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Boolean and arithmetic operators follow precedence and short-circuit conditions', async () => {
+    const cases = [
+      ['GT(3,2)', true], ['GE(2,2)', true], ['LT(3,2)', false], ['LE(2,2)', true],
+      ['EQ(5,0x5)', true], ['NE(5,0x5)', false], ['NOT(FALSE)', true],
+      ['AND(3>2,NOT(2>3))', true], ['OR(false,LE(1,2))', true],
+      ['XOR(true,true,false)', false], ['XOR(true,true,true)', true],
+      ['1<2 ^ 3>=4 & !false | false', true], ['true ^ true & false', true],
+      ['false & $unknown', false], ['true | $unknown', true],
+      ['AND(false,$unknown)', false], ['OR(true,$unknown)', true],
+      ['IF(2<3 & 4>=4,7,$unknown)', 7],
+      ['SUM(LET($chosen,5),IF(true | $unknown,$chosen,0))', 10],
+      ['IF(LET($a,0)&LET($a,1),2,$a)', 0],
+      ['FILTER(RANGE(1,8),$_>2 & $_<6 ^ $_==7)', [3, 4, 5, 7]],
+      ['3+4*2-4/2', 9], ['(3+4)*2', 14], ['2**3**2', 512],
+      ['17//5', 3], ['-17//5', -3], ['17//-5', -3], ['-17%5', -2],
+      ['0xA//0b10', '0x5'], ['5//0', '#NUM'],
+      ['|-3 + 1|', 2], ['|2-|-3||', 1], ['|-5| | false', true],
+      ['ABS(NEG(0x5))', '0x5'], ['NEG(ABS(-5))', -5], ['GT(3)', '#ERR']
+    ];
+    const results = await page.evaluate(cases => cases.map(([expr]) => evalFormula(expr, namedFormulaNodes(nodes), nodes[0])), cases);
+    cases.forEach(([expr, value], i) => assert.deepEqual(results[i], value, expr));
+    assert.deepEqual(await page.evaluate(() => inlineFormulaMatches('Limit =|-7| and flag =2>1 & true.')
+      .map(match => match.formula)), ['=|-7|', '=2>1 & true']);
+    const archived = await page.evaluate(() => {
+      const prior = JSON.parse(MindMap.prepareJmmSave().content);
+      try {
+        loadJsonData({ appVersion: '1.0.114', schemaVersion: 12, nodes: [
+          { id: 12345, titleHtml: '=2+3^2', bodyHtml: '<p>=CONCAT("x^y", 2^3)</p><table><tr><td data-formula="=3^2">9</td></tr></table>' }
+        ] });
+        const imported = [pillFormulaSource(nodes[0]), nodes[0].bodyHtml];
+        nodes[0].titleHtml = '=true ^ false';
+        const saved = JSON.parse(MindMap.prepareJmmSave().content);
+        loadJsonData(saved);
+        return { imported, schema: saved.schemaVersion,
+          value: evalFormula(pillFormulaSource(nodes[0]).slice(1), namedFormulaNodes(nodes), nodes[0]) };
+      } finally {
+        loadJsonData(prior);
+      }
+    });
+    assert.equal(archived.imported[0], '=2+3**2');
+    assert.match(archived.imported[1], /"x\^y", 2\*\*3/);
+    assert.match(archived.imported[1], /data-formula="=3\*\*2"/);
+    assert.equal(archived.schema, 13);
+    assert.equal(archived.value, true);
+  });
+
+  test('Demo reports filter named columns and JOIN rows into live rendered tables', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1060, height: 800 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const filtered = 'FILTER($parts,$parts.GETVALUE($_row,$Cost)>=100,{keepHeader:true})';
+      const joined = 'JOIN($parts,$suppliers,"Supplier_ID","ID",{type:"left",order_by:"left.Cost",descending:true,keepHeader:true})';
+      const values = await preview.evaluate(([filtered, joined]) => {
+        const owner = nodes.find(node => node.name === 'reports');
+        const context = namedFormulaNodes(nodes);
+        return [
+          filtered, joined,
+          'FILTER($parts,$parts.GETVALUE($_row,$Cost)>500,{keepHeader:true})',
+          'FILTER($parts,IF($_row==1,$unknown_counterpart,$_row==2),{keepHeader:true})',
+          'COLLECT($parts,$_row)',
+          'JOIN(LIST(LIST("ID","V"),LIST(1,"a"),LIST(1,"b"),LIST(2,"c")),LIST(LIST("ID","W"),LIST(1,10),LIST(1,11),LIST(3,12)),"ID","ID",{leftHeader:true,rightHeader:true,type:"full",order_by:"right.W",keepHeader:true})',
+          'JOIN($parts,$suppliers,"Supplier_ID","ID",{order_by:"Missing"})',
+          'FILTER($parts, true, {keepHeader: "yes"})'
+        ].map(expr => evalFormula(expr, context, owner));
+      }, [filtered, joined]);
+      assert.deepEqual(values, [
+        [['Part', 'Supplier ID', 'Cost'], ['Bracket', 'S2', 125], ['Spacer', 'S3', 180]],
+        [['Part', 'Supplier ID', 'Cost', 'ID', 'Name'], ['Spacer', 'S3', 180, '', ''],
+          ['Bracket', 'S2', 125, 'S2', 'Beacon'], ['Bolt', 'S1', 40, 'S1', 'Atlas']],
+        [['Part', 'Supplier ID', 'Cost']],
+        [['Part', 'Supplier ID', 'Cost'], ['Bolt', 'S1', 40]], [1, 2, 3, 4],
+        [['ID', 'V', 'ID', 'W'], [1, 'a', 1, 10], [1, 'b', 1, 10], [1, 'a', 1, 11],
+          [1, 'b', 1, 11], ['', '', 3, 12], [2, 'c', '', '']],
+        '#REF!', '#ERR'
+      ]);
+      const show = () => preview.evaluate(() => {
+        const report = nodes.find(node => node.name === 'reports');
+        report.setRolled(false, { animate: false });
+        selectAndPan(report);
+        renderMapLayout(true, true);
+      });
+      const output = preview.locator('.node.selected > .body > .body-content .formula-table-result');
+      const rows = index => output.nth(index).locator('.formula-table-row').evaluateAll(items =>
+        items.map(row => [...row.children].map(cell => cell.textContent)));
+      await show();
+      const [header, spacer, bracket, bolt] = values[1].map(row => row.map(String));
+      const cedar = ['', '', '', 'S4', 'Cedar'];
+      const checkJoins = async (matched, left) => {
+        assert.equal(await output.count(), 5);
+        assert.deepEqual(await Promise.all([1, 2, 3, 4].map(rows)), [
+          [header, ...matched], [header, ...left],
+          [header, ...matched, cedar], [header, ...left, cedar]
+        ]);
+      };
+      const storedRows = expression => preview.evaluate(expression => {
+        const report = nodes.find(node => node.name === 'reports');
+        return evalFormula(expression, namedFormulaNodes(nodes), report);
+      }, expression);
+      assert.deepEqual(await rows(0), values[0].map(row => row.map(String)));
+      await checkJoins([bracket, bolt], [spacer, bracket, bolt]);
+      const full = [header, spacer, bracket, bolt, cedar];
+      assert.deepEqual((await storedRows('$my_data')).map(row => row.map(String)), full);
+      assert.deepEqual((await storedRows('TABLE($my_data,{headerRow:true})')).rows.map(row => row.map(String)), full);
+
+      await preview.evaluate(() => {
+        const parts = nodes.find(node => node.text === 'Parts');
+        parts.bodyHtml = parts.bodyHtml.replace('>40<', '>200<');
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+      });
+      await show();
+      assert.deepEqual(await rows(0), [['Part', 'Supplier ID', 'Cost'], ['Bolt', 'S1', '200'],
+        ['Bracket', 'S2', '125'], ['Spacer', 'S3', '180']]);
+      const updatedBolt = ['Bolt', 'S1', '200', 'S1', 'Atlas'];
+      await checkJoins([updatedBolt, bracket], [updatedBolt, spacer, bracket]);
+      assert.deepEqual((await storedRows('$my_data')).map(row => row.map(String)),
+        [header, updatedBolt, spacer, bracket, cedar]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('a saved JOIN can be queried by column name from another note', async () => {
+    const preview = await browser.newPage();
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const values = await preview.evaluate(() => {
+        const owner = nodes.find(node => node.text === 'Query a saved join');
+        const saved = '$root.$reports.$my_data';
+        const filtered = 'FILTER(' + saved + ',' + saved + '.GETVALUE($_row,$Cost)>=100,{keepHeader:true})';
+        const context = namedFormulaNodes(nodes);
+        return [
+          saved + '.GETVALUE("Bracket","right.Name")',
+          saved + '.GETROW($Bolt)',
+          saved + '.GETCOLUMN($Cost)',
+          filtered,
+          'JOIN(' + filtered + ',$root.$reports.$suppliers,"right.ID","ID",{keepHeader:true})',
+          'JOIN(FILTER($root.$reports.$parts,$_row>2),$root.$reports.$suppliers,"Supplier_ID","ID")',
+          'LET($matched=JOIN($root.$reports.$suppliers,$root.$reports.$suppliers,"ID","ID"))',
+          'IF(LET($matched=JOIN($root.$reports.$suppliers,$root.$reports.$suppliers,"ID","ID")), $matched.GETVALUE(2,"right.ID"), false)',
+          'IF(LET($matched=JOIN($root.$reports.$suppliers,$root.$reports.$suppliers,"ID","ID")), $matched.GETVALUE(2,"ID"), false)',
+          'IF(LET($matched=' + filtered + '), $matched.GETVALUE("Bracket",$Cost), false)'
+        ].map(expr => evalFormula(expr, context, owner));
+      });
+      assert.deepEqual(values, [
+        'Beacon', ['Bolt', 'S1', 40, 'S1', 'Atlas'], ['Cost', 180, 125, 40, ''],
+        [['Part', 'Supplier ID', 'Cost', 'ID', 'Name'], ['Spacer', 'S3', 180, '', ''], ['Bracket', 'S2', 125, 'S2', 'Beacon']],
+        [['Part', 'Supplier ID', 'Cost', 'ID', 'Name', 'ID', 'Name'], ['Bracket', 'S2', 125, 'S2', 'Beacon', 'S2', 'Beacon']],
+        [['Bracket', 'S2', 125, 'S2', 'Beacon']],
+        [['S1', 'Atlas', 'S1', 'Atlas'], ['S2', 'Beacon', 'S2', 'Beacon'], ['S4', 'Cedar', 'S4', 'Cedar']],
+        'S2', '#AMBIG!', 125
+      ]);
+      assert.deepEqual(await preview.evaluate(() => {
+        const owner = nodes.find(node => node.text === 'Query a saved join');
+        const named = () => namedFormulaNodes(nodes);
+        const saved = '$root.$reports.$my_data';
+        return {
+          methods: formulaTableSuggestions(named, owner, '=' + saved + '.GET').names,
+          columns: formulaTableSuggestions(named, owner, '=' + saved + '.GETVALUE("Bracket",$').names,
+          row: formulaIsNamedTable(saved, named(), owner),
+          oldExample: nodes.some(node => node.text === 'Notes' || /Multi-page body/.test(node.bodyHtml || ''))
+        };
+      }), {
+        methods: ['GETROW', 'GETCOLUMN', 'GETVALUE'],
+        columns: ['Part', 'Supplier_ID', 'Cost', 'ID', 'Name'], row: true, oldExample: false
+      });
+      const showReport = () => preview.evaluate(() => {
+        const section = nodes.find(node => node.name === 'reports');
+        if (section.folded) section.el.querySelector('.fold').click();
+        const report = nodes.find(node => node.text === 'Query a saved join');
+        report.setRolled(false, { animate: false });
+        selectAndPan(report);
+        renderMapLayout(true, true);
+      });
+      await showReport();
+      const report = preview.locator('.node.selected > .body > .body-content');
+      await report.getByText('Beacon', { exact: true }).first().waitFor();
+      const regionRows = () => report.locator('.formula-table-result').last().locator('.formula-table-row')
+        .evaluateAll(rows => rows.map(row => [...row.children].map(cell => cell.textContent)));
+      const regionHeader = ['Part', 'Supplier ID', 'Cost', 'ID', 'Name', 'Supplier Code', 'Region'];
+      assert.deepEqual(await regionRows(), [regionHeader, ['Bracket', 'S2', '125', 'S2', 'Beacon', 'S2', 'South']]);
+      const sources = () => preview.evaluate(() => [
+        nodes.find(node => node.text === 'Supplier regions').bodyHtml,
+        nodes.find(node => node.text === 'Query a saved join').bodyHtml
+      ]);
+      const originalSources = await sources();
+      const picker = preview.getByRole('combobox', { name: 'selected region', exact: true });
+      const options = () => picker.locator('option').allTextContents();
+      assert.deepEqual(await options(), ['North', 'South', 'West']);
+      assert.equal(await picker.locator('option:checked').textContent(), 'South');
+      await picker.selectOption({ label: 'North' });
+      assert.deepEqual(await regionRows(), [regionHeader, ['Bolt', 'S1', '40', 'S1', 'Atlas', 'S1', 'North']]);
+      assert.deepEqual(await sources(), originalSources);
+      await preview.evaluate(() => {
+        const supplier = nodes.find(node => node.text === 'Suppliers');
+        supplier.bodyHtml = supplier.bodyHtml.replace('>Beacon<', '>Summit<');
+        const regions = nodes.find(node => node.text === 'Supplier regions');
+        regions.bodyHtml = regions.bodyHtml.replace('>West<', '>East<').replace('</tbody>', '<tr><td>S7</td><td>North</td></tr></tbody>');
+        layoutHierarchical(nodes[0]);
+      });
+      assert.deepEqual(await options(), ['North', 'South', 'East']);
+      assert.equal(await picker.locator('option:checked').textContent(), 'North');
+      assert.equal(await report.locator('span[data-formula]').first().textContent(), 'Summit');
+      assert.match(await report.locator('.formula-table-result').first().textContent(), /Summit/);
+      assert.deepEqual(await regionRows(), [regionHeader, ['Bolt', 'S1', '40', 'S1', 'Atlas', 'S1', 'North']]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('node properties create, update, and remove dropdown options', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 780 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => loadJsonData({ schemaVersion: 2, name: 'Pill choices', nodes: [
+        { id: 8000, titleHtml: 'Project', name: 'root' },
+        { id: 8001, parentId: 8000, titleHtml: 'Open' },
+        { id: 8002, parentId: 8000, titleHtml: 'Status options',
+          bodyHtml: '<table data-table-variable="status_options"><tr><th>Status</th></tr><tr><td>In progress</td></tr><tr><td>Done</td></tr></table>' }
+      ] }));
+      const properties = preview.getByRole('dialog', { name: 'Node properties' });
+      const options = properties.getByRole('textbox', { name: 'Dropdown options' });
+      const apply = properties.getByRole('button', { name: 'Apply', exact: true });
+      const open = async () => {
+        await preview.evaluate(() => showNodeSettings(nodes.find(node => node.id === 8001)));
+        await properties.getByRole('tab', { name: 'Data' }).click();
+      };
+      const picker = preview.getByRole('combobox', { name: 'status', exact: true });
+      const choices = () => picker.locator('option').allTextContents();
+      await open();
+      await properties.getByRole('textbox', { name: 'Variable name' }).fill('status');
+      await options.fill('=42');
+      await apply.click();
+      assert.match(await properties.locator('#nsChoicesStatus').textContent(), /list of text choices/);
+      await options.fill('=LI');
+      await properties.getByRole('option', { name: 'LIST', exact: true }).waitFor();
+      await options.press('Enter');
+      assert.equal(await options.inputValue(), '=LIST(');
+      await options.fill('=LIST("Open","In progress","Done")');
+      await apply.click();
+      assert.deepEqual(await choices(), ['Open', 'In progress', 'Done']);
+      await picker.selectOption('In progress');
+      assert.equal(await preview.evaluate(() => evalFormula('$status', namedFormulaNodes(nodes), nodes[0])), 'In progress');
+
+      await open();
+      const source = '=TAIL($root.$status_options.GETCOLUMN($Status))';
+      assert.equal(await options.inputValue(), '=LIST("Open","In progress","Done")');
+      await options.fill(source);
+      await apply.click();
+      assert.deepEqual(await choices(), ['In progress', 'Done']);
+      assert.equal(await picker.inputValue(), 'In progress');
+      await picker.selectOption('Done');
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.equal(await picker.inputValue(), 'Done');
+
+      await open();
+      assert.equal(await options.inputValue(), source);
+      await options.fill('');
+      await apply.click();
+      await picker.waitFor({ state: 'detached' });
+      assert.equal(await preview.evaluate(() => nodes.find(node => node.id === 8001).el.querySelector('.title').textContent), 'Done');
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('CHOICE uses list literals and preserves independent pill and table selections through JMM', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const show = () => preview.evaluate(() => {
+        const section = nodes.find(node => node.name === 'reports');
+        if (section.folded) section.el.querySelector('.fold').click();
+        const note = nodes.find(node => node.text === 'Choose a region in a table');
+        note.setRolled(false, { animate: false });
+        selectAndPan(note);
+      });
+      await show();
+      const pill = preview.getByRole('combobox', { name: 'selected region', exact: true });
+      const table = preview.locator('.node.selected .body-content table[data-table-variable="region_choices"]');
+      const cell = table.getByRole('combobox');
+      const value = control => control.locator('option:checked').textContent();
+      const dispatch = table.locator('tr').last().locator('td').last();
+      assert.deepEqual(await cell.locator('option').allTextContents(), ['North', 'South', 'West']);
+      assert.equal(await value(cell), 'South');
+      assert.equal(await dispatch.textContent(), 'Local');
+      await cell.selectOption({ label: 'West' });
+      await pill.selectOption({ label: 'North' });
+      assert.equal(await dispatch.textContent(), 'Standard');
+
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      await show();
+      assert.equal(await value(cell), 'West');
+      assert.equal(await value(pill), 'North');
+      assert.equal(await dispatch.textContent(), 'Standard');
+      await preview.evaluate(() => {
+        const note = nodes.find(node => node.text === 'Choose a region in a table');
+        openTiptapEditor(note, 'body');
+        focusTableContent(tiptapEditor, tiptapEditor.view.dom.querySelector('table').rows[1].cells[1]);
+      });
+      assert.equal(await table.locator('.formula-editing').textContent(), '=CHOICE(["North","South","West"],"South")');
+      await preview.evaluate(() => {
+        const editor = tiptapEditor;
+        focusTableContent(editor, editor.view.dom.querySelector('table').rows[1].cells[0]);
+      });
+      assert.equal(await value(cell), 'West');
+      await cell.selectOption({ label: 'South' });
+      assert.equal(await dispatch.textContent(), 'Local');
+      await preview.getByRole('button', { name: 'Done', exact: true }).click();
+      assert.equal(await value(cell), 'South');
+
+      const lists = await preview.evaluate(() => {
+        const evaluate = expression => evalFormula(expression, namedFormulaNodes(nodes), nodes[0]);
+        return [
+          evaluate('["North","South","West"]'),
+          evaluate('[[1,2],[3,[4,5]]]'),
+          evaluate('FLATTEN([[1,2],[3,[4,5]]])'),
+          evaluate('TABLE([["Part","Cost"],["Bolt",40]],{headerRow:true})').rows,
+          evaluate('CHOOSE([1,2,3],2)+4'),
+          evaluate('CHOICE(["North","South"],"West")').value,
+          evaluate('CHOICE([["nested"]])')
+        ];
+      });
+      assert.deepEqual(lists, [
+        ['North', 'South', 'West'], [[1, 2], [3, [4, 5]]], [1, 2, 3, 4, 5],
+        [['Part', 'Cost'], ['Bolt', 40]], 6, 'North', '#ERR'
+      ]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('MULTIPLE_CHOICE saves table selections as a list, including an empty selection', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 820 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const show = () => preview.evaluate(() => {
+        const branch = nodes.find(node => node.name === 'reports');
+        if (branch.folded) branch.el.querySelector('.fold').click();
+        const note = nodes.find(node => node.text === 'Choose a region in a table');
+        note.setRolled(false, { animate: false });
+        selectAndPan(note);
+      });
+      const result = () => preview.evaluate(() => {
+        const owner = nodes.find(node => node.text === 'Choose a region in a table');
+        return evalFormula('$region_choices.GETVALUE(2,$Notify)', namedFormulaNodes(nodes), owner);
+      });
+      await show();
+      const picker = preview.getByRole('button', { name: 'Choose options', exact: true });
+      const options = preview.getByRole('dialog', { name: 'Choose options', exact: true });
+      assert.deepEqual(await result(), ['Email']);
+      await picker.click();
+      await options.getByRole('checkbox', { name: 'Chat', exact: true }).check();
+      await options.getByRole('button', { name: 'Cancel', exact: true }).click();
+      assert.deepEqual(await result(), ['Email']);
+      await picker.click();
+      await options.getByRole('checkbox', { name: 'Chat', exact: true }).check();
+      await options.getByRole('checkbox', { name: 'Review', exact: true }).check();
+      await options.getByRole('button', { name: 'Apply', exact: true }).click();
+      assert.deepEqual(await result(), ['Email', 'Chat', 'Review']);
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      await show();
+      assert.deepEqual(await result(), ['Email', 'Chat', 'Review']);
+      await picker.click();
+      for (const label of ['Email', 'Chat', 'Review']) await options.getByRole('checkbox', { name: label, exact: true }).uncheck();
+      await options.getByRole('button', { name: 'Apply', exact: true }).click();
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      await show();
+      assert.deepEqual(await result(), []);
+      const typed = await preview.evaluate(() => evalFormula('MULTIPLE_CHOICE([true,1,2],[1,true])', namedFormulaNodes(nodes), nodes[0]).value);
+      assert.deepEqual(typed, [true, 1]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('CHILDREN queries map order, scoped fields, nested nodes, and model metadata', async () => {
+    const preview = await browser.newPage();
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const values = await preview.evaluate(() => {
+        const owner = nodes.find(node => node.name === 'tree_queries');
+        owner.folded = true;
+        const model = nodes.find(node => node.bodyType === 'model3d');
+        model.parent.name = 'sample_3d';
+        const context = namedFormulaNodes(nodes);
+        return [
+          'COLLECT(CHILDREN(),[GETVALUE($_,"title"),GETVALUE($_,"$owner"),GETVALUE($_,"body")])',
+          'COLLECT(FILTER($root.$reports.$tree_queries.CHILDREN(),!GETVALUE($_,"checked")),GETVALUE($_,"title"))',
+          'COLLECT(CHILDREN(),COLLECT(CHILDREN($_),GETVALUE($_,"value")))',
+          'COLLECT(CHILDREN($root.$sample_3d),GETVALUE($_,"body_type"))',
+          'FLATTEN(COLLECT(CHILDREN($root.$sample_3d),GETVALUE($_,"models")))',
+          'COLLECT(CHILDREN(),COLLECT(CHILDREN($_),CHILDREN($_)))',
+          'GETVALUE($root.$reports.$tree_queries,"missing")',
+          'CHILDREN(8)'
+        ].map(expr => evalFormula(expr, context, owner));
+      });
+      assert.deepEqual(values.slice(0, 4), [
+        [['Calibrate sensors', 'Avery', 'Record the baseline.'], ['Check enclosure', 'Robin', 'Review the STL fit.']],
+        ['Check enclosure'], [['Avery'], ['Robin']], ['model3d', 'richtext']
+      ]);
+      assert.ok(values[4].some(record => record.feature_count > 0 && Number.isInteger(record.id)));
+      assert.deepEqual(values.slice(5), [[[[]], [[]]], '#REF!', '#REF!']);
+      await preview.evaluate(() => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        const reports = nodes.find(node => node.name === 'reports');
+        if (reports.folded) reports.el.querySelector('.fold').click();
+        const tree = nodes.find(node => node.name === 'tree_queries');
+        tree.setRolled(false, { animate: false });
+        selectAndPan(tree);
+        renderMapLayout(true, true);
+      });
+      const tree = preview.locator('.node.selected > .body > .body-content');
+      assert.deepEqual(await tree.locator('.formula-table-row').evaluateAll(rows =>
+        rows.map(row => [...row.children].map(cell => cell.textContent))), values[0]);
+      assert.equal(await tree.locator('span[data-formula]').last().textContent(), '["Check enclosure"]');
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('formula suggestions show useful guides for JOIN, FILTER, and every supported function', async () => {
+    const preview = await browser.newPage({ viewport: { width: 900, height: 780 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      assert.deepEqual(await preview.evaluate(() => {
+        const names = [...Object.keys(formulaFunctions()), ...Object.keys(formulaListArity), ...Object.keys(formulaDateFunctions),
+          ...Object.keys(formulaTableMethods),
+          'JOIN', 'TABLE', 'LET', 'REF', 'CHOICE', 'MULTIPLE_CHOICE', 'CHILDREN', 'GETVALUE'];
+        return names.filter(name => !formulaGuides[name]?.[0] || !formulaGuides[name]?.[1] || !formulaGuides[name]?.[2]);
+      }), []);
+      await preview.evaluate(() => {
+        const report = nodes.find(node => node.name === 'reports');
+        report.setRolled(false, { animate: false });
+        report.bodyHtml = '<p>Example </p>';
+        selectAndPan(report);
+        openTiptapEditor(report, 'body');
+      });
+      const editor = preview.locator('.ProseMirror[contenteditable="true"]');
+      const help = preview.locator('.formula-format-help');
+      await editor.press('End');
+      await preview.keyboard.type('=JO');
+      await preview.getByRole('option', { name: 'JOIN', exact: true }).waitFor();
+      assert.match(await help.textContent(), /order_by/);
+      await preview.keyboard.press('Enter');
+      const joinGuide = await help.textContent();
+      assert.match(joinGuide, /leftKey, rightKey/);
+      assert.match(joinGuide, /inner \(default\) keeps matching rows only/);
+      assert.match(joinGuide, /left keeps all left rows/);
+      assert.match(joinGuide, /right keeps all right rows/);
+      assert.match(joinGuide, /full keeps all rows from both sides/);
+      await editor.locator('.formula-editing').evaluate(span => {
+        span.textContent = '=TABLE(FILTER($parts, $';
+        window.getSelection().collapse(span.firstChild, span.textContent.length);
+        tiptapEditor._updateTypingFormula();
+      });
+      await preview.getByRole('option', { name: '$_row', exact: true }).waitFor();
+      assert.match(await help.textContent(), /keepHeader/);
+      await preview.getByRole('option', { name: '$_row', exact: true }).hover();
+      assert.match(await help.textContent(), /original one-based row/);
+      await editor.locator('.formula-editing').evaluate(span => {
+        span.textContent = '=TABLE(FILTER($parts, TRUE, {keepHeader:true}), {';
+        window.getSelection().collapse(span.firstChild, span.textContent.length);
+        tiptapEditor._updateTypingFormula();
+      });
+      assert.match(await help.textContent(), /headerColor/);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('TABLE presents a list of lists and supports read-only and editable nested tables', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1000, height: 800 } });
+    preview.setDefaultTimeout(10000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 11, appVersion: '1.0.115', nodes: [
+          { id: 811, titleHtml: 'Output', bodyW: 460, bodyH: 355, rolledUp: false,
+            bodyHtml: '<p>Rendered =TABLE($params,{headerRow:true,headerColumn:true,color:"#eff7ff",headerColor:"#dbe7fb",widths:LIST(90,105)})</p>'
+              + '<table><tr><td data-formula=\'=TABLE(LIST(LIST("Card",TABLE(LIST(LIST(1,2))))))\'></td><td>Editable</td></tr></table>' },
+          { id: 812, parentId: 811, titleHtml: 'Data', bodyHtml:
+            '<table data-table-variable="params"><thead><tr><th>Item</th><th>Value</th></tr></thead><tbody>'
+            + '<tr><td>Alpha</td><td data-formula="=2*3">6</td></tr><tr><td>Beta</td><td>7</td></tr></tbody></table>' }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      assert.deepEqual(await preview.evaluate(() => {
+        const named = namedFormulaNodes(nodes);
+        return ['$params', 'HEAD($params,2)', '$params.GETVALUE($Beta,$Value)'].map(expr => evalFormula(expr, named, nodes[0]));
+      }), [[['Item', 'Value'], ['Alpha', 6], ['Beta', 7]], [['Item', 'Value'], ['Alpha', 6]], 7]);
+      const output = preview.locator('.node.selected > .body > .body-content');
+      const inline = output.locator('p > :is(.formula-span, .formula-value) > .formula-table-result').first();
+      await inline.waitFor();
+      assert.equal(await inline.getByRole('columnheader', { name: 'Item' }).count(), 1);
+      assert.equal(await inline.getByRole('rowheader', { name: 'Alpha' }).count(), 1);
+      assert.equal(await inline.getByRole('cell', { name: '6' }).count(), 1);
+      assert.equal(await inline.getAttribute('contenteditable'), 'false');
+      assert.equal(await inline.evaluate(el => el.style.backgroundColor), 'rgb(239, 247, 255)');
+      assert.equal(await inline.getByRole('columnheader', { name: 'Value' }).evaluate(el => el.style.width), '105px');
+      assert.equal(await output.locator('.formula-table-result .formula-table-result').textContent(), '12');
+
+      await preview.evaluate(() => {
+        openTiptapEditor(nodes[0], 'body');
+        const cell = tiptapEditor.view.dom.querySelector('table').rows[0].cells[1];
+        focusTableContent(tiptapEditor, cell);
+        insertEditorTable({ rows: 2, columns: 2 });
+      });
+      const editableNested = preview.locator('.ProseMirror table td > table').first();
+      await editableNested.waitFor();
+      await editableNested.locator('td').first().evaluate(cell => focusTableContent(tiptapEditor, cell));
+      await preview.keyboard.insertText('Nested data');
+      await preview.evaluate(() => {
+        closeTiptapEditor();
+        const saved = JSON.parse(MindMap.prepareJmmSave().content);
+        loadJsonData(saved);
+        selectAndPan(nodes[0]);
+      });
+      assert.equal(await output.locator('table td > table td').first().textContent(), 'Nested data');
+      assert.equal(await inline.getByRole('cell', { name: '6' }).count(), 1);
+      await preview.evaluate(() => {
+        nodes[1].bodyHtml = nodes[1].bodyHtml.replace('=2*3', '=2*5');
+        renderMapLayout(true, true);
+      });
+      assert.equal(await inline.getByRole('cell', { name: '10' }).count(), 1);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('popup menus scroll by wheel and mouse drag below a reduced visual viewport', async () => {
+    const preview = await browser.newPage({ viewport: { width: 550, height: 680 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 11, nodes: [
+          { id: 813, titleHtml: 'Menu space', bodyW: 385, bodyH: 185, rolledUp: false,
+            bodyHtml: '<table><tr><td>Alpha</td><td>Beta</td></tr></table>' }
+        ] });
+        selectAndPan(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      await preview.locator('.ProseMirror td').first().click();
+      await preview.getByRole('button', { name: 'Table cell actions' }).click();
+      const menu = preview.getByRole('menu', { name: 'Table cell actions' });
+      await preview.evaluate(() => {
+        Object.defineProperty(visualViewport, 'height', { configurable: true, value: 270 });
+        visualViewport.dispatchEvent(new Event('resize'));
+      });
+      const bounds = await menu.boundingBox();
+      assert.ok(bounds.y >= 40 && bounds.y + bounds.height <= 270);
+      const scroll = () => menu.evaluate(el => el.scrollTop);
+      await menu.hover({ position: { x: 50, y: 60 } });
+      await preview.mouse.wheel(0, 120);
+      await preview.waitForFunction(() => document.getElementById('tableCellMenu').scrollTop > 0);
+      const moved = await scroll();
+      assert.ok(moved > 0);
+      await preview.mouse.move(bounds.x + 55, bounds.y + 95);
+      await preview.mouse.down();
+      await preview.mouse.move(bounds.x + 55, bounds.y + 25, { steps: 6 });
+      await preview.mouse.up();
+      assert.ok(await scroll() > moved, 'drag should scroll without selecting a menu item');
+      assert.equal(await preview.locator('.ProseMirror td').count(), 2);
+      await preview.evaluate(() => {
+        closeTiptapEditor();
+        const node = nodes[0];
+        selectAndPan(node);
+        const anchor = node.el.querySelector('.dots');
+        showNodeMenu(node, anchor);
+        Object.defineProperty(visualViewport, 'height', { configurable: true, value: 155 });
+        visualViewport.dispatchEvent(new Event('resize'));
+      });
+      const nodeMenu = preview.locator('#menu');
+      assert.ok(await nodeMenu.evaluate(el => el.scrollHeight > el.clientHeight && el.getBoundingClientRect().bottom <= 155));
+      await nodeMenu.hover({ position: { x: 45, y: 45 } });
+      await preview.mouse.wheel(0, 80);
+      await preview.waitForFunction(() => document.getElementById('menu').scrollTop > 0);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('formula arithmetic functions evaluate and compose', async () => {
+    const cases = [
+      ['DIV(17, 5)', 3.4], ['MOD(17, 5)', 2], ['DIV(-17, 5)', -3.4], ['MOD(-17, 5)', -2],
+      ['DIV(17, -5)', -3.4], ['MOD(17, -5)', 2], ['DIV(5.5, 2)', 2.75], ['MOD(5.5, 2)', 1.5],
+      ['DIV(17, 0)', '#NUM'], ['MOD(17, 0)', '#NUM'], ['SQR(-3.5)', 12.25],
+      ['INT(DIV(17, 5))', 3], ['INT(DIV(-17, 5))', -3], ['INT(0)', 0],
+      ['ROUND(2.5)', 3], ['ROUND(-2.5)', -3], ['ROUND(DIV(2, 3), 2)', .67], ['ROUND(2.54, 1) + 1', 3.5],
+      ['SQRT(12.25)', 3.5], ['SQRT(-1)', '#NUM'], ['SUB(2, 3.5)', -1.5],
+      ['MUL(-1.5, 4)', -6], ['SUB(MUL(SQRT(SQR(-4)), 3), MOD(5, 3))', 10],
+      ['ADD(1, [2, [3]], "4", "ignored")', 10], ['ADD()', 0],
+      ['EXP(0)', 1], ['LN(EXP(2))', 2], ['LN(0)', '#NUM'], ['EXP(1000)', '#NUM'],
+      ['POWER(2, 3)', 8], ['POW(2, 3)', 8],
+      ['LOG(1000)', 3], ['LOG(32, 2)', 5], ['LOG(64, 4)', 3],
+      ['LOG(10, 0)', '#NUM'], ['LOG(10, 1)', '#NUM'], ['LOG(-10)', '#NUM'],
+      ['VAR(2, 4, 6)', 4], ['VAR([1, [2, 3]], "4", "")', 5 / 3],
+      ['VAR(4, 4, 4)', 0], ['VAR(4, "ignored")', '#NUM'], ['VAR()', '#NUM']
+    ];
+    const values = await page.evaluate(expressions => expressions.map(expression => evalFormula(expression, {})),
+      cases.map(([expression]) => expression));
+    assert.deepEqual(values, cases.map(([, value]) => value));
+  });
+  test('formula numeric bases parse and convert between literals and text', async () => {
+    const cases = [
+      ['5+0x5+0o5+0b101', '0x14'], ['0XAf - 0B11 + 0O10', '0xB4'], ['-0x5 * 0o2', '-0xA'],
+      ['DEC("0x1f")', 31], ['DEC(" -0b101 ")', -5], ['DEC("1e2")', 100],
+      ['HEX(255)', '0xff'], ['OCT("0xf")', '0o17'], ['BIN(0o17)', '0b1111'], ['BIN(0)', '0b0'],
+      ['BIN(-0x5)', '-0b101'], ['DEC(BIN(-5))', -5], ['HEX(OCT(BIN(255)))', '0xff'],
+      ['DEC("0b102")', '#NUM'], ['0b102', '#ERR'], ['0o128', '#ERR'], ['0x', '#ERR'],
+      ['HEX(5.5)', '#NUM'], ['0x20000000000000', '#NUM'], ['DEC("")', '#NUM'],
+      ['$offset + 2', '-0x3'], ['CONCAT("Part ", "0x5")', 'Part 0x5']
+    ];
+    const values = await page.evaluate(expressions => {
+      const named = { offset: { titleHtml: '-0x5' } };
+      return expressions.map(expression => evalFormula(expression, named));
+    }, cases.map(([expression]) => expression));
+    assert.deepEqual(values, cases.map(([, value]) => value));
+  });
+  test('formula arithmetic preserves the largest input base', async () => {
+    const cases = [
+      ['SUM(0x5, 0b101)', '0xA'], ['SUM(0o7, 0b1)', '0o10'], ['SUM(0b1, 0b11)', '0b100'],
+      ['SUM(0b1, 5)', 6], ['SUM(0o7, 0b1, 8)', 16], ['SUM(0x5, 5)', '0xA'],
+      ['MUL(SUM([0o2, 0b11]), 0b10)', '0o12'], ['SUB(0x2, 0b110)', '-0x4'],
+      ['DIV(0x5,0b10)', 2.5], ['MUL(DIV(0x5,0b10),0b10)', '0x5'],
+      ['SUM(HEX(5), BIN(5))', '0xA'], ['SUM("0x5", "-0b101")', '0x0'],
+      ['DEC(SUM(0x5, 0b101))', 10], ['BIN(SUM(0x5, 0b101))', '0b1010'],
+      ['SUM(DEC(0x5), 0o5)', 10], ['SUM($numbers:1)', '0xA'],
+      ['IF(0x0, 0x7, 0b1)', '0b1'], ['OR(0x0, 0b1)', true], ['0xA === 0b1010', true],
+      ['COUNT(0x5, 0b101)', 2], ['FORMAT("{:.2f}", 0xA)', '10.00']
+    ];
+    const values = await page.evaluate(expressions => {
+      const named = { numbers: { children: [{ titleHtml: '0x5' }, { titleHtml: '0b101' }] } };
+      return expressions.map(expression => evalFormula(expression, named));
+    }, cases.map(([expression]) => expression));
+    assert.deepEqual(values, cases.map(([, value]) => value));
+    const title = await page.evaluate(() => {
+      const note = createNode('=SUM(0x5,0b101)', 400, 260, nodes[0]);
+      evaluateFormulas();
+      return note.el.querySelector('.title').textContent;
+    });
+    assert.equal(title, '0xA');
   });
   test('formula CONCAT works', async () => {
     const r = await page.evaluate(() => evalFormula('CONCAT("a", "b")', {}));
@@ -3715,6 +6131,203 @@ async function run() {
     }
   });
 
+  test('table edge handles reorder typed rows and columns and append from the star buttons', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1060, height: 800 } });
+    preview.setDefaultTimeout(9000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 11, name: 'Table edge controls', nodes: [{
+          id: 809, titleHtml: 'Parts', bodyW: 520, bodyH: 290, rolledUp: false,
+          tableSchema: [{ name: 'Part', type: 'text' }, { name: 'Qty', type: 'number' }, { name: 'Cost', type: 'number' }],
+          tableRows: [{ Part: 'Alpha', Qty: 12, Cost: 12 }, { Part: 'Beta', Qty: 12, Cost: 21 }, { Part: 'Gamma', Qty: 2, Cost: 8 }],
+          bodyHtml: '<table data-table-variable="parts" data-table-sizing="content" style="table-layout:auto;width:max-content">'
+            + '<colgroup><col style="width:95px"><col data-table-column="qty" style="width:75px">'
+            + '<col data-table-column="cost" style="width:130px;background-color:#ffeb3b"></colgroup>'
+            + '<thead><tr><th>Part</th><th>Qty</th><th>Cost</th></tr></thead><tbody>'
+            + '<tr data-table-row="alpha"><td>Alpha</td><td data-formula="=RIGHT($_)">12</td><td>12</td></tr>'
+            + '<tr data-table-row="beta"><td>Beta</td><td data-formula="=UP($_)">12</td><td>21</td></tr>'
+            + '<tr data-table-row="gamma"><td>Gamma</td><td>2</td><td>8</td></tr></tbody></table>'
+        }] });
+        selectAndPan(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      const editor = preview.locator('.ProseMirror[contenteditable="true"]');
+      const table = editor.locator('table');
+      const edge = name => editor.getByRole('button', { name, exact: true });
+      const contents = () => table.evaluate(el => [...el.rows].map(row => [...row.cells].map(cell => cell.textContent)));
+      const state = (row, col) => table.evaluate((el, [row, col]) => {
+        const cell = el.rows[row].cells[col];
+        return [cell.dataset.formula, cell.textContent];
+      }, [row, col]);
+      const center = async locator => {
+        const box = await locator.boundingBox();
+        assert.ok(box && box.width && box.height);
+        return [box.x + box.width / 2, box.y + box.height / 2];
+      };
+      async function drag(from, to, [dx, dy]) {
+        const start = await center(edge(from));
+        const end = await center(edge(to));
+        await preview.mouse.move(...start);
+        await preview.mouse.down();
+        await preview.mouse.move(end[0] + dx, end[1] + dy, { steps: 7 });
+        await table.locator('.table-order-marker').waitFor({ state: 'visible' });
+        await preview.mouse.up();
+        await table.locator('.table-order-marker').waitFor({ state: 'detached' });
+      }
+
+      await drag('Reorder row 2', 'Reorder row 4', [0, 10]);
+      assert.deepEqual((await contents()).map(row => row[0]), ['Part', 'Beta', 'Gamma', 'Alpha']);
+      assert.deepEqual(await state(1, 1), ['=DOWN($_, 2)', '12']);
+
+      await drag('Reorder column 3', 'Reorder column 2', [-12, 0]);
+      assert.deepEqual(await contents(), [
+        ['Part', 'Cost', 'Qty'], ['Beta', '21', '12'], ['Gamma', '8', '2'], ['Alpha', '12', '12']
+      ]);
+      assert.deepEqual(await state(3, 2), ['=LEFT($_, 1)', '12']);
+      assert.deepEqual(await table.evaluate(el => [...el.querySelectorAll('col')].map(col =>
+        [col.dataset.tableColumn ?? null, col.style.width, col.style.backgroundColor])),
+      [[null, '95px', ''], ['cost', '130px', 'rgb(255, 235, 59)'], ['qty', '75px', '']]);
+
+      await edge('Add column').click();
+      assert.deepEqual((await contents())[0], ['Part', 'Cost', 'Qty', 'Column 4']);
+      await edge('Add row').click();
+      await preview.keyboard.insertText('Delta');
+      assert.deepEqual((await contents()).at(-1), ['Delta', '', '', '']);
+      assert.equal(await table.locator('col').last().getAttribute('data-table-width'), 'auto');
+
+      await preview.evaluate(() => {
+        closeTiptapEditor();
+        const saved = JSON.parse(MindMap.prepareJmmSave().content);
+        if (/table-editor-control|table-order-marker/.test(saved.nodes[0].bodyHtml)) throw new Error('Editor controls leaked into the JMM');
+        loadJsonData(saved);
+        selectAndPan(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      assert.deepEqual(await contents(), [
+        ['Part', 'Cost', 'Qty', 'Column 4'], ['Beta', '21', '12', ''], ['Gamma', '8', '2', ''],
+        ['Alpha', '12', '12', ''], ['Delta', '', '', '']
+      ]);
+      assert.deepEqual(await preview.evaluate(() => [
+        ...nodes[0].tableSchema.map(column => column.name),
+        evalFormula('$parts.GETVALUE($alpha,$cost)', namedFormulaNodes(nodes), nodes[0]),
+        evalFormula('$parts.GETVALUE($beta,$qty)', namedFormulaNodes(nodes), nodes[0])
+      ]), ['Part', 'Cost', 'Qty', 'Column 4', 12, 12]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('table edge handles reorder on a narrow touch screen and append to a ragged table', async () => {
+    const preview = await browser.newPage({ viewport: { width: 390, height: 805 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(9000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 11, nodes: [{
+          id: 810, titleHtml: 'Compact table', bodyW: 330, bodyH: 260, rolledUp: false,
+          bodyHtml: '<table style="table-layout:fixed;width:180px"><colgroup><col style="width:80px"><col style="width:100px"></colgroup>'
+            + '<thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></tbody></table>'
+        }] });
+        selectAndPan(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      const table = preview.locator('.ProseMirror table');
+      const edge = name => table.getByRole('button', { name, exact: true });
+      const contents = () => table.evaluate(el => [...el.rows].map(row => [...row.cells].map(cell => cell.textContent)));
+      const first = await edge('Reorder column 1').boundingBox();
+      const second = await edge('Reorder column 2').boundingBox();
+      const session = await preview.context().newCDPSession(preview);
+      const y = Math.round(first.y + first.height / 2);
+      const x1 = Math.round(first.x + first.width / 2), x2 = Math.round(second.x + second.width / 2 + 10);
+      await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x1, y }] });
+      for (const fraction of [.25, .5, .75, 1]) {
+        await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: Math.round(x1 + (x2 - x1) * fraction), y }] });
+      }
+      await table.locator('.table-order-marker').waitFor({ state: 'visible' });
+      await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      assert.deepEqual(await contents(), [['B', 'A'], ['b', 'a'], ['', 'c']]);
+
+      await edge('Add column').tap();
+      assert.deepEqual(await contents(), [['B', 'A', ''], ['b', 'a', ''], ['', 'c', '']]);
+      await edge('Add row').tap();
+      assert.deepEqual((await contents()).at(-1), ['', '', '']);
+      assert.deepEqual(await preview.evaluate(() => {
+        const cell = editorTableCell();
+        return [cell.parentElement.rowIndex, cell.cellIndex];
+      }), [3, 0]);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('new table columns grow to their longest text and manual widths survive a JMM reopen', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 11, name: 'Column sizing', nodes: [
+          { id: 805, titleHtml: 'Column sizing', bodyW: 700, bodyH: 250, rolledUp: false }
+        ] });
+        selectAndPan(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+        insertEditorTable({ rows: 2, columns: 2 });
+      });
+      const table = preview.locator('.ProseMirror table');
+      const cell = (row, column) => table.locator('tr').nth(row).locator('td').nth(column);
+      const width = loc => loc.evaluate(el => el.offsetWidth);
+      const type = async (target, text) => {
+        await target.evaluate(cell => focusTableContent(tiptapEditor, cell));
+        await preview.keyboard.insertText(text);
+      };
+      const initial = await width(cell(0, 0));
+      await type(cell(0, 0), 'Text that outgrows its original column');
+      const expanded = await width(cell(0, 0));
+      assert.ok(expanded > initial + 80);
+      assert.equal(await width(cell(1, 0)), expanded);
+      await type(cell(1, 0), 'The longest text in this column controls both cell widths');
+      const longest = await width(cell(1, 0));
+      assert.ok(longest > expanded);
+      assert.equal(await width(cell(0, 0)), longest);
+      const placedOnOneLine = await cell(1, 0).evaluate(td => {
+        const range = document.createRange();
+        range.selectNodeContents(td.firstChild);
+        return new Set([...range.getClientRects()].map(rect => rect.top)).size;
+      });
+      assert.equal(placedOnOneLine, 1);
+      const grip = table.locator('.col-grip').first();
+      const point = await grip.boundingBox();
+      await preview.mouse.move(point.x + point.width / 2, point.y + point.height / 2);
+      await preview.mouse.down();
+      await preview.mouse.move(point.x + point.width / 2 - 70, point.y + point.height / 2, { steps: 4 });
+      await preview.mouse.up();
+      const fixed = await width(cell(0, 0));
+      assert.ok(fixed < longest - 40);
+      await type(cell(0, 0), 'A much longer prefix that should wrap at the manually set width. ');
+      assert.equal(await width(cell(0, 0)), fixed);
+      await preview.evaluate(() => {
+        closeTiptapEditor();
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        selectAndPan(nodes[0]);
+        openTiptapEditor(nodes[0], 'body');
+      });
+      assert.equal(await width(cell(0, 0)), fixed);
+      const second = await width(cell(0, 1));
+      await type(cell(0, 1), 'This column can still grow after opening the saved map');
+      assert.ok(await width(cell(0, 1)) > second + 100);
+      assert.equal(await width(cell(0, 0)), fixed);
+      await cell(0, 1).evaluate(td => changeTableStructure('insertColumnAfter', td));
+      const inserted = await width(cell(0, 2));
+      await type(cell(0, 2), 'A newly inserted column expands while you type');
+      assert.ok(await width(cell(0, 2)) > inserted + 90);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('columns inserted before and after stay usable on narrow touch screens', async () => {
     const tablePage = await browser.newPage({ viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true });
     tablePage.setDefaultTimeout(6000);
@@ -3785,19 +6398,68 @@ async function run() {
     }
   });
 
-  test('table formula restores on edit', async () => {
-    const r = await page.evaluate(() => {
-      const n = nodes[0];
-      n.bodyHtml = '<table><tr><td data-formula="=SUM(1,2)">3</td></tr></table>';
-      n.rolled = false;
-      n.el.querySelector('.body').classList.add('open');
-      n.el.querySelector('.body-content').innerHTML = n.bodyHtml;
-      openTiptapEditor(n, 'body');
-      const t = n.el.querySelector('td')?.textContent || '';
-      closeTiptapEditor();
-      return t;
-    });
-    if (!r.includes('SUM')) throw new Error('not restored: ' + r);
+  test('table formula restores on edit and recalculates when leaving the cell', async () => {
+    const preview = await browser.newPage({ viewport: { width: 430, height: 840 }, isMobile: true, hasTouch: true });
+    preview.setDefaultTimeout(10000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [{
+          id: 927, titleHtml: 'Formula table', bodyW: 350, bodyH: 205, rolledUp: false,
+          bodyHtml: '<table><tr><td data-formula="=SUM(1,2)">3</td><td>3</td>'
+            + '<td><span class="formula-span" data-formula="=2*4">8</span></td></tr></table>'
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      const open = () => preview.evaluate(() => { openTiptapEditor(nodes[0], 'body'); });
+      const editor = preview.locator('.ProseMirror[contenteditable="true"]');
+      const cell = i => editor.locator('td').nth(i);
+      const replaceFormula = async value => {
+        await cell(0).locator('.formula-editing').evaluate(span => {
+          const range = document.createRange();
+          range.selectNodeContents(span);
+          const selection = window.getSelection();
+          selection.removeAllRanges();
+          selection.addRange(range);
+        });
+        await preview.keyboard.insertText(value);
+      };
+      const done = () => preview.getByRole('button', { name: 'Done', exact: true }).tap();
+      await open();
+      await cell(1).tap();
+      assert.equal(await cell(0).textContent(), '3');
+      await cell(0).tap();
+      assert.equal(await cell(0).textContent(), '=SUM(1,2)');
+      await replaceFormula('=SUM(MAX(1,2), 5)');
+      assert.equal(await cell(0).textContent(), '=SUM(MAX(1,2), 5)');
+      // A caret entering a different cell also switches the active formula.
+      await cell(2).evaluate(cell => window.getSelection().collapse(cell, 0));
+      await cell(2).getByText('=2*4', { exact: true }).waitFor();
+      assert.equal(await cell(0).textContent(), '7');
+      assert.equal(await cell(0).evaluate(cell => getComputedStyle(cell).fontStyle), 'italic');
+      assert.equal(await cell(1).textContent(), '3');
+      assert.equal(await cell(1).getAttribute('data-formula'), null);
+      await cell(0).tap();
+      assert.equal(await cell(2).textContent(), '8');
+      await done();
+      assert.match(await preview.evaluate(() => nodes[0].bodyHtml), /data-formula="=SUM\(MAX\(1,2\), 5\)">7/);
+      await preview.evaluate(() => {
+        loadJsonData(JSON.parse(MindMap.prepareJmmSave().content));
+        selectAndPan(nodes[0]);
+      });
+      await open();
+      await cell(0).tap();
+      assert.equal(await cell(0).textContent(), '=SUM(MAX(1,2), 5)');
+      await replaceFormula('12');
+      await cell(1).tap();
+      assert.equal(await cell(0).textContent(), '12');
+      assert.equal(await cell(0).getAttribute('data-formula'), null);
+      await done();
+      assert.equal(await preview.locator('.body-content td').first().textContent(), '12');
+    } finally {
+      await preview.close();
+    }
   });
   test('table formula evaluates', async () => {
     const r = await page.evaluate(() => {
@@ -3821,6 +6483,516 @@ async function run() {
   });
 
   // === JMM Import ===
+  test('Android Drive explains a disabled API using the project number from Google', async () => {
+    const preview = await browser.newPage();
+    try {
+      await preview.route(MAP_URL, async route => {
+        const html = (await readFile(fileURLToPath(MAP_URL), 'utf8'))
+          .replace("location.href = 'mindnote:map-library';", 'queueMicrotask(window.testLibraryRequest);')
+          .replace("location.href = interactive ? 'mindnote:drive-connect' : 'mindnote:drive-resume';",
+            'queueMicrotask(() => MindMap.finishDriveAuthorization({ authorized: true }));');
+        await route.fulfill({ body: html, contentType: 'text/html' });
+      });
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        window.testLibraryRequest = () => {
+          const request = MindMap.getNativeMapLibraryRequest();
+          MindMap.finishNativeMapLibraryRequest(request.action === 'drive-http' ? {
+            driveStatus: 403, driveError: {
+              errors: [{ reason: 'accessNotConfigured' }],
+              details: [{ reason: 'SERVICE_DISABLED', metadata: { consumer: 'projects/1234567890' } }]
+            }
+          } : { maps: [], folders: [] });
+        };
+        MindMap.enableNativeMapLibrary(null, null);
+        MindMap.enableNativeDrive();
+      });
+      await preview.locator('#tbBack').click();
+      const manager = preview.getByRole('dialog', { name: 'My maps' });
+      await manager.getByRole('button', { name: 'Google Drive', exact: true }).click();
+      await manager.getByRole('button', { name: 'Connect Google Drive', exact: true }).click();
+      await manager.getByText('Enable the Google Drive API in the MindNote Google Cloud project 1234567890, then reconnect Google Drive.', { exact: true }).waitFor();
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Android Drive resumes after starting offline and recovers an expired session', async () => {
+    const preview = await browser.newPage();
+    try {
+      await preview.route(MAP_URL, async route => {
+        const html = (await readFile(fileURLToPath(MAP_URL), 'utf8'))
+          .replace("location.href = 'mindnote:map-library';", 'queueMicrotask(window.testLibraryRequest);')
+          .replace("location.href = interactive ? 'mindnote:drive-connect' : 'mindnote:drive-resume';",
+            'queueMicrotask(window.testAuthorizeDrive);');
+        await route.fulfill({ body: html, contentType: 'text/html' });
+      });
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+        localStorage.setItem('mindnote-drive-connected', 'yes');
+        window.testDriveAuthorizations = 0;
+        window.testAuthorizeDrive = () => {
+          window.testDriveAuthorizations++;
+          MindMap.finishDriveAuthorization({ authorized: true });
+        };
+        window.testLibraryRequest = () => {
+          const request = MindMap.getNativeMapLibraryRequest();
+          if (request.action !== 'drive-http') {
+            MindMap.finishNativeMapLibraryRequest({ maps: [], folders: [] });
+          } else if (window.testExpiredDrive) {
+            window.testExpiredDrive = false;
+            MindMap.finishNativeMapLibraryRequest({ driveStatus: 401 });
+          } else if (request.path.startsWith('/drive/v3/about')) {
+            MindMap.finishNativeMapLibraryRequest({ data: { user: { permissionId: 'resumed-user' } } });
+          } else {
+            const files = request.path.includes('mindNoteStore') ? [{ id: 'saved-drive-folder' }] : [];
+            MindMap.finishNativeMapLibraryRequest({ data: { files } });
+          }
+        };
+        MindMap.enableNativeMapLibrary(null, null);
+        MindMap.enableNativeDrive();
+      });
+      await preview.locator('#tbBack').click();
+      const manager = preview.getByRole('dialog', { name: 'My maps' });
+      await manager.getByRole('button', { name: 'Google Drive', exact: true }).click();
+      await manager.getByRole('button', { name: 'Connect Google Drive', exact: true }).waitFor();
+      assert.equal(await preview.evaluate(() => window.testDriveAuthorizations), 0);
+      await preview.evaluate(() => {
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
+        window.dispatchEvent(new Event('online'));
+      });
+      const sync = manager.getByRole('button', { name: 'Sync now', exact: true });
+      await sync.waitFor();
+      await preview.evaluate(() => { window.testExpiredDrive = true; });
+      await sync.click();
+      await manager.getByText('Reconnect Google Drive to continue syncing.', { exact: true }).waitFor();
+      await preview.evaluate(() => {
+        const now = Date.now.bind(Date);
+        Date.now = () => now() + 6000;
+        window.dispatchEvent(new Event('focus'));
+      });
+      await sync.waitFor();
+      assert.equal(await preview.evaluate(() => window.testDriveAuthorizations), 2);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Google Drive library sync merges independent cards and keeps a local copy for conflicting edits', async () => {
+    const first = await browser.newPage();
+    const second = await browser.newPage();
+    const third = await browser.newPage();
+    const html = await readFile(fileURLToPath(MAP_URL), 'utf8');
+    const files = new Map();
+    let sequence = 0;
+    let apiEnabled = false;
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*',
+      'Access-Control-Allow-Methods': 'GET,POST,PATCH,OPTIONS' };
+    const expose = ({ bytes, ...file }) => file;
+    const addFile = (metadata, bytes) => {
+      const id = 'drive' + ++sequence;
+      const file = { ...metadata, id, version: '1', size: String(bytes?.length || 0), bytes, md5Checksum: id,
+        modifiedTime: new Date(1700000000000 + sequence * 1000).toISOString() };
+      files.set(id, file);
+      return expose(file);
+    };
+    async function openDevice(page) {
+      page.setDefaultTimeout(10000);
+      await page.addInitScript(() => {
+        window.prompt = () => '123-mindnote.apps.googleusercontent.com';
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+        window.google = { accounts: { oauth2: { initTokenClient: options => ({
+          requestAccessToken: () => options.callback({ access_token: 'test-drive-access', expires_in: 3600 })
+        }) } } };
+      });
+      await page.route('http://localhost:57189/mindmap.html', route => route.fulfill({ body: html, contentType: 'text/html' }));
+      await page.route('https://www.googleapis.com/**', async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const method = request.method();
+        const json = value => route.fulfill({ json: value, headers });
+        if (method === 'OPTIONS') return route.fulfill({ status: 204, headers });
+        if (url.pathname.endsWith('/about')) {
+          if (!apiEnabled) return route.fulfill({ status: 403, headers, json: {
+            error: { errors: [{ reason: 'accessNotConfigured' }] }
+          } });
+          return json({ user: { permissionId: 'drive-user', displayName: 'Test user' } });
+        }
+        if (url.pathname.startsWith('/upload/')) {
+          const payload = request.postDataBuffer();
+          const boundary = request.headers()['content-type'].split('boundary=')[1];
+          const jsonStart = payload.indexOf('\r\n\r\n') + 4;
+          const jsonEnd = payload.indexOf('\r\n--' + boundary, jsonStart);
+          const dataStart = payload.indexOf('\r\n\r\n', jsonEnd) + 4;
+          const dataEnd = payload.lastIndexOf('\r\n--' + boundary);
+          return json(addFile(JSON.parse(payload.subarray(jsonStart, jsonEnd)), payload.subarray(dataStart, dataEnd)));
+        }
+        if (url.pathname === '/drive/v3/files') {
+          if (method === 'POST') return json(addFile(request.postDataJSON()));
+          const q = url.searchParams.get('q');
+          const folder = q.match(/'([^']+)' in parents/)?.[1];
+          const properties = [...q.matchAll(/key='([^']+)' and value='([^']+)'/g)];
+          const trashed = q.startsWith('trashed = true');
+          return json({ files: [...files.values()].filter(file => !!file.trashed === trashed &&
+            (!folder || file.parents?.includes(folder)) &&
+            properties.every(([, key, value]) => file.appProperties?.[key] === value)).map(expose) });
+        }
+        const file = files.get(url.pathname.split('/').at(-1));
+        if (!file) return route.fulfill({ status: 404, headers });
+        if (method === 'PATCH') {
+          Object.assign(file, request.postDataJSON());
+          if (url.searchParams.has('addParents')) file.parents = [url.searchParams.get('addParents')];
+          file.version = String(Number(file.version) + 1);
+        }
+        if (url.searchParams.get('alt') === 'media') return route.fulfill({ body: file.bytes, headers });
+        return json(expose(file));
+      });
+      await page.goto('http://localhost:57189/mindmap.html');
+      await page.waitForFunction(() => initComplete);
+    }
+    const manager = page => page.getByRole('dialog', { name: 'My maps' });
+    const button = (page, name) => manager(page).getByRole('button', { name, exact: true });
+    async function openLibrary(page) {
+      await page.locator('#tbBack').click();
+      await manager(page).waitFor();
+      await page.waitForFunction(() => !document.getElementById('mapLibrary').hasAttribute('aria-busy'));
+    }
+    async function connect(page) {
+      await button(page, 'Google Drive').click();
+      await button(page, 'Connect Google Drive').click();
+      await button(page, 'Sync now').waitFor();
+    }
+    const id = page => page.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content).documentId);
+    const liveVersions = id => [...files.values()].filter(file => !file.trashed && file.appProperties?.mindNoteDocument === id &&
+      file.parents?.some(parent => files.get(parent)?.appProperties?.mindNoteStore === 'jmm'));
+    const setOnline = (page, value) => page.evaluate(online =>
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: online }), value);
+    async function startMapEdit(page, content, nodeId) {
+      await page.evaluate(id => {
+        const note = id === undefined ? nodes[0] : nodes.find(node => node.id === id);
+        note.setRolled(false, { animate: false });
+        openTiptapEditor(note, 'body');
+      }, nodeId);
+      await page.locator('.ProseMirror[contenteditable="true"]').fill(content);
+    }
+    async function editMap(page, content) {
+      await startMapEdit(page, content);
+      await page.locator('#tbDone').click();
+    }
+    async function assertReflowed(page) {
+      const geometry = await page.evaluate(() => {
+        const measure = () => ({
+          cards: nodes.map(node => [node.id, node.x, node.y, layoutNodeWidth(node), nodeH(node)]),
+          lanes: [...edgesSvg.querySelectorAll('.matrix-lane')].map(lane => {
+            const { x, y, width, height } = lane.getBBox();
+            return [x, y, width, height];
+          }),
+          clouds: [...document.querySelectorAll('#clouds > path')].map(outline => outline.getAttribute('d'))
+        });
+        const received = measure();
+        layoutHierarchical(nodes[0]);
+        return { received, reflowed: measure() };
+      });
+      assert.equal(geometry.received.lanes.length, 2);
+      assert.deepEqual(geometry.received, geometry.reflowed);
+    }
+    try {
+      await openDevice(first);
+      await openDevice(second);
+      await openLibrary(first);
+      await button(first, 'New map').click();
+      await manager(first).getByLabel('Map name').fill('Research board');
+      await button(first, 'Create').click();
+      await manager(first).waitFor({ state: 'hidden' });
+      const originalId = await id(first);
+      await first.evaluate(() => {
+        const map = JSON.parse(MindMap.prepareJmmSave().content);
+        const root = map.nodes[0];
+        root.branchLayout = 'matrix';
+        root.cloud = { shape: 'rect' };
+        map.nodes.push(
+          { id: 8801, titleHtml: 'Inbox', parentId: root.id },
+          { id: 8802, titleHtml: 'Done', parentId: root.id },
+          { id: 8803, titleHtml: 'Move this wider research task', parentId: 8801, checkEnabled: true, dueDate: '2030-01-01' },
+          { id: 8804, titleHtml: 'Keep in Inbox', parentId: 8801, bodyHtml: '<p>Original card notes</p>' },
+          { id: 8805, titleHtml: 'First completed task', parentId: 8802 });
+        loadJsonData(map);
+      });
+      await openLibrary(first);
+      await button(first, 'Google Drive').click();
+      await button(first, 'Connect Google Drive').click();
+      await manager(first).getByText('Enable the Google Drive API in the MindNote Google Cloud project, then reconnect Google Drive.', { exact: true }).waitFor();
+      apiEnabled = true;
+      await button(first, 'Connect Google Drive').click();
+      await button(first, 'Sync now').waitFor();
+      await button(first, 'Local').click();
+      const viewport = first.viewportSize();
+      await first.setViewportSize({ width: 390, height: 760 });
+      const libraryCard = manager(first).locator('.map-library-card').filter({ hasText: 'Research board' });
+      const transfer = libraryCard.getByRole('button', { name: 'Transfer Research board', exact: true });
+      const details = libraryCard.getByRole('button', { name: 'Details for Research board', exact: true });
+      const headingBounds = await libraryCard.locator('.map-library-open').boundingBox();
+      const transferBounds = await transfer.boundingBox();
+      const detailsBounds = await details.boundingBox();
+      assert.ok(transferBounds.y >= headingBounds.y + headingBounds.height);
+      assert.ok(detailsBounds.y >= headingBounds.y + headingBounds.height);
+      assert.equal(transferBounds.y, detailsBounds.y);
+      assert.equal(await transfer.getAttribute('aria-expanded'), 'false');
+      await transfer.press('Enter');
+      assert.equal(await transfer.getAttribute('aria-expanded'), 'true');
+      await button(first, 'Move to Google Drive').click();
+      await manager(first).locator('.map-library-open').filter({ hasText: 'Research board' }).waitFor();
+      await first.setViewportSize(viewport);
+      await button(first, 'Close').click();
+      await openLibrary(second);
+      await connect(second);
+      await manager(second).locator('.map-library-open').filter({ hasText: 'Research board' }).click();
+      await manager(second).waitFor({ state: 'hidden' });
+      assert.equal(await id(second), originalId);
+      await setOnline(first, true);
+      await setOnline(second, true);
+      await second.evaluate(() => {
+        const card = nodes.find(node => node.id === 8803);
+        const parent = nodes.find(node => node.id === 8802);
+        applyDropAction('move', card, { type: 'matrix', parent, insertAt: 0, point: { x: 0, y: 0 } });
+      });
+      await editMap(second, 'Change from the second device');
+      await first.waitForFunction(() => nodes[0].bodyHtml.includes('Change from the second device')
+        && nodes.find(node => node.id === 8803).parent.id === 8802, null, { timeout: 14000 });
+      assert.equal(await manager(first).isVisible(), false);
+      assert.deepEqual(await first.evaluate(() => {
+        const task = id => nodes.find(node => node.id === id);
+        return [task(8803).y === task(8804).y, task(8805).y > task(8803).y, task(8802).children.map(node => node.id)];
+      }), [true, true, [8803, 8805]]);
+      await assertReflowed(first);
+      await startMapEdit(first, 'Record the second measurement', 8804);
+      const [predecessor] = liveVersions(originalId);
+      assert.ok(predecessor);
+      await second.evaluate(() => {
+        const bounds = nodeMapBounds();
+        restoreJmmViewport({ zoom: .8, originX: 0, originY: 0,
+          centerX: (bounds.minX + bounds.maxX) / 2, centerY: (bounds.minY + bounds.maxY) / 2 });
+      });
+      await second.waitForFunction(() => !nodes.some(node =>
+        node.el.isConnected && node.el.getAnimations().some(animation => animation.playState === 'running')));
+      const card = second.locator('.titlebar > .title').getByText('First completed task', { exact: true });
+      const lane = second.locator('[data-matrix-column="8801"]');
+      const start = await card.boundingBox();
+      const target = await lane.boundingBox();
+      const published = second.waitForResponse(response => response.ok() && response.request().method() === 'PATCH' &&
+        new URL(response.url()).pathname === '/drive/v3/files/' + predecessor.id);
+      await second.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+      await second.mouse.down();
+      await second.mouse.move(target.x + target.width / 2, target.y + target.height * .7, { steps: 9 });
+      assert.equal(await second.locator('.matrix-drop-marker').count(), 1);
+      await second.mouse.up();
+      await published;
+      const shared = liveVersions(originalId);
+      assert.equal(shared.length, 1);
+      const remoteCards = await second.evaluate(bytes => {
+        const files = fflate.unzipSync(Uint8Array.from(bytes));
+        const map = JSON.parse(fflate.strFromU8(files['map.json']));
+        return [map.nodes.find(node => node.id === 8805).parentId, map.nodes.find(node => node.id === 8804).bodyHtml];
+      }, [...shared[0].bytes]);
+      assert.deepEqual(remoteCards, [8801, '<p>Original card notes</p>']);
+      assert.equal(await first.locator('.ProseMirror[contenteditable="true"]').textContent(), 'Record the second measurement');
+      assert.equal(await first.evaluate(() => nodes.find(node => node.id === 8805).parent.id), 8802);
+      const mergedPublished = first.waitForResponse(response => response.ok() && response.request().method() === 'PATCH' &&
+        new URL(response.url()).pathname === '/drive/v3/files/' + shared[0].id);
+      await first.locator('#tbDone').click();
+      await first.getByText('Local and Drive edits were merged.', { exact: true }).waitFor();
+      await mergedPublished;
+      await second.waitForFunction(() => nodes.find(node => node.id === 8804).bodyHtml.includes('Record the second measurement'));
+      for (const page of [first, second]) {
+        assert.deepEqual(await page.evaluate(() => [
+          nodes.find(node => node.id === 8805).parent.id, nodes.find(node => node.id === 8804).bodyHtml
+        ]), [8801, '<p>Record the second measurement</p>']);
+        assert.equal(await id(page), originalId);
+        await assertReflowed(page);
+      }
+      await openLibrary(first);
+      await button(first, 'Local').click();
+      assert.equal(await manager(first).locator('.map-library-open').filter({ hasText: 'Research board (local edits)' }).count(), 0);
+      await button(first, 'Close').click();
+      await startMapEdit(first, 'First device measurement', 8804);
+      const [common] = liveVersions(originalId);
+      const competingText = second.waitForResponse(response => response.ok() && response.request().method() === 'PATCH' &&
+        new URL(response.url()).pathname === '/drive/v3/files/' + common.id);
+      await startMapEdit(second, 'Second device measurement', 8804);
+      await second.locator('#tbDone').click();
+      await competingText;
+      await first.locator('#tbDone').click();
+      await first.getByText('Drive update loaded. Your edits were kept in Local.', { exact: true }).waitFor();
+      assert.equal(await first.evaluate(() => nodes.find(node => node.id === 8804).bodyHtml), '<p>Second device measurement</p>');
+      await first.evaluate(() => {
+        const task = nodes.find(node => node.id === 8804);
+        Object.assign(task, { checkEnabled: false, checkProgress: true, checkSummary: true });
+        showNodeSettings(task);
+      });
+      const taskProperties = first.getByRole('dialog', { name: 'Node properties' });
+      await taskProperties.getByRole('tab', { name: 'Tasks' }).click();
+      await taskProperties.getByText('Enable checkbox', { exact: true }).click();
+      assert.equal(await taskProperties.getByRole('checkbox', { name: 'Enable checkbox' }).isChecked(), true);
+      assert.equal(await taskProperties.getByRole('checkbox', { name: 'Show as progress bar' }).isChecked(), false);
+      await taskProperties.getByRole('button', { name: 'Apply', exact: true }).click();
+      const activeCheckbox = page => page.waitForFunction(() => {
+        const task = nodes.find(node => node.id === 8804);
+        return task.checkEnabled && !task.checkProgress && !task.checkSummary &&
+          task.el.querySelector(':scope > .titlebar > .chk').getClientRects().length > 0;
+      });
+      await activeCheckbox(first);
+      await activeCheckbox(second);
+      await setOnline(first, false);
+      await setOnline(second, false);
+      await openLibrary(first);
+      await button(first, 'Local').click();
+      await manager(first).locator('.map-library-open').filter({ hasText: 'Research board (local edits)' }).click();
+      await manager(first).waitFor({ state: 'hidden' });
+      const recoveryId = await id(first);
+      assert.notEqual(recoveryId, originalId);
+      await first.reload();
+      await first.waitForFunction(() => nodes.some(node => node.id === 8804 && node.bodyHtml.includes('First device measurement')));
+      assert.equal(await id(first), recoveryId);
+      assert.equal(await first.evaluate(() => nodes.find(node => node.id === 8805).parent.id), 8801);
+
+      // Simulate a pair of Drive uploads that both landed before either
+      // device saw the other's revision.
+      const [forkBase] = liveVersions(originalId);
+      const forks = await second.evaluate(bytes => {
+        const files = fflate.unzipSync(Uint8Array.from(bytes));
+        const map = JSON.parse(fflate.strFromU8(files['map.json']));
+        return [[8804, 'One device edited this card'], [8805, 'The other device edited this card']].map(([id, text]) => {
+          const fork = structuredClone(map);
+          fork.nodes.find(node => node.id === id).bodyHtml = '<p>' + text + '</p>';
+          return [...fflate.zipSync({ ...files, 'map.json': fflate.strToU8(JSON.stringify(fork)) })];
+        });
+      }, [...forkBase.bytes]);
+      const otherFolder = addFile({ name: 'MindNote Maps', mimeType: 'application/vnd.google-apps.folder',
+        appProperties: { mindNoteStore: 'jmm' } });
+      forks.forEach((fork, index) => addFile({ name: forkBase.name, parents: index === 0 ? forkBase.parents : [otherFolder.id],
+        appProperties: { mindNoteDocument: originalId, previousRevision: forkBase.id } }, Buffer.from(fork)));
+      forkBase.trashed = true;
+      await openLibrary(first);
+      await connect(first);
+      const reconciled = liveVersions(originalId);
+      assert.equal(reconciled.length, 1);
+      assert.ok(reconciled[0].appProperties.mergedRevision);
+      const forkEdits = await first.evaluate(bytes => {
+        const files = fflate.unzipSync(Uint8Array.from(bytes));
+        const map = JSON.parse(fflate.strFromU8(files['map.json']));
+        return [8804, 8805].map(id => map.nodes.find(node => node.id === id).bodyHtml);
+      }, [...reconciled[0].bytes]);
+      assert.deepEqual(forkEdits, ['<p>One device edited this card</p>', '<p>The other device edited this card</p>']);
+
+      const head = reconciled[0];
+      const competing = await first.evaluate(bytes => {
+        const archive = fflate.unzipSync(Uint8Array.from(bytes));
+        const base = JSON.parse(fflate.strFromU8(archive['map.json']));
+        const changes = [
+          map => { map.nodes.find(node => node.id === 8804).titleHtml = 'Title edited on Android A'; },
+          map => { map.nodes.find(node => node.id === 8804).bodyHtml = '<p>Body edited on Web</p>'; },
+          map => { map.nodes.find(node => node.id === 8805).parentId = 8802; }
+        ];
+        return changes.map(change => {
+          const map = structuredClone(base);
+          change(map);
+          return [...fflate.zipSync({ ...archive, 'map.json': fflate.strToU8(JSON.stringify(map)) })];
+        });
+      }, [...head.bytes]);
+      const [androidA, web, androidB] = competing.map(bytes => addFile({ name: head.name, parents: head.parents,
+        appProperties: { mindNoteDocument: originalId, previousRevision: head.id } }, Buffer.from(bytes)));
+      head.trashed = true; // Older releases retired revisions to Trash.
+      const intermediate = addFile({ name: web.name, parents: web.parents,
+        appProperties: { mindNoteDocument: originalId, previousRevision: web.id }, trashed: true }, files.get(web.id).bytes);
+      const webNewer = addFile({ name: web.name, parents: web.parents,
+        appProperties: { mindNoteDocument: originalId, previousRevision: intermediate.id } }, files.get(web.id).bytes);
+      // The intermediate Web revision is in Trash. The older Web revision still
+      // appears in the store but must not be treated as a competing head.
+      await openDevice(third);
+      await openLibrary(third);
+      await connect(third);
+      const mergedMap = page => page.waitForFunction(() => {
+        const card = nodes.find(node => node.id === 8804);
+        return card?.titleHtml.includes('Title edited on Android A') && card.bodyHtml.includes('Body edited on Web')
+          && nodes.find(node => node.id === 8805)?.parent.id === 8802;
+      });
+      await manager(third).locator('.map-library-open').getByText('Research board', { exact: true }).click();
+      await mergedMap(third);
+      await openLibrary(second);
+      await button(second, 'Google Drive').click();
+      await button(second, 'Sync now').click();
+      await mergedMap(second);
+      await button(second, 'Close').click();
+      for (const fork of [androidA, androidB, webNewer]) {
+        assert.equal(files.get(fork.id).trashed, undefined);
+        const [parent] = files.get(fork.id).parents;
+        assert.equal(files.get(parent).appProperties.mindNoteHistory, 'jmm');
+      }
+
+      await button(first, 'Revision history for Research board').click();
+      const history = manager(first).locator('#mapLibraryHistory');
+      await history.getByRole('heading', { name: 'Revision history for Research board' }).waitFor();
+      await history.getByText(/Current shared version/).waitFor();
+      const archived = history.getByRole('listitem').filter({ hasText: 'Previous version in Drive Trash' }).nth(1);
+      const beforeRecovery = liveVersions(originalId).map(file => file.id);
+      await archived.getByRole('button', { name: 'Recover as local copy' }).click();
+      await manager(first).getByText('Recovered a copy in Local.', { exact: true }).waitFor();
+      assert.deepEqual(liveVersions(originalId).map(file => file.id), beforeRecovery);
+      await button(first, 'Close history').click();
+      await button(first, 'Local').click();
+      await manager(first).locator('.map-library-open').filter({ hasText: 'Research board (recovered ' }).click();
+      await first.waitForFunction(() => nodes.find(node => node.id === 8804)?.bodyHtml.includes('One device edited this card'));
+      assert.notEqual(await id(first), originalId);
+      await openLibrary(first);
+      await button(first, 'Google Drive').click();
+      await button(first, 'Sync now').click();
+      await first.waitForFunction(() => !document.getElementById('mapLibrary').hasAttribute('aria-busy'));
+      const mergedHead = liveVersions(originalId).at(-1);
+      const conflicting = await third.evaluate(bytes => {
+        const archive = fflate.unzipSync(Uint8Array.from(bytes));
+        const map = JSON.parse(fflate.strFromU8(archive['map.json']));
+        return ['First conflicting body', 'Second conflicting body'].map(text => {
+          map.nodes.find(node => node.id === 8804).bodyHtml = `<p>${text}</p>`;
+          return [...fflate.zipSync({ ...archive, 'map.json': fflate.strToU8(JSON.stringify(map)) })];
+        });
+      }, [...mergedHead.bytes]);
+      const conflictingFiles = conflicting.map(bytes => addFile({ name: mergedHead.name, parents: mergedHead.parents,
+        appProperties: { mindNoteDocument: originalId, previousRevision: mergedHead.id } }, Buffer.from(bytes)));
+      await openLibrary(third);
+      await button(third, 'Google Drive').click();
+      await button(third, 'Sync now').click();
+      await manager(third).getByText(/Some edits conflict in Google Drive/).waitFor();
+      await mergedMap(third);
+      await button(third, 'Revision history for Research board').click();
+      const competingRows = manager(third).locator('#mapLibraryHistory').getByText(/Competing version/);
+      await competingRows.first().waitFor();
+      assert.equal(await competingRows.count(), 2);
+      assert.ok(conflictingFiles.every(file => !files.get(file.id).trashed));
+      conflictingFiles.forEach(file => files.delete(file.id));
+      await button(third, 'Close').click();
+      await manager(first).getByLabel('Transfer Research board', { exact: true }).click();
+      await button(first, 'Copy to Local').click();
+      await manager(first).locator('.map-library-open').filter({ hasText: 'Research board (copy)' }).click();
+      await manager(first).waitFor({ state: 'hidden' });
+      assert.notEqual(await id(first), originalId);
+      await openLibrary(first);
+      await button(first, 'Google Drive').click();
+      await manager(first).getByLabel('Transfer Research board', { exact: true }).click();
+      await button(first, 'Move to Local').click();
+      await first.waitForFunction(() => document.querySelector('[data-map-store="local"]').getAttribute('aria-pressed') === 'true')
+        .catch(async error => { throw new Error((await first.locator('#mapLibraryStatus').textContent()) || error.message); });
+      await manager(first).locator('.map-library-open').getByText('Research board', { exact: true }).waitFor();
+      assert.equal(liveVersions(originalId).length, 0);
+    } finally {
+      await first.close();
+      await second.close();
+      await third.close();
+    }
+  });
+
   test('map library keeps maps, folders, tags and thumbnails across restarts and reimports', async () => {
     const libraryPage = await browser.newPage({ viewport: { width: 412, height: 915 }, isMobile: true, hasTouch: true });
     libraryPage.setDefaultTimeout(8000);
@@ -4302,11 +7474,11 @@ async function run() {
             bodyHtml: '<p>Read <a href="#node-8711" data-node-id="8711">source note</a> and [[omit|omitted note]].</p>' },
           { id: 8702, parentId: 8701, titleHtml: 'PDF projection', shadowSourceId: 8710, bodyType: 'attachment',
             bodyHtml: '<p>Source text</p>' },
-          { id: 8703, parentId: 8701, titleHtml: '=SUM($outside,2)', crossEdges: [{ to: 8702, appearance: { label: 'Internal edge' } }] },
+          { id: 8703, parentId: 8701, titleHtml: '=SUM($@outside,2)', crossEdges: [{ to: 8702, appearance: { label: 'Internal edge' } }] },
           { id: 8704, parentId: 8701, titleHtml: 'Omitted projection', shadowSourceId: 8712, bodyHtml: '<p>Outside content</p>' },
           { id: 8710, parentId: 8700, titleHtml: 'Project PDF', bodyType: 'attachment',
             attachment: { name: 'Project.pdf', mimeType: 'application/pdf', content: pdf.toString('base64') } },
-          { id: 8711, parentId: 8700, titleHtml: '42', name: 'outside', bodyHtml: '<p>Owning note content</p>' },
+          { id: 8711, parentId: 8700, titleHtml: '42', name: '@outside', bodyHtml: '<p>Owning note content</p>' },
           { id: 8712, parentId: 8700, titleHtml: 'Omit this content', name: 'omit', bodyHtml: '<p>Do not include me</p>' }
         ]
       };
@@ -4467,6 +7639,4549 @@ async function run() {
       assert.deepEqual(full.map.nodes.map(node => node.id), [8740, 8741, 8742, 8743]);
     } finally {
       await preview.close();
+    }
+  });
+
+  test('a version two Canvas migrates STL assets into positioned 3D Model nodes and round trips', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 1140, height: 850 } });
+    page.setDefaultTimeout(10000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      const points = 'solid source\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 20 0 0\nvertex 0 12 8\nendloop\nendfacet\nendsolid source\n';
+      const positions = [[-210, -145], [130, 230]];
+      const legacy = await page.evaluate(({ points, positions }) => {
+        const meshPath = 'assets/1.stl';
+        const feature = { id: 1, kind: 'stl', name: 'STL research', position: [3, 0, 0],
+          scale: [1, 1, 1], rotation: [0, 0, 0], attachment: { name: 'research.stl', mimeType: 'model/stl', content: meshPath } };
+        const map = { schemaVersion: 2, archiveVersion: 1, assets: { [meshPath]: 'model/stl' },
+          nextNodeId: 250, name: 'Migration test', nodes: [
+          { id: 70, titleHtml: 'Existing canvas', bodyType: 'canvas', rolledUp: false, canvasModels: [
+            { id: 4, model: { solids: [feature] }, offset: positions[0] },
+            { id: 6, model: { solids: [feature] }, offset: positions[1], angle: 28 }
+          ] },
+          { id: 83, titleHtml: 'Existing text node', parentId: 70, bodyHtml: '<p>Research context</p>' }
+        ] };
+        return [...fflate.zipSync({ 'map.json': fflate.strToU8(JSON.stringify(map)), [meshPath]: fflate.strToU8(points) })];
+      }, { points, positions });
+      const checkPositions = () => page.waitForFunction(positions => {
+        const owner = nodes.find(node => node.id === 70);
+        const canvas = owner?.el.querySelector(':scope > .canvas-viewport > .body-canvas');
+        if (!canvas?.offsetWidth || !canvas.offsetHeight) return false;
+        const bounds = canvas.getBoundingClientRect();
+        const zoom = bounds.width / canvas.offsetWidth;
+        return positions.every(([x, y], i) => {
+          const model = nodes.find(node => node.id === 250 + i);
+          const frame = model?.el.querySelector('.canvas-model-frame')?.getBoundingClientRect();
+          return model?.parent === owner && frame?.width > 0
+            && Math.abs((frame.left + frame.width / 2 - bounds.left) / zoom - canvas.offsetWidth / 2 - x) < 1
+            && Math.abs((frame.top + frame.height / 2 - bounds.top) / zoom - canvas.offsetHeight / 2 + 14 - y) < 1;
+        });
+      }, positions);
+      const openArchive = async (name, buffer) => {
+        const chooser = page.waitForEvent('filechooser');
+        await page.locator('#tbBack').click();
+        await page.getByRole('button', { name: 'Import JMM' }).click();
+        await (await chooser).setFiles({ name, mimeType: 'application/zip', buffer });
+        await checkPositions();
+        return page.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+      };
+      const original = await openArchive('Legacy Canvas.jmm', Buffer.from(legacy));
+      assert.equal(original.schemaVersion, 4);
+      assert.equal(original.appVersion, '1.0.152');
+      assert.equal(original.nodes[0].bodyType, 'canvas');
+      assert.equal(original.nodes[0].canvasModels, undefined);
+      assert.equal(original.nodes.find(node => node.id === 83).bodyHtml, '<p>Research context</p>');
+      const embedded = original.nodes.filter(node => node.bodyType === 'model3d');
+      assert.deepEqual(embedded.map(node => [node.id, node.parentId, node.inBody]), [[250, 70, true], [251, 70, true]]);
+      assert.deepEqual(embedded.map(node => node.modelNodeCanvasOffset), positions);
+      await page.evaluate(() => setMaximized(true, nodes.find(node => node.id === 70)));
+      await checkPositions();
+      await page.evaluate(() => setMaximized(false));
+      await checkPositions();
+      const file = await readFile(await (await downloadMapArchive(page)).path());
+      const meshes = await page.evaluate(file => {
+        const entries = fflate.unzipSync(Uint8Array.from(file));
+        return Object.entries(entries).filter(([name]) => name.endsWith('.stl')).map(([, bytes]) => fflate.strFromU8(bytes));
+      }, [...file]);
+      assert.deepEqual(meshes, [points]);
+      await page.reload();
+      const reopened = await openArchive('Migration test.jmm', file);
+      assert.deepEqual(reopened.nodes.filter(node => node.bodyType === 'model3d'), embedded);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('a face anchored circle extrudes with its host and is recoverable after host removal', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(10000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 3, nodes: [{
+          id: 811, titleHtml: 'Face anchor', bodyType: 'model3d', bodyW: 286, bodyH: 252, rolledUp: false,
+          canvasModels: [{ id: 1, model: { solids: [{
+            id: 1, kind: 'box', name: 'Base block', size: [36, 28, 14],
+            position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1]
+          }] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling' }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const sheet = editor.locator('.modeling-sheet');
+      await tool('Model tools').tap();
+      await sheet.getByRole('button', { name: 'Top', exact: true }).tap();
+      await tool('Sketch options').tap();
+      await tool('Circle').tap();
+      await tool('Sketch options').tap();
+      await tool('Pick face').tap();
+      const viewport = await editor.locator('canvas[aria-label="3D model preview"]').boundingBox();
+      await page.touchscreen.tap(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2);
+      await openExtrusionOptions(editor, 'tap');
+      await sheet.getByLabel('Diameter', { exact: true }).fill('8');
+      await sheet.getByLabel('Depth', { exact: true }).fill('4');
+      await sheet.getByRole('button', { name: 'Extrude', exact: true }).tap();
+      await editor.getByText('Solid extruded.', { exact: true }).waitFor();
+      const extrusion = await page.evaluate(() => nodes[0].canvasModels[0].model.solids[1]);
+      assert.equal(extrusion.anchor?.id, 1);
+      assert.ok(Math.abs(extrusion.position[2] - 7) < 0.05);
+      await tool('Model tools').tap();
+      await tool('Solids and coordinates').tap();
+      const firstVertexX = async () => {
+        const download = page.waitForEvent('download');
+        await tool('Save STL').tap();
+        const bytes = await readFile(await (await download).path());
+        return bytes.readFloatLE(96);
+      };
+      const before = await firstVertexX();
+      await tool('Base block').tap();
+      await editor.getByLabel('Position X', { exact: true }).fill('12');
+      await tool('Apply changes').tap();
+      await tool('Extrusion').tap();
+      assert.ok(Math.abs(await firstVertexX() - before - 12) < 0.01);
+      await tool('Base block').tap();
+      await tool('Remove solid').tap();
+      await editor.getByText('The sketch anchor is unavailable.', { exact: true }).waitFor();
+      await tool('Undo').tap();
+      assert.equal(await page.evaluate(() => nodes[0].canvasModels[0].model.solids.length), 2);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('a 3D Model node opens a viewport-first editor on a phone', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(10000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 3, nodes: [
+          { id: 552, titleHtml: 'Research map' },
+          { id: 553, parentId: 552, titleHtml: '8', name: 'Height' }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.node.selected > .titlebar > .dots').tap();
+      await page.locator('#menu').getByRole('button', { name: 'Create', exact: true }).tap();
+      await page.getByRole('button', { name: 'Create child' }).tap();
+      assert.ok(await page.locator('.type-menu > button').count() <= 7);
+      await page.locator('.type-menu').getByRole('button', { name: '3D Model', exact: true }).tap();
+      await page.locator('.node.selected .model-node-view').getByRole('button', { name: '3D modeling' }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const stage = await editor.locator('.modeling-stage').boundingBox();
+      assert.ok(stage.height > 630);
+      assert.equal(await editor.locator('.modeling-panel').isVisible(), false);
+      await tool('Sketch options').tap();
+      await tool('Corner rectangle').tap();
+      await tool('Sketch dimension').tap();
+      const sheet = editor.locator('.modeling-sheet');
+      await sheet.getByLabel('Width', { exact: true }).fill('1.5 cm');
+      await sheet.getByLabel('Height', { exact: true }).fill('=$Height-2');
+      await sheet.getByLabel('Depth', { exact: true }).fill('4');
+      await sheet.getByRole('button', { name: 'Extrude', exact: true }).tap();
+      await editor.getByText('Solid extruded.', { exact: true }).waitFor();
+      await tool('Done').tap();
+      const image = page.locator('.node.selected .model-node-view').getByRole('img');
+      const before = await image.evaluate(async img => { await img.decode(); return img.src; });
+      assert.equal(await page.evaluate(() => selected.bodyType), 'model3d');
+      assert.deepEqual(await page.evaluate(() => selected.canvasModels[0].model.solids[0].profile[2]), [15, 6]);
+      await page.evaluate(() => { nodes.find(node => node.name === 'Height').titleHtml = '11'; markMapDirty(); });
+      await page.waitForFunction(src => document.querySelector('.model-node-view img')?.src !== src, before);
+      await image.evaluate(img => img.decode());
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('a 3D Model preview orbits its center of mass on screen-relative axes', async () => {
+    const page = await browser.newPage({ offline: true, isMobile: true, hasTouch: true, viewport: { width: 393, height: 840 } });
+    page.setDefaultTimeout(10000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      const initial = await page.evaluate(() => {
+        const box = (id, side, x) => ({ id, kind: 'box', name: 'Box ' + id, size: [side, side, side],
+          position: [x, 0, 0], scale: [1, 1, 1], rotation: [0, 0, 0] });
+        const model = { solids: [box(1, 20, 0), box(2, 2, 60)] };
+        loadJsonData({ schemaVersion: 3, nodes: [{
+          id: 88, titleHtml: 'Orbit test', bodyType: 'model3d', rolledUp: false, bodyW: 298, bodyH: 280,
+          modelNodeView: { direction: [0, -1, 0], roll: 0 }, canvasModels: [{ id: 1, model }]
+        }] });
+        selectAndPan(nodes[0]);
+        return nodes[0].modelNodeView;
+      });
+      const image = page.locator('.model-node-view').getByRole('img');
+      const decoded = () => image.evaluate(async img => { await img.decode(); return img.src; });
+      await decoded();
+      const frame = await image.boundingBox();
+      const container = await page.locator('.model-node-view').boundingBox();
+      assert.ok(frame.width >= Math.min(container.width, container.height) - 9, 'The preview uses the model body without reserving handle space');
+      const x = frame.x + frame.width / 2, y = frame.y + frame.height / 2;
+      // The mass center is inside the large block. The bounding-box center lies between the two solids.
+      const hit = await page.evaluate(({ x, y }) => MindMap.pickCanvasModelAt(nodes[0], x, y), { x, y });
+      assert.equal(hit?.solid, 1);
+
+      const touch = await page.context().newCDPSession(page);
+      const send = (type, touchPoints) => touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+      const pose = () => page.evaluate(() => nodes[0].modelNodeView);
+      const dot = (a, b) => a.reduce((sum, n, i) => sum + n * b[i], 0);
+      function cameraAxes({ direction: [a, b, c], roll }) {
+        const length = Math.hypot(a, b);
+        const right = [-b / length, a / length, 0];
+        const up = [-c * right[1], c * right[0], a * right[1] - b * right[0]];
+        const angle = roll * Math.PI / 180;
+        return {
+          right: right.map((n, i) => n * Math.cos(angle) + up[i] * Math.sin(angle)),
+          up: up.map((n, i) => n * Math.cos(angle) - right[i] * Math.sin(angle))
+        };
+      }
+      async function dragPoints(pointsAt, staggered = false) {
+        const old = await decoded();
+        const start = pointsAt(0);
+        if (staggered) await send('touchStart', start.slice(0, 1));
+        await send('touchStart', start);
+        for (let i = 1; i <= 8; i++) await send('touchMove', pointsAt(i / 8));
+        await send('touchEnd', []);
+        await page.waitForFunction(old => document.querySelector('.model-node-view img')?.src !== old, old);
+        return pose();
+      }
+      const tilt = await dragPoints(t => [{ id: 1, x, y: y + 56 * t }]);
+      assert.ok(tilt.direction[2] > .35, 'A downward drag tilts the model toward the viewer');
+      assert.ok(dot(cameraAxes(initial).right, cameraAxes(tilt).right) > .9999);
+      const turned = await dragPoints(t => [{ id: 1, x: x + 56 * t, y }]);
+      assert.ok(dot(tilt.direction, turned.direction) < .95);
+      assert.ok(dot(cameraAxes(tilt).up, cameraAxes(turned).up) > .9999,
+        'A sideways drag orbits around the current screen vertical even after a tilt');
+      const viewport = await page.evaluate(() => readJmmViewport());
+      let previous = turned;
+      for (const staggered of [false, true]) {
+        const twisted = await dragPoints(t => [-1, 1].map((sign, i) => ({ id: i + 1,
+          x: x + 14 * t + sign * (24 + 24 * t) * Math.cos(t * Math.PI / 4),
+          y: y + 12 * t + sign * (24 + 24 * t) * Math.sin(t * Math.PI / 4) })), staggered);
+        assert.ok(dot(twisted.direction, previous.direction) > .9999, 'A twist changes roll without changing the viewing direction');
+        assert.ok(Math.abs(Math.abs(((twisted.roll - previous.roll + 540) % 360) - 180) - 45) < 3);
+        assert.deepEqual(await page.evaluate(() => readJmmViewport()), viewport, 'Twisting the model leaves map zoom and pan unchanged');
+        previous = twisted;
+      }
+      const after = await image.boundingBox();
+      for (const key of ['x', 'y', 'width', 'height']) {
+        assert.ok(Math.abs(after[key] - frame[key]) < .1, 'The pivot and preview scale remain fixed during orbit');
+      }
+      const solids = await page.evaluate(() => nodes[0].canvasModels[0].model.solids.map(({ position, rotation }) => [position, rotation]));
+      assert.deepEqual(solids, [[[0, 0, 0], [0, 0, 0]], [[60, 0, 0], [0, 0, 0]]]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('the 3D workbench saves wireframe with dashed occluded edges', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 4, name: 'Wireframe test', nodes: [{
+          id: 825, titleHtml: 'Block', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          canvasModels: [{ id: 1, model: { solids: [{
+            id: 1, kind: 'box', name: 'Block', size: [44, 34, 20], position: [0, 0, 0],
+            rotation: [0, 0, 0], scale: [1, 1, 1]
+          }] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      const node = page.locator('.model-node-view');
+      const image = node.getByRole('img', { name: '3D model' });
+      const pixels = () => image.evaluate(async img => {
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const context = canvas.getContext('2d');
+        context.drawImage(img, 0, 0);
+        const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+        const hiddenPixels = new Set();
+        let opaque = 0, visible = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (!data[i + 3]) continue;
+          opaque++;
+          if (data[i] === 25 && data[i + 1] === 54 && data[i + 2] === 76) visible++;
+          if (data[i] === 115 && data[i + 1] === 131 && data[i + 2] === 149) hiddenPixels.add(i / 4);
+        }
+        const hidden = hiddenPixels.size;
+        const neighbors = [-1, 1, -canvas.width, canvas.width, -canvas.width - 1, -canvas.width + 1,
+          canvas.width - 1, canvas.width + 1];
+        let dashes = 0;
+        // A box has three occluded edges. Each dash is an isolated run of pixels along those edges.
+        for (const first of hiddenPixels) {
+          hiddenPixels.delete(first);
+          const run = [first];
+          while (run.length) {
+            const pixel = run.pop();
+            for (const step of neighbors) if (hiddenPixels.delete(pixel + step)) run.push(pixel + step);
+          }
+          dashes++;
+        }
+        return { src: img.src, opaque, visible, hidden, dashes };
+      });
+      const shaded = await pixels();
+      const open = () => node.getByRole('button', { name: '3D modeling' }).tap();
+      await open();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      await tool('Model tools').tap();
+      const wireframe = tool('Wireframe');
+      assert.equal(await wireframe.getAttribute('aria-pressed'), 'false');
+      await wireframe.tap();
+      assert.equal(await wireframe.getAttribute('aria-pressed'), 'true');
+      await tool('Undo').tap();
+      assert.equal(await wireframe.getAttribute('aria-pressed'), 'false');
+      await tool('Redo').tap();
+      assert.equal(await wireframe.getAttribute('aria-pressed'), 'true');
+      await tool('Done').tap();
+      await page.waitForFunction(src => document.querySelector('.model-node-view img')?.src !== src, shaded.src);
+      const wire = await pixels();
+      assert.ok(wire.opaque < shaded.opaque / 10, 'Wireframe clears the surface fill');
+      assert.ok(wire.visible > 300 && wire.hidden > 50 && wire.dashes > 12, JSON.stringify({ ...wire, src: undefined }));
+      await open();
+      await tool('Model tools').tap();
+      const hideLines = tool('Hide hidden lines');
+      assert.equal(await hideLines.getAttribute('aria-pressed'), 'false');
+      await hideLines.tap();
+      assert.equal(await hideLines.getAttribute('aria-pressed'), 'true');
+      await tool('Undo').tap();
+      assert.equal(await hideLines.getAttribute('aria-pressed'), 'false');
+      await tool('Redo').tap();
+      assert.equal(await hideLines.getAttribute('aria-pressed'), 'true');
+      await tool('Done').tap();
+      await page.waitForFunction(src => document.querySelector('.model-node-view img')?.src !== src, wire.src);
+      const visibleOnly = await pixels();
+      assert.equal(visibleOnly.hidden, 0);
+      assert.ok(Math.abs(visibleOnly.visible - wire.visible) <= 2, 'Visible edges remain after removing the dashes');
+      const bytes = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Wireframe test.jmm', mimeType: 'application/zip', buffer: bytes });
+      await page.waitForFunction(() => nodes[0]?.id === 825);
+      assert.equal((await pixels()).src, visibleOnly.src);
+      await node.getByRole('img', { name: '3D model' }).tap();
+      await open();
+      await tool('Model tools').tap();
+      assert.equal(await wireframe.getAttribute('aria-pressed'), 'true');
+      assert.equal(await hideLines.getAttribute('aria-pressed'), 'true');
+      await wireframe.tap();
+      await tool('Done').tap();
+      await page.waitForFunction(src => document.querySelector('.model-node-view img')?.src === src, shaded.src);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('per-solid material and shading color render in the editor and survive JMM save', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 780, height: 820 } });
+    page.setDefaultTimeout(13000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        const box = (id, name, x) => ({ id, kind: 'box', name, position: [x, 0, 0], rotation: [0, 0, 0],
+          scale: [1, 1, 1], size: [13, 14, 16] });
+        loadJsonData({ schemaVersion: 4, name: 'Solid appearance', nodes: [{
+          id: 858, titleHtml: 'Solid appearance', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          modelNodeView: { direction: [.1, -.95, .3], roll: 0 },
+          canvasModels: [{ id: 1, model: { solids: [box(1, 'First solid', -11), box(2, 'Second solid', 11)] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      const preview = page.locator('.model-node-view');
+      const image = preview.getByRole('img', { name: '3D model' });
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const panel = editor.locator('.modeling-panel');
+      const surface = editor.locator('.modeling-stage canvas');
+      const decoded = () => image.evaluate(async img => { await img.decode(); return img.src; });
+      const waitForChange = source => page.waitForFunction(source => {
+        const img = document.querySelector('.model-node-view img');
+        return img?.complete && img.src !== source;
+      }, source);
+      const openSolid = async () => {
+        await preview.getByRole('button', { name: '3D modeling', exact: true }).click();
+        await tool('Model tools').click();
+        await tool('Solids and coordinates').click();
+        await tool('First solid').click();
+      };
+      const redPixels = uri => page.evaluate(async src => {
+        const img = new Image();
+        img.src = src;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width;
+        canvas.height = img.height;
+        const context = canvas.getContext('2d');
+        context.drawImage(img, 0, 0);
+        const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] && data[i] > 80 && data[i] > 1.7 * (data[i + 1] + 1) && data[i] > 2.4 * (data[i + 2] + 1)) count++;
+        }
+        return count;
+      }, uri);
+      const looks = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids.map(solid => solid.appearance ?? null));
+      const original = await decoded();
+      await openSolid();
+      const material = panel.getByLabel('Material');
+      const color = panel.getByRole('textbox', { name: 'Shading color', exact: true });
+      const picker = panel.getByLabel('Picker', { exact: true });
+      assert.equal(await material.inputValue(), 'matte');
+      assert.equal(await color.inputValue(), '#597a9d');
+      await material.selectOption('satin');
+      await picker.fill('#cc330f');
+      assert.equal(await color.inputValue(), '#cc330f');
+      await color.fill('cc330f');
+      assert.equal(await picker.inputValue(), '#cc330f');
+      await tool('Apply changes').click();
+      assert.deepEqual(await looks(), [{ material: 'satin', color: '#cc330f' }, null]);
+      const screenshot = await surface.screenshot();
+      assert.ok(await redPixels('data:image/png;base64,' + screenshot.toString('base64')) > 250);
+      await tool('Done').click();
+      await waitForChange(original);
+      const satin = await decoded();
+      assert.ok(await redPixels(satin) > 250);
+
+      await openSolid();
+      await material.selectOption('metal');
+      await tool('Done').click();
+      await waitForChange(satin);
+      const metal = await decoded();
+      assert.ok(await redPixels(metal) > 250);
+      assert.deepEqual(await looks(), [{ material: 'metal', color: '#cc330f' }, null]);
+
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => loadJsonData({ schemaVersion: 4, nodes: [{ id: 859, titleHtml: 'Empty map' }] }));
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').click();
+      await page.getByRole('button', { name: 'Import JMM' }).click();
+      await (await chooser).setFiles({ name: 'Solid appearance.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 858);
+      assert.deepEqual(await looks(), [{ material: 'metal', color: '#cc330f' }, null]);
+      assert.equal(await decoded(), metal);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('an embedded 3D preview switches wireframe directly in the document', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 4, name: 'Embedded model', nodes: [{
+          id: 826, titleHtml: 'Document', bodyType: 'document', rolledUp: false, bodyW: 300, bodyH: 360,
+          bodyHtml: '<p>Model reference</p>'
+        }, {
+          id: 827, parentId: 826, titleHtml: 'Model reference', bodyType: 'model3d', inBody: true,
+          isNestedMapRoot: true, modelNodePlacement: { x: 24, y: 42, bodyW: 154, bodyH: 160, rolledUp: false },
+          modelNodeView: { direction: [0, -0.8, 0.6], roll: 18 },
+          canvasModels: [{ id: 1, model: { solids: [{
+            id: 1, kind: 'box', name: 'Block', size: [44, 34, 20], position: [0, 0, 0],
+            rotation: [0, 0, 0], scale: [1, 1, 1]
+          }] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      const preview = page.locator('.model-node-view');
+      const controls = preview.locator('.model-node-controls');
+      const image = preview.getByRole('img', { name: '3D model' });
+      const button = preview.getByRole('button', { name: 'Wireframe', exact: true });
+      const launch = preview.getByRole('button', { name: '3D modeling', exact: true });
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const imageSource = () => image.evaluate(async img => {
+        await img.decode();
+        return img.src;
+      });
+      const viewPose = () => page.evaluate(() => nodes.find(node => node.id === 827).modelNodeView);
+      const waitForImage = (source, equal) => page.waitForFunction(({ source, equal }) => {
+        const image = document.querySelector('.model-node-view img');
+        return image?.complete && (image.src === source) === equal;
+      }, { source, equal });
+      const shaded = await imageSource();
+      const pose = await viewPose();
+      assert.equal(await controls.isVisible(), false, 'Selecting the document keeps the embedded model controls hidden');
+      await image.tap();
+      await button.waitFor();
+      assert.equal(await launch.isVisible(), true);
+      await page.locator('.title').getByText('Document', { exact: true }).tap();
+      assert.equal(await controls.isVisible(), false);
+      await image.tap();
+      assert.ok(await button.evaluate(control => {
+        const body = control.closest('.model-node-view').getBoundingClientRect();
+        const bounds = control.getBoundingClientRect();
+        return bounds.left >= body.left && bounds.right <= body.right;
+      }), 'The Wireframe button fits the narrow preview');
+      assert.equal(await button.getAttribute('aria-pressed'), 'false');
+      await button.tap();
+      await waitForImage(shaded, false);
+      assert.equal(await button.getAttribute('aria-pressed'), 'true');
+      assert.equal(await editor.count(), 0);
+      assert.deepEqual(await viewPose(), pose);
+      const wire = await imageSource();
+      const hideLines = preview.getByRole('button', { name: 'Hide hidden lines', exact: true });
+      assert.ok(await hideLines.evaluate(control =>
+        control.getBoundingClientRect().right <= control.closest('.model-node-view').getBoundingClientRect().right));
+      await hideLines.tap();
+      await waitForImage(wire, false);
+      const visibleOnly = await imageSource();
+      assert.equal(await hideLines.getAttribute('aria-pressed'), 'true');
+      const bytes = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Embedded model.jmm', mimeType: 'application/zip', buffer: bytes });
+      await page.waitForFunction(() => nodes.some(node => node.id === 827 && node.parent?.id === 826 && node._inBody));
+      await waitForImage(visibleOnly, true);
+      await image.tap();
+      assert.equal(await button.getAttribute('aria-pressed'), 'true');
+      await button.focus();
+      await button.press('Space');
+      await waitForImage(shaded, true);
+      assert.equal(await button.getAttribute('aria-pressed'), 'false');
+      assert.equal(await editor.count(), 0);
+      assert.deepEqual(await viewPose(), pose);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('a read-only embedded 3D preview changes wireframe only for that view', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 4, name: 'Read-only model references', nodes: [{
+          id: 828, titleHtml: 'Read-only document', bodyType: 'document', bodyMode: 'view',
+          rolledUp: false, bodyW: 300, bodyH: 515, bodyHtml: '<p>Embedded references</p>'
+        }, {
+          id: 829, parentId: 828, titleHtml: 'Source model', bodyType: 'model3d', rolledUp: true,
+          canvasModels: [{ id: 1, wireframe: true, model: { solids: [{
+            id: 1, kind: 'box', name: 'Block', size: [44, 34, 20], position: [0, 0, 0],
+            rotation: [0, 0, 0], scale: [1, 1, 1]
+          }] } }]
+        }, ...['First reference', 'Second reference'].map((titleHtml, index) => ({
+          id: 830 + index, parentId: 828, shadowSourceId: 829, titleHtml, bodyType: 'model3d',
+          inBody: true, isNestedMapRoot: true,
+          modelNodePlacement: { x: 24, y: 45 + 205 * index, bodyW: 170, bodyH: 160, rolledUp: false }
+        }))] });
+        selectAndPan(nodes[0]);
+      });
+      const preview = title => page.locator('.title').getByText(title, { exact: true })
+        .locator('xpath=../..').locator('.model-node-view');
+      const first = preview('First reference');
+      const second = preview('Second reference');
+      const toggle = view => view.locator('.model-wireframe-button');
+      const image = view => view.getByRole('img', { name: '3D model' });
+      const imageSource = view => image(view).evaluate(async img => {
+        await img.decode();
+        return img.src;
+      });
+      const waitForStyle = value => page.waitForFunction(({ value, title }) => {
+        const reference = nodes.find(node => node.text === title);
+        const img = reference?.el.querySelector('.model-node-view img');
+        return img?.complete && img.src === value;
+      }, { value, title: 'First reference' });
+      const snapshot = () => page.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content));
+      const wire = await imageSource(first);
+      assert.equal(await imageSource(second), wire);
+      assert.equal(await toggle(first).isVisible(), false);
+      assert.equal(await toggle(second).isVisible(), false);
+      await image(first).tap();
+      assert.equal(await toggle(first).isVisible(), true);
+      assert.equal(await toggle(second).isVisible(), false);
+      assert.equal(await toggle(first).getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(await page.evaluate(() => [830, 831].map(id => {
+        const view = nodes.find(node => node.id === id);
+        return [isReadingNote(view), view._source?.id];
+      })), [[true, 829], [true, 829]]);
+      const original = await snapshot();
+      const hideLines = first.getByRole('button', { name: 'Hide hidden lines', exact: true });
+      await hideLines.tap();
+      await page.waitForFunction(source => [...document.querySelectorAll('.model-node-view img')]
+        .some(img => img.complete && img.src !== source), wire);
+      assert.equal(await imageSource(second), wire);
+      assert.equal(await hideLines.getAttribute('aria-pressed'), 'true');
+      await hideLines.tap();
+      await waitForStyle(wire);
+      await toggle(first).tap();
+      await page.waitForFunction(source => [...document.querySelectorAll('.model-node-view img')]
+        .some(img => img.complete && img.src !== source), wire);
+      const shaded = await imageSource(first);
+      assert.notEqual(shaded, wire);
+      assert.equal(await toggle(first).getAttribute('aria-pressed'), 'false');
+      assert.equal(await imageSource(second), wire);
+      assert.equal(await toggle(second).getAttribute('aria-pressed'), 'true');
+      await image(second).tap();
+      assert.equal(await toggle(first).isVisible(), false);
+      assert.equal(await toggle(second).isVisible(), true);
+      await image(first).tap();
+      await toggle(first).tap();
+      await waitForStyle(wire);
+      assert.equal(await toggle(first).getAttribute('aria-pressed'), 'true');
+      await toggle(first).tap();
+      await waitForStyle(shaded);
+      assert.equal(await page.getByRole('dialog', { name: '3D modeling' }).count(), 0);
+      const saved = await snapshot();
+      assert.deepEqual(saved, original);
+      await page.evaluate(map => loadJsonData(map), saved);
+      await waitForStyle(wire);
+      assert.equal(await toggle(first).getAttribute('aria-pressed'), 'true');
+      assert.equal(await imageSource(second), wire);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('the 3D sketch stage supports direct creation, resizing, moving and exact dimensions', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 4, nodes: [
+          { id: 895, titleHtml: 'Sketches', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252 },
+          { id: 896, parentId: 895, titleHtml: '9', name: 'Radius' }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      const open = () => page.locator('.model-node-view').getByRole('button', { name: '3D modeling' }).tap();
+      await open();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      await tool('Model tools').tap();
+      await tool('Top').tap();
+      const sheet = editor.locator('.modeling-sheet');
+      const centerOf = async locator => {
+        const { x, y, width, height } = await locator.boundingBox();
+        return [x + width / 2, y + height / 2];
+      };
+      const grip = name => centerOf(editor.locator('[data-sketch-grip="' + name + '"]'));
+      const stageCenter = () => centerOf(editor.locator('.modeling-stage canvas'));
+      const touch = await page.context().newCDPSession(page);
+      const send = (type, point) => touch.send('Input.dispatchTouchEvent', {
+        type, touchPoints: point ? [{ x: point[0], y: point[1], id: 1 }] : []
+      });
+      const drag = async (from, to) => {
+        await send('touchStart', from);
+        for (let i = 1; i <= 6; i++) await send('touchMove', from.map((value, axis) => value + (to[axis] - value) * i / 6));
+        await send('touchEnd');
+      };
+      const choose = async name => {
+        await tool('Sketch options').tap();
+        await tool(name).tap();
+      };
+      const dimension = name => tool('Sketch ' + name.toLowerCase());
+      const length = async name => Number((await dimension(name).textContent()).match(/[\d.]+/)[0]);
+      const setDimension = async (name, value) => {
+        await dimension(name).tap();
+        const field = editor.getByRole('textbox', { name: name + ' on sketch', exact: true });
+        await field.fill(value);
+        await field.press('Enter');
+      };
+      const extrude = async () => {
+        assert.equal(await sheet.isVisible(), false);
+        await openExtrusionOptions(editor, 'tap');
+        await tool('Extrude').tap();
+        await editor.getByText('Solid extruded.', { exact: true }).waitFor();
+      };
+      const sketches = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids.map(solid => solid.sketch));
+
+      await choose('Circle');
+      await page.touchscreen.tap(...await stageCenter());
+      const center = await grip('center');
+      await drag(center, [center[0] + 53, center[1]]);
+      const radius = await length('Radius');
+      const rim = await grip(0);
+      await drag(rim, [rim[0] + 28, rim[1]]);
+      assert.ok(await length('Radius') > radius);
+      const sizeAfterResize = await length('Radius');
+      const beforeMove = await grip('center');
+      await page.touchscreen.tap(...beforeMove);
+      assert.equal(await editor.locator('[data-sketch-grip="center"]').getAttribute('data-selected'), '');
+      await drag(beforeMove, [beforeMove[0] - 27, beforeMove[1] + 30]);
+      assert.ok((await grip('center'))[0] < beforeMove[0] - 18);
+      assert.equal(await length('Radius'), sizeAfterResize);
+      await dimension('Radius').tap();
+      const radiusField = editor.getByRole('textbox', { name: 'Radius on sketch' });
+      await radiusField.fill('$Remainder mm');
+      await radiusField.evaluate(input => input.setSelectionRange(2, 2));
+      await radiusField.press('a');
+      const radiusSuggestion = editor.getByRole('option', { name: '$Radius', exact: true });
+      await radiusSuggestion.waitFor();
+      await radiusField.press('Escape');
+      assert.equal(await radiusSuggestion.isVisible(), false);
+      assert.equal(await radiusField.isVisible(), true);
+      await radiusField.press('Backspace');
+      await radiusSuggestion.tap();
+      assert.equal(await radiusField.inputValue(), '$Radius mm');
+      assert.equal(await radiusField.evaluate(input => document.activeElement === input), true);
+      await radiusField.press('Enter');
+      assert.equal(await length('Radius'), 9);
+      await extrude();
+      assert.equal((await sketches())[0].size[0], 18);
+      assert.match((await sketches())[0].inputs.size[0], /\$Radius/);
+
+      for (const [name, centered] of [['Centered rectangle', true], ['Corner rectangle', false]]) {
+        await choose(name);
+        const [x, y] = await stageCenter();
+        const anchor = centered ? [x, y] : [x - 42, y + 32];
+        await page.touchscreen.tap(...anchor);
+        await drag(anchor, [x + 44, y - 38]);
+        const width = await length('Width'), height = await length('Height');
+        const fixedGrip = centered ? 'center' : 1;
+        const fixed = await grip(fixedGrip);
+        const a = await grip(0), b = await grip(3);
+        const edge = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        await drag(edge, [edge[0] - 25, edge[1]]);
+        assert.ok(await length('Width') > width);
+        assert.equal(await length('Height'), height);
+        assert.ok(Math.abs((await grip(fixedGrip))[0] - fixed[0]) < 2);
+        const beforeCorner = await length('Width');
+        const corner = await grip(2);
+        await drag(corner, [corner[0] + 18, corner[1] - 20]);
+        assert.ok(await length('Width') > beforeCorner);
+        assert.ok(await length('Height') > height);
+        const grown = await length('Width');
+        const left = await grip(0), top = await grip(3);
+        const [edgeX, edgeY] = [(left[0] + top[0]) / 2, (left[1] + top[1]) / 2];
+        await page.mouse.move(edgeX, edgeY);
+        await page.mouse.down();
+        await page.mouse.move(edgeX + 14, edgeY, { steps: 5 });
+        await page.mouse.up();
+        assert.ok(await length('Width') < grown);
+        await setDimension('Width', '1.5 cm');
+        await setDimension('Height', '10');
+        assert.equal(await length('Width'), 15);
+        assert.equal(await length('Height'), 10);
+        await extrude();
+      }
+      assert.deepEqual((await sketches()).slice(1).map(sketch => [sketch.tool, sketch.size]), [
+        ['center', [15, 10]], ['corner', [15, 10]]
+      ]);
+
+      await tool('Done').tap();
+      await page.evaluate(() => {
+        nodes.find(node => node.id === 896).titleHtml = '11';
+        renderMapLayout(true, true);
+      });
+      await open();
+      await tool('Model tools').tap();
+      await tool('Solids and coordinates').tap();
+      await editor.locator('.modeling-features button').first().tap();
+      await tool('Edit sketch').tap();
+      assert.equal(await sheet.isVisible(), false);
+      assert.equal(await length('Radius'), 11);
+      await setDimension('Radius', '6');
+      await tool('Done').tap();
+      await editor.waitFor({ state: 'hidden' });
+      assert.equal((await sketches())[0].size[0], 12);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('circle sketching keeps the view and separates touch orbit from radius editing', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 430, height: 870 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 7, nodes: [{
+          id: 880, titleHtml: 'Orbit while sketching', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          modelNodeView: { direction: [0, -.6, .8], roll: 0 }
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const view = () => page.evaluate(() => nodes[0].modelNodeView.direction);
+      const surface = editor.locator('.modeling-stage canvas');
+      const radius = tool('Sketch radius');
+      const center = editor.locator('[data-sketch-grip="center"]');
+      const rim = editor.locator('[data-sketch-grip="0"]');
+      const centerOf = async locator => {
+        const { x, y, width, height } = await locator.boundingBox();
+        return [x + width / 2, y + height / 2];
+      };
+      const touch = await page.context().newCDPSession(page);
+      async function drag([x, y], dx, dy) {
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y: y + dy }] });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      }
+      async function openCircle() {
+        await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+        await tool('Sketch options').tap();
+        await tool('Circle').tap();
+      }
+      async function closeEditor() {
+        await tool('Done').tap();
+        await editor.waitFor({ state: 'detached' });
+      }
+
+      const initial = await view();
+      await openCircle();
+      assert.equal(await surface.getAttribute('data-sketch-view'), 'orbit');
+      await closeEditor();
+      const unchanged = await view();
+      assert.ok(Math.hypot(...unchanged.map((value, i) => value - initial[i])) < 1e-5);
+
+      await openCircle();
+      const [x, y] = await centerOf(surface);
+      await drag([x, y], 45, -18);
+      assert.equal(await center.isVisible(), false, 'Dragging first orbits without placing a center');
+      assert.equal(await radius.isVisible(), false);
+      await page.touchscreen.tap(x + 25, y + 24);
+      const placed = await centerOf(center);
+      await drag(placed, 46, 0);
+      assert.ok(await radius.isVisible());
+      const created = Number.parseFloat((await radius.textContent()).slice(2));
+      const point = await centerOf(rim);
+      const direction = point.map((value, i) => value - placed[i]);
+      await drag(point, direction[0] * .55, direction[1] * .55);
+      const resized = await radius.textContent();
+      assert.ok(Number.parseFloat(resized.slice(2)) > created);
+      const beforeOrbit = await centerOf(center);
+      await drag([x - 100, y - 85], -42, 34);
+      const afterOrbit = await centerOf(center);
+      assert.ok(Math.hypot(...afterOrbit.map((value, i) => value - beforeOrbit[i])) > 3);
+      assert.equal(await radius.textContent(), resized);
+      await closeEditor();
+      const rotated = await view();
+      assert.ok(Math.hypot(...rotated.map((value, i) => value - initial[i])) > .05);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('a surface sketch keeps its zoom when the view turns', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 780, height: 820 } });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 4, nodes: [{
+          id: 846, titleHtml: 'Surface drawing', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          canvasModels: [{ id: 1, model: { solids: [{ id: 1, kind: 'box', name: 'Base',
+            position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], size: [48, 46, 12] }] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).click();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const stage = editor.locator('.modeling-stage canvas');
+      const { x, y, width, height } = await stage.boundingBox();
+      const cx = x + width / 2, cy = y + height / 2;
+      async function widthAtCurrentZoom() {
+        await tool('Sketch options').click();
+        await tool('Centered rectangle').click();
+        await tool('Sketch options').click();
+        await tool('Pick face').click();
+        await page.mouse.click(cx, cy);
+        await page.mouse.click(cx, cy);
+        await page.mouse.move(cx, cy);
+        await page.mouse.down();
+        await page.mouse.move(cx + 56, cy - 38, { steps: 5 });
+        await page.mouse.up();
+        const label = await tool('Sketch width').textContent();
+        return Number.parseFloat(label);
+      }
+      const atFit = await widthAtCurrentZoom();
+      assert.ok(atFit > 0);
+      await tool('Pointer').click();
+      await page.mouse.move(cx, cy);
+      const zoomIn = () => stage.evaluate(canvas => canvas.dispatchEvent(new WheelEvent('wheel', {
+        deltaY: -540, bubbles: true, cancelable: true
+      })));
+      await zoomIn();
+      const zoomed = await widthAtCurrentZoom();
+      assert.ok(zoomed < atFit * .85, `Zoomed sketch width ${zoomed} should be smaller than ${atFit}`);
+      const edge = editor.locator('[data-sketch-grip="2"]');
+      const beforeZoom = await edge.boundingBox();
+      await zoomIn();
+      await page.waitForFunction(before => {
+        const grip = document.querySelector('[data-sketch-grip="2"]');
+        return grip.getBoundingClientRect().x > before + 5;
+      }, beforeZoom.x);
+      assert.equal(Number.parseFloat(await tool('Sketch width').textContent()), zoomed);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('the sketch ruler places and edits geometry-aware dimensions offline', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 430, height: 870 }, isMobile: true,
+      hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        const sketch = (id, tool, origin, size, profile) => ({ id, kind: 'sketch', name: tool + ' ' + id,
+          position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], profile,
+          sketch: { tool, origin, size, unit: 'mm', inputs: { origin: ['', ''], size: size.map(() => '') } } });
+        const circle = (id, x, y) => sketch(id, 'circle', [x, y], [3], Array.from({ length: 64 }, (_, i) => [
+          x + 1.5 * Math.cos(i * Math.PI / 32), y + 1.5 * Math.sin(i * Math.PI / 32)
+        ]));
+        const line = (id, profile) => ({ id, kind: 'sketch', name: 'Lines ' + id, position: [0, 0, 0],
+          rotation: [0, 0, 0], scale: [1, 1, 1], profile,
+          sketch: { tool: 'path', unit: 'mm', inputs: {}, path: {
+            start: profile[0], closed: false, segments: profile.slice(1).map(point => ({ kind: 'line', points: [point] }))
+          } } });
+        loadJsonData({ schemaVersion: 7, nodes: [{
+          id: 859, titleHtml: 'Sketch dimensions', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          canvasModels: [{ id: 1, model: { solids: [
+            sketch(1, 'corner', [-34, -16], [16, 20], [[-34, -16], [-18, -16], [-18, 4], [-34, 4]]),
+            line(2, [[-10, -9], [2, -9], [2, 7]]), line(3, [[11, -12], [26, -12]]),
+            circle(4, 14, -3), circle(5, 17, 1)
+          ] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const surface = editor.locator('.modeling-stage canvas');
+      const ruler = tool('Sketch dimension');
+      const overlay = editor.locator('.modeling-dimension-overlay');
+      const label = overlay.locator('[data-dimension]');
+      const rulerInput = overlay.getByRole('textbox', { name: 'Dimension value' });
+      const data = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids.map(solid => solid.sketch));
+      const reset = async () => { await ruler.tap(); await ruler.tap(); };
+      const value = async (kind, expected) => {
+        await overlay.locator('[data-dimension="' + kind + '"]:visible').waitFor();
+        assert.ok(Math.abs(Number(await label.getAttribute('data-value')) - expected) < .001, kind);
+      };
+      const measureBy = name => overlay.getByRole('button', { name, exact: true });
+      let dots;
+      const readDots = async () => {
+        await measureBy('Points').tap();
+        const bounds = await surface.boundingBox();
+        dots = await overlay.locator('.target-point').evaluateAll((markers, { x, y }) => markers.map(marker =>
+          [x + Number(marker.getAttribute('cx')), y + Number(marker.getAttribute('cy'))]), bounds);
+        await measureBy('Edges').tap();
+      };
+      const dot = index => dots[index];
+      const midpoint = (a, b) => a.map((coordinate, i) => (coordinate + b[i]) / 2);
+      const tap = point => page.touchscreen.tap(...point);
+      const client = await page.context().newCDPSession(page);
+      const drag = async (point, dx, dy) => {
+        const [x, y] = point;
+        await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+        await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + dx, y: y + dy }] });
+        await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      };
+      const adjust = async (name, text) => {
+        const button = overlay.getByRole('button', { name: new RegExp('Edit ' + name, 'i') });
+        const input = name === 'angle' ? overlay.getByRole('textbox', { name: 'Angle value' }) : rulerInput;
+        await button.waitFor();
+        const { x, y, width, height } = await button.boundingBox();
+        await page.touchscreen.tap(x + width / 2, y + height / 2);
+        if (name === 'angle') {
+          assert.equal(await input.isVisible(), false);
+          await page.touchscreen.tap(x + width / 2, y + height / 2);
+        }
+        await input.waitFor();
+        await input.fill(text);
+        await input.press('Enter');
+        await input.waitFor({ state: 'hidden' });
+      };
+
+      await ruler.tap();
+      assert.equal(await measureBy('Edges').getAttribute('aria-pressed'), 'true');
+      assert.equal(await overlay.locator('.target-point').count(), 0);
+      await readDots();
+      const edgeNearTouch = midpoint(dot(7), dot(8));
+      await tap([edgeNearTouch[0], edgeNearTouch[1] + 22]);
+      await overlay.locator('.selected-geometry[data-dimension-target="3:edge-0"]').waitFor({ state: 'attached' });
+      assert.equal(await overlay.locator('.selected-point').count(), 0);
+      await reset();
+      const rectangleBottom = midpoint(await dot(0), await dot(1));
+      await drag(rectangleBottom, 0, 43);
+      await value('Edge length', 16);
+      assert.ok(await overlay.locator('.extension').count() >= 2);
+      await adjust('edge length', '1.8 cm');
+      assert.deepEqual((await data())[0].size, [18, 20]);
+      await value('Edge length', 18);
+
+      await reset();
+      await readDots();
+      await tap(midpoint(await dot(0), await dot(1)));
+      await tap(midpoint(await dot(2), await dot(3)));
+      await value('Parallel spacing', 20);
+      assert.equal(await overlay.locator('.edge-continuation').count(), 0);
+
+      await reset();
+      await tap(midpoint(dot(0), dot(1)));
+      await tap(midpoint(dot(7), dot(8)));
+      await value('Parallel spacing', 4);
+      const spaced = await overlay.locator('.indicator').first().getAttribute('points');
+      const dotted = await overlay.locator('.edge-continuation').getAttribute('points');
+      const parse = points => points.split(' ').map(point => point.split(',').map(Number));
+      const [base, foot] = parse(spaced);
+      const [extended, endpoint] = parse(dotted);
+      const stageBounds = await surface.boundingBox();
+      assert.ok(Math.abs(base[0] - foot[0]) < .001);
+      assert.ok(Math.abs(base[0] - (dot(1)[0] - stageBounds.x)) < .01);
+      assert.deepEqual(extended, foot);
+      assert.ok(Math.abs(extended[1] - endpoint[1]) < .001);
+      assert.ok(Math.abs(endpoint[0] - (dot(7)[0] - stageBounds.x)) < .01);
+      await adjust('parallel spacing', '9');
+      await value('Parallel spacing', 9);
+      const positions = await page.evaluate(() => nodes[0].canvasModels[0].model.solids.map(solid => solid.position));
+      assert.deepEqual(positions[0], [0, 0, 0]);
+      assert.deepEqual(positions[2], [0, 5, 0]);
+      await adjust('parallel spacing', '4');
+      await value('Parallel spacing', 4);
+
+      await reset();
+      await tap(midpoint(dot(0), dot(1)));
+      await tap(midpoint(dot(1), dot(2)));
+      await value('Angle', 90);
+      assert.equal(await overlay.locator('span[aria-label="Angle 90°"]').isVisible(), true);
+      assert.equal(await overlay.getByRole('button', { name: /Edit angle/ }).count(), 0);
+
+      await reset();
+      await tap(midpoint(await dot(4), await dot(5)));
+      await tap(midpoint(await dot(5), await dot(6)));
+      await value('Angle', 90);
+      await adjust('angle', '120°');
+      await value('Angle', 120);
+      const corner = (await data())[1].path;
+      assert.deepEqual(corner.start, [-10, -9]);
+      assert.deepEqual(corner.segments[0].points[0], [2, -9]);
+      assert.ok(Math.abs(corner.segments[1].points[0][0] - 10) < .0001);
+      assert.ok(Math.abs(corner.segments[1].points[0][1] - (-9 + 8 * Math.sqrt(3))) < .0001);
+
+      await reset();
+      const center = await dot(9);
+      const a = await dot(7), b = await dot(8);
+      const pixelsPerUnit = Math.hypot(a[0] - b[0], a[1] - b[1]) / 15;
+      await tap([center[0] - 1.5 * pixelsPerUnit, center[1]]);
+      await tap(midpoint(a, b));
+      await value('Circle clearance', 7.5);
+
+      await reset();
+      await measureBy('Points').tap();
+      const one = await dot(9), two = await dot(10);
+      await tap(one);
+      await tap(two);
+      await value('Point distance', 5);
+      const dragFrom = [two[0] - 45, two[1] - 48];
+      await drag(dragFrom, 0, -49);
+      await value('Horizontal distance', 3);
+      await drag(dragFrom, 65, 0);
+      await value('Vertical distance', 4);
+      await adjust('vertical distance', '8');
+      assert.deepEqual((await data())[4].origin.map(value => Number(value.toFixed(5))), [17, 5]);
+      await value('Vertical distance', 8);
+
+      await tool('Done').tap();
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => loadJsonData({ schemaVersion: 4, nodes: [{ id: 860, titleHtml: 'Empty map' }] }));
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Sketch dimensions.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 859);
+      assert.deepEqual((await data())[4].origin.map(value => Number(value.toFixed(5))), [17, 5]);
+      assert.deepEqual((await data())[0].size, [18, 20]);
+      assert.deepEqual((await data())[1].path, corner);
+
+      await page.evaluate(() => { nodes[0].bodyMode = 'view'; selectAndPan(nodes[0]); });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      await tool('Model tools').tap();
+      await tool('Measure distance').click();
+      await readDots();
+      await drag(midpoint(await dot(0), await dot(1)), 0, 43);
+      await value('Edge length', 18);
+      assert.equal(await overlay.getByRole('button', { name: /^Edit edge length/i }).count(), 0);
+
+      await tool('Done').tap();
+      await editor.waitFor({ state: 'detached' });
+      await page.evaluate(() => {
+        nodes[0].bodyMode = 'working';
+        nodes[0].canvasModels[0].model.solids[0].scale = [1.25, 1.5, 1];
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      await tool('Model tools').tap();
+      await tool('Solids and coordinates').click();
+      await tool('corner 1').click();
+      await tool('Edit sketch').click();
+      const stage = await surface.boundingBox();
+      const scaledCorner = await editor.locator('[data-sketch-grip="0"]').evaluate(grip =>
+        [parseFloat(grip.style.left), parseFloat(grip.style.top)]);
+      await ruler.tap();
+      await readDots();
+      const projectedCorner = await dot(0);
+      assert.ok(Math.abs(projectedCorner[0] - stage.x - scaledCorner[0]) < .01);
+      assert.ok(Math.abs(projectedCorner[1] - stage.y - scaledCorner[1]) < .01);
+      await drag(midpoint(projectedCorner, await dot(1)), 0, 35);
+      await value('Edge length', 22.5);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('the solid ruler snaps to visible edges and ignores empty face taps', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 430, height: 870 }, isMobile: true,
+      hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 7, nodes: [{
+          id: 861, titleHtml: 'Solid dimension ruler', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          canvasModels: [{ id: 1, model: { solids: [{
+            id: 1, name: 'Box', kind: 'box', size: [60, 35, 20], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1]
+          }] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      await tool('Model tools').tap();
+      await tool('Top').click();
+      await tool('Sketch dimension').tap();
+      const overlay = editor.locator('.modeling-dimension-overlay');
+      const hover = overlay.locator('.hover-geometry');
+      const selectedEdge = overlay.locator('.selected-geometry');
+      const label = overlay.locator('[data-dimension]');
+      const { x, y, width, height } = await editor.locator('.modeling-stage canvas').boundingBox();
+      const centerX = x + width / 2, centerY = y + height / 2;
+      await page.touchscreen.tap(centerX - 15, centerY);
+      await page.touchscreen.tap(centerX + 15, centerY);
+      assert.equal(await label.isVisible(), false);
+      assert.equal(await selectedEdge.count(), 0);
+
+      for (let scan = y + 90; scan < centerY; scan += 12) {
+        await page.mouse.move(centerX, scan);
+        if (await hover.count()) break;
+      }
+      await hover.waitFor({ state: 'attached' });
+      const [left, right] = (await hover.getAttribute('points')).split(' ').map(point => point.split(',').map(Number));
+      const edgeY = y + (left[1] + right[1]) / 2;
+      await page.touchscreen.tap(centerX, edgeY - 22);
+      await selectedEdge.waitFor({ state: 'attached' });
+      assert.equal(await selectedEdge.count(), 1);
+
+      const client = await page.context().newCDPSession(page);
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: centerX, y: edgeY - 22 }] });
+      await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: centerX, y: edgeY - 65 }] });
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await overlay.locator('[data-dimension="Edge length"]:visible').waitFor();
+      assert.equal(Number(await label.getAttribute('data-value')), 60);
+      const rulerInput = overlay.getByRole('textbox', { name: 'Dimension value' });
+      const widthLabel = overlay.getByRole('button', { name: /Edit edge length/ });
+      await widthLabel.click();
+      await rulerInput.waitFor();
+      await rulerInput.fill('7.2 cm');
+      await rulerInput.press('Enter');
+      const size = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids[0].size);
+      assert.deepEqual(await size(), [72, 35, 20]);
+      assert.equal(Number(await label.getAttribute('data-value')), 72);
+      await page.touchscreen.tap(centerX, 2 * centerY - edgeY + 16);
+      await overlay.locator('[data-dimension="Parallel spacing"]:visible').waitFor();
+      assert.equal(Number(await label.getAttribute('data-value')), 35);
+      assert.equal(await selectedEdge.count(), 2);
+      await overlay.getByRole('button', { name: /Edit parallel spacing/ }).dblclick();
+      await rulerInput.fill('46');
+      await rulerInput.press('Enter');
+      assert.deepEqual(await size(), [72, 46, 20]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('the angle ruler rotates the second solid about the extended intersection', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 640, height: 760 }, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        const box = (id, name, position, size) => ({
+          id, name, kind: 'box', position, size, rotation: [0, 0, 0], scale: [1, 1, 1]
+        });
+        loadJsonData({ schemaVersion: 7, nodes: [{
+          id: 865, titleHtml: 'Angle ruler', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          canvasModels: [{ id: 1, model: { solids: [
+            box(1, 'Reference', [-20, -12, 0], [28, 6, 8]),
+            box(2, 'Moving piece', [12, 10, 0], [6, 24, 8])
+          ] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).click();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      await tool('Model tools').click();
+      await tool('Top').click();
+      await tool('Sketch dimension').click();
+      const stage = await editor.locator('.modeling-stage canvas').boundingBox();
+      const overlay = editor.locator('.modeling-dimension-overlay');
+      const hover = overlay.locator('.hover-geometry');
+      const label = overlay.locator('[data-dimension="Angle"]');
+      const angleInput = overlay.getByRole('textbox', { name: 'Angle value' });
+      const solids = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      const [fixed, moving] = await solids();
+      const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < .001, actual + ' ≈ ' + expected);
+      const selectEdge = async (id, horizontal) => {
+        const start = horizontal ? stage.height / 2 : stage.width / 2;
+        const end = horizontal ? stage.height - 40 : stage.width - 30;
+        for (let scan = start; scan < end; scan += 8) {
+          const x = stage.x + (horizontal ? stage.width * .34 : scan);
+          const y = stage.y + (horizontal ? scan : stage.height * .45);
+          await page.mouse.move(x, y);
+          if (!(await hover.count()) || !(await hover.getAttribute('data-dimension-target')).startsWith(id + ':')) continue;
+          const [a, b] = (await hover.getAttribute('points')).split(' ').map(point => point.split(',').map(Number));
+          if ((Math.abs(a[1] - b[1]) < Math.abs(a[0] - b[0])) !== horizontal) continue;
+          await page.mouse.click(stage.x + (a[0] + b[0]) / 2, stage.y + (a[1] + b[1]) / 2);
+          return;
+        }
+        assert.fail('Could not locate the edge of solid ' + id);
+      };
+      await selectEdge(1, true);
+      await selectEdge(2, false);
+      await label.waitFor();
+      assert.equal(await overlay.locator('.edge-continuation').count(), 2);
+      close(Number(await label.getAttribute('data-value')), 90);
+      const edit = async (text, expected) => {
+        await overlay.getByRole('button', { name: /Edit angle/ }).dblclick();
+        await angleInput.fill(text);
+        await angleInput.press('Enter');
+        await angleInput.waitFor({ state: 'hidden' });
+        close(Number(await label.getAttribute('data-value')), expected);
+      };
+      await edit('180', 180);
+      const [still, aligned] = await solids();
+      assert.deepEqual(still, fixed);
+      assert.deepEqual(aligned.size, moving.size);
+      assert.deepEqual(aligned.scale, moving.scale);
+      close(aligned.position[0], 28);
+      close(aligned.position[1], -12);
+      close(aligned.position[2], moving.position[2]);
+      close(aligned.rotation[2], -90);
+
+      // The same virtual pivot stays available while the aligned edges are selected.
+      await edit('110°', 110);
+      const [reference, changed] = await solids();
+      const rotation = -20 * Math.PI / 180;
+      assert.deepEqual(reference, fixed);
+      close(changed.position[0], 9 + 3 * Math.cos(rotation) - 19 * Math.sin(rotation));
+      close(changed.position[1], -9 + 3 * Math.sin(rotation) + 19 * Math.cos(rotation));
+      close(changed.rotation[2], -20);
+
+      await tool('Undo').click();
+      close((await solids())[1].rotation[2], -90);
+      await tool('Redo').click();
+      close((await solids())[1].rotation[2], -20);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('the extrusion ruler drives scaled depth and the profile from two double-clicks', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 630, height: 810 }, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 7, nodes: [{
+          id: 862, titleHtml: 'Extrusion ruler', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          canvasModels: [{ id: 1, model: { solids: [{
+            id: 1, name: 'Panel', kind: 'extrusion', size: [20], position: [0, 0, 0], rotation: [0, 0, 0],
+            scale: [1, 1, 1.5], reverse: true, start: 3,
+            profile: [[-28, -16], [28, -16], [28, 16], [-28, 16]],
+            sketch: { tool: 'center', origin: [0, 0], size: [56, 32], unit: 'cm',
+              inputs: { origin: ['', ''], size: ['', ''] } }
+          }] } }]
+        }, { id: 863, parentId: 862, name: 'Depth', titleHtml: '45' }] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).click();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const overlay = editor.locator('.modeling-dimension-overlay');
+      const label = overlay.locator('[data-dimension]');
+      const input = overlay.getByRole('textbox', { name: 'Dimension value' });
+      const feature = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids[0]);
+      const measureEdge = async (view, horizontal, amount) => {
+        await tool('Model tools').click();
+        await tool(view).click();
+        await tool('Sketch dimension').click();
+        const { x, y, width, height } = await editor.locator('.modeling-stage canvas').boundingBox();
+        const hover = overlay.locator('.hover-geometry');
+        const centerX = x + width / 2, centerY = y + height / 2;
+        const [min, max] = horizontal ? [y + 80, centerY] : [x + 28, centerX];
+        for (let scan = min; scan < max; scan += 10) {
+          if (horizontal) await page.mouse.move(centerX, scan);
+          else await page.mouse.move(scan, centerY);
+          if (await hover.count()) break;
+        }
+        await hover.waitFor({ state: 'attached' });
+        const [from, to] = (await hover.getAttribute('points')).split(' ').map(point => point.split(',').map(Number));
+        const edgeX = x + (from[0] + to[0]) / 2, edgeY = y + (from[1] + to[1]) / 2;
+        await page.mouse.move(edgeX, edgeY);
+        await page.mouse.down();
+        await page.mouse.move(edgeX - (horizontal ? 0 : 42), edgeY - (horizontal ? 42 : 0));
+        await page.mouse.up();
+        await overlay.locator('[data-dimension="Edge length"]:visible').waitFor();
+        assert.ok(Math.abs(Number(await label.getAttribute('data-value')) - amount) < .001);
+      };
+      const edit = async text => {
+        await overlay.getByRole('button', { name: /Edit edge length/ }).dblclick();
+        await input.fill(text);
+        await input.press('Enter');
+        await input.waitFor({ state: 'hidden' });
+      };
+      await measureEdge('Front', false, 30);
+      await edit('=$Depth');
+      const deep = await feature();
+      assert.deepEqual(deep.size, [30]);
+      assert.equal(deep.start, 3);
+      assert.equal(deep.reverse, true);
+      assert.match(deep.sketch.inputs.depth, /\$Depth/);
+
+      await measureEdge('Top', true, 56);
+      await edit('64 mm');
+      const wide = await feature();
+      assert.deepEqual(wide.size, [30]);
+      assert.deepEqual(wide.sketch.size, [64, 32]);
+      assert.deepEqual(wide.profile[0], [-32, -16]);
+      assert.equal(wide.sketch.inputs.depth, deep.sketch.inputs.depth);
+      await tool('Undo').click();
+      assert.deepEqual((await feature()).sketch.size, [56, 32]);
+      await tool('Redo').click();
+      assert.deepEqual((await feature()).sketch.size, [64, 32]);
+      await tool('Done').click();
+      await editor.waitFor({ state: 'detached' });
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => loadJsonData({ schemaVersion: 4, nodes: [{ id: 864, titleHtml: 'Empty map' }] }));
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').click();
+      await page.getByRole('button', { name: 'Import JMM' }).click();
+      await (await chooser).setFiles({ name: 'Extrusion ruler.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 862);
+      const reopened = await feature();
+      assert.deepEqual(reopened.size, [30]);
+      assert.deepEqual(reopened.sketch.size, [64, 32]);
+      assert.match(reopened.sketch.inputs.depth, /\$Depth/);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('a circle on the isometric grid can be pulled along its normal and extruded at an exact depth', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 430, height: 870 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 7, nodes: [{
+          id: 866, titleHtml: 'Pull a circle', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const surface = editor.locator('.modeling-stage canvas');
+      const model = () => page.evaluate(() => nodes[0].canvasModels?.[0]?.model.solids ?? []);
+      await tool('Sketch options').tap();
+      await tool('Circle').tap();
+      assert.equal(await surface.getAttribute('data-sketch-view'), 'orbit');
+      const stage = await surface.boundingBox();
+      await page.touchscreen.tap(stage.x + stage.width / 2, stage.y + stage.height / 2);
+      await page.touchscreen.tap(stage.x + stage.width / 2 + 54, stage.y + stage.height / 2);
+      const radius = Number.parseFloat((await tool('Sketch radius').textContent()).replace(/^R /, ''));
+      assert.ok(radius > 1);
+      await tool('Top view').tap();
+      assert.equal(await surface.getAttribute('data-sketch-view'), 'top');
+      assert.equal(Number.parseFloat((await tool('Sketch radius').textContent()).replace(/^R /, '')), radius);
+      await tool('Top view').tap();
+      assert.equal(await surface.getAttribute('data-sketch-view'), 'orbit');
+
+      await tool('Extrude profile').tap();
+      assert.equal(await surface.getAttribute('data-sketch-view'), 'orbit');
+      const overlay = editor.locator('.modeling-extrusion-overlay');
+      const measure = overlay.getByRole('button', { name: /Edit extrusion depth/ });
+      assert.equal(await measure.textContent(), '10 mm');
+      const points = raw => raw.split(' ').map(point => point.split(',').map(Number));
+      const arrow = async () => points(await overlay.locator('.extrusion-axis').getAttribute('points'));
+      const [base, end] = await arrow();
+      const [tip, wingA, wingB] = points(await overlay.locator('polygon.extrusion-tip').getAttribute('points'));
+      assert.deepEqual(tip, end, 'The arrowhead ends on the extrusion axis');
+      const direction = end.map((value, i) => value - base[i]);
+      const extent = Math.hypot(...direction);
+      const along = direction.map(value => value / extent);
+      const distanceAlong = (first, second) => first.reduce((distance, value, i) => distance + (second[i] - value) * along[i], 0);
+      assert.ok(distanceAlong(wingA, tip) > 10 && distanceAlong(wingB, tip) > 10, 'The arrowhead points along the surface normal');
+      const labelCenter = async () => {
+        const { x, y, width, height } = await measure.boundingBox();
+        return [x + width / 2, y + height / 2];
+      };
+      const labelBefore = await labelCenter();
+      const client = await page.context().newCDPSession(page);
+      const extrusionStage = await surface.boundingBox();
+      const [x, y] = [extrusionStage.x + end[0], extrusionStage.y + end[1]];
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{
+        x: x + 75 * direction[0] / extent, y: y + 75 * direction[1] / extent
+      }] });
+      await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      assert.ok(Number.parseFloat(await measure.textContent()) > 10);
+      const [movedBase, movedTip] = await arrow();
+      const movement = distanceAlong(base, movedBase);
+      assert.ok(movement > 20, 'The arrow follows the moving face');
+      assert.ok(Math.abs((movedBase[0] - base[0]) * along[1] - (movedBase[1] - base[1]) * along[0]) < 1,
+        'The moving face and arrow follow the same projected normal');
+      assert.ok(Math.abs(distanceAlong(labelBefore, await labelCenter()) - distanceAlong(end, movedTip)) < 3,
+        'The editable label moves with the arrow tip');
+      assert.deepEqual(await model(), []);
+
+      const value = await measure.boundingBox();
+      await page.touchscreen.tap(value.x + value.width / 2, value.y + value.height / 2);
+      await page.touchscreen.tap(value.x + value.width / 2, value.y + value.height / 2);
+      const input = overlay.getByRole('textbox', { name: 'Extrusion depth', exact: true });
+      await input.fill('2.3 cm');
+      await input.press('Enter');
+      assert.equal(await measure.textContent(), '23 mm');
+      await tool('Apply extrusion').tap();
+      await editor.getByText('Solid extruded.', { exact: true }).waitFor();
+      const [solid] = await model();
+      assert.equal(solid.kind, 'extrusion');
+      assert.deepEqual(solid.size, [23]);
+      assert.equal(solid.sketch.inputs.depth, '2.3 cm');
+      assert.ok(Math.abs(solid.sketch.size[0] - 2 * radius) < .01);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('the shell floor can be selected and sketched on through its cutter guide', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 430, height: 870 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        const pose = { rotation: [0, 0, 0], scale: [1, 1, 1] };
+        loadJsonData({ schemaVersion: 7, nodes: [{
+          id: 873, titleHtml: 'Open shell', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          canvasModels: [{ id: 1, model: { solids: [
+            { ...pose, id: 1, kind: 'box', name: 'Shell', size: [48, 38, 24], position: [0, 0, 0] },
+            { ...pose, id: 2, kind: 'box', name: 'Hollowing box', size: [36, 26, 20], position: [0, 0, 4], cutTarget: 1 }
+          ] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const surface = editor.locator('.modeling-stage canvas');
+      const selectCutter = async () => {
+        await tool('Model tools').tap();
+        await tool('Top').tap();
+        await tool('Model tools').tap();
+        await tool('Solids and coordinates').tap();
+        await tool('Hollowing box').tap();
+        assert.equal(await tool('Hollowing box').getAttribute('aria-pressed'), 'true');
+        await tool('Model tools').tap();
+        await editor.locator('.modeling-sheet').getByRole('button', { name: 'Close', exact: true }).tap();
+      };
+      const tapCenter = async (dx = 0, dy = 0) => {
+        const { x, y, width, height } = await surface.boundingBox();
+        await page.touchscreen.tap(x + width / 2 + dx, y + height / 2 + dy);
+      };
+      const saveOnFloor = async () => {
+        await tool('Top view').waitFor();
+        await tool('Sketch options').tap();
+        await tool('Circle').tap();
+        await tapCenter();
+        await tapCenter(24);
+        await tool('Save sketch').tap();
+        const sketch = await page.evaluate(() => nodes[0].canvasModels[0].model.solids.at(-1));
+        assert.equal(sketch.kind, 'sketch');
+        assert.equal(sketch.anchor.id, 1, 'The sketch belongs to the shell');
+        assert.ok(Math.abs(sketch.position[2] - (-6)) < .001, 'The sketch is on the cavity floor');
+      };
+
+      await selectCutter();
+      await tool('Pointer').tap();
+      await tapCenter();
+      await tapCenter();
+      await editor.getByText('Face selected. Choose Sketch to draw.', { exact: true }).waitFor();
+      await tool('Sketch').tap();
+      await saveOnFloor();
+
+      await selectCutter();
+      await tool('Sketch options').tap();
+      await tool('Pick face').tap();
+      await tapCenter(24, -10);
+      await saveOnFloor();
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Extrude pushes and pulls the shell floor with an editable cavity depth', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 430, height: 870 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const overlay = editor.locator('.modeling-extrusion-overlay');
+      const value = overlay.getByRole('button', { name: /Edit cavity depth/ });
+      const features = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      async function pickFloor() {
+        await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+        await tool('Model tools').tap();
+        await tool('Top').tap();
+        await tool('Extrude profile').tap();
+        const { x, y, width, height } = await editor.locator('.modeling-stage canvas').boundingBox();
+        await page.touchscreen.tap(x + width / 2, y + height / 2);
+        await value.waitFor();
+      }
+
+      for (const kind of ['box', 'extrusion']) {
+        await page.evaluate(kind => {
+          const pose = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
+          const cutter = kind === 'box' ? { position: [0, 0, 4], size: [36, 26, 20] } : {
+            start: -6, size: [20], profile: [[-18,-13],[18,-13],[18,13],[-18,13]],
+            sketch: { tool: 'center', origin: [0, 0], size: [36, 26], unit: 'mm',
+              inputs: { origin: ['0','0'], size: ['36','26'], start: '-6', depth: '20' } }
+          };
+          loadJsonData({ schemaVersion: 7, nodes: [{
+            id: 874, titleHtml: 'Adjust the cavity floor', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+            canvasModels: [{ id: 1, model: { solids: [
+              { ...pose, id: 1, kind: 'box', name: 'Shell', size: [48, 38, 24] },
+              { ...pose, ...cutter, id: 2, kind, name: 'Cutter', cutTarget: 1 }
+            ] } }]
+          }] });
+          selectAndPan(nodes[0]);
+        }, kind);
+        const original = await features();
+        await pickFloor();
+        assert.equal(await value.textContent(), '18 mm', 'Depth starts at the rim of the shell');
+        if (kind === 'box') {
+          const client = await page.context().newCDPSession(page);
+          async function dragHandle(dy) {
+            const handle = await overlay.locator('.extrusion-tip').boundingBox();
+            const x = handle.x + handle.width / 2, y = handle.y + handle.height / 2;
+            await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+            await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y + dy }] });
+            await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          }
+          await dragHandle(12);
+          assert.ok(Number.parseFloat(await value.textContent()) > 18);
+          await dragHandle(-32);
+          assert.ok(Number.parseFloat(await value.textContent()) < 18);
+          assert.deepEqual(await features(), original, 'Dragging only previews the cut');
+        }
+        await value.tap();
+        const depth = overlay.getByRole('textbox', { name: 'Cavity depth', exact: true });
+        await depth.fill('24 mm');
+        await depth.press('Enter');
+        assert.equal(await depth.getAttribute('aria-invalid'), 'true', 'The depth must keep a floor');
+        await depth.fill('1.5 cm');
+        await depth.press('Enter');
+        assert.equal(await value.textContent(), '15 mm');
+        await tool('Apply shape').tap();
+        const [shell, cutter] = await features();
+        assert.deepEqual(shell, original[0]);
+        assert.equal(cutter.cutTarget, shell.id);
+        if (kind === 'box') {
+          assert.deepEqual(cutter.size.slice(0, 2), [36, 26]);
+          assert.ok(Math.abs(cutter.size[2] - 17) < 1e-6);
+          assert.ok(Math.abs(cutter.position[2] - 5.5) < 1e-6);
+          assert.ok(Math.abs(cutter.position[2] + cutter.size[2] / 2 - 14) < 1e-6);
+        } else {
+          assert.ok(Math.abs(cutter.size[0] - 17) < 1e-6);
+          assert.ok(Math.abs(cutter.start - (-3)) < 1e-6);
+          assert.ok(Math.abs(cutter.start + cutter.size[0] - 14) < 1e-6);
+          assert.ok(Math.abs(Number.parseFloat(cutter.sketch.inputs.depth) - 17) < 1e-6);
+        }
+        await tool('Undo').tap();
+        assert.deepEqual(await features(), original);
+        await tool('Redo').tap();
+        assert.deepEqual(await features(), [shell, cutter]);
+        await tool('Done').tap();
+        await editor.waitFor({ state: 'detached' });
+        await pickFloor();
+        assert.equal(await value.textContent(), '15 mm');
+        await tool('Cancel shaping').tap();
+        await tool('Done').tap();
+        await editor.waitFor({ state: 'detached' });
+      }
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => loadJsonData({ schemaVersion: 7, nodes: [{ id: 875, titleHtml: 'Empty map' }] }));
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Cavity depth.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 874);
+      await page.evaluate(() => selectAndPan(nodes[0]));
+      await pickFloor();
+      assert.equal(await value.textContent(), '15 mm');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Extrude adjusts an inside wall with an editable thickness and keeps the shell fixed', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 430, height: 870 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const surface = editor.locator('.modeling-stage canvas');
+      const overlay = editor.locator('.modeling-extrusion-overlay');
+      const value = overlay.getByRole('button', { name: /Edit wall thickness/ });
+      const features = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} ≈ ${expected}`);
+
+      async function pickWall() {
+        await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+        await tool('Extrude profile').tap();
+        const { x, y, width, height } = await surface.boundingBox();
+        await page.touchscreen.tap(x + width / 2, y + height / 2 - width * .19);
+        await value.waitFor();
+      }
+
+      for (const kind of ['box', 'extrusion']) {
+        await page.evaluate(kind => {
+          const pose = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
+          const cutter = kind === 'box' ? { position: [0, 0, 4], size: [36, 26, 20] } : {
+            start: -6, size: [20], profile: [[-18,-13],[18,-13],[18,13],[-18,13]],
+            sketch: { tool: 'center', origin: [0, 0], size: [36, 26], unit: 'mm',
+              inputs: { origin: ['0','0'], size: ['36','26'], start: '-6', depth: '20' } }
+          };
+          loadJsonData({ schemaVersion: 7, nodes: [{
+            id: 876, titleHtml: 'Adjust the inside wall', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+            modelNodeView: { direction: [1 / Math.sqrt(5), 0, 2 / Math.sqrt(5)], roll: 0 },
+            canvasModels: [{ id: 1, model: { solids: [
+              { ...pose, id: 1, kind: 'box', name: 'Shell', size: [48, 38, 24] },
+              { ...pose, ...cutter, id: 2, kind, name: 'Cutter', cutTarget: 1 }
+            ] } }]
+          }] });
+          selectAndPan(nodes[0]);
+        }, kind);
+        const original = await features();
+        await pickWall();
+        assert.equal(await value.textContent(), '6 mm');
+
+        if (kind === 'box') {
+          const client = await page.context().newCDPSession(page);
+          async function dragHandle(pixels) {
+            const [base, tip] = (await overlay.locator('.extrusion-axis').getAttribute('points'))
+              .split(' ').map(point => point.split(',').map(Number));
+            const [dx, dy] = tip.map((value, i) => value - base[i]);
+            const extent = Math.hypot(dx, dy);
+            const { x, y } = await surface.boundingBox();
+            const start = { x: x + tip[0], y: y + tip[1] };
+            await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+            await client.send('Input.dispatchTouchEvent', { type: 'touchMove',
+              touchPoints: [{ x: start.x + pixels * dx / extent, y: start.y + pixels * dy / extent }] });
+            await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          }
+          await dragHandle(11);
+          assert.ok(Number.parseFloat(await value.textContent()) > 6, 'Drag into the cavity to thicken the wall');
+          await dragHandle(-26);
+          assert.ok(Number.parseFloat(await value.textContent()) < 6, 'Drag outward to thin the wall');
+          assert.deepEqual(await features(), original);
+        }
+
+        await value.tap();
+        const thickness = overlay.getByRole('textbox', { name: 'Wall thickness', exact: true });
+        await thickness.fill('0 mm');
+        await thickness.press('Enter');
+        assert.equal(await thickness.getAttribute('aria-invalid'), 'true');
+        await thickness.fill('0.9 cm');
+        await thickness.press('Enter');
+        assert.equal(await value.textContent(), '9 mm');
+        await tool('Apply shape').tap();
+        const [shell, cutter] = await features();
+        assert.deepEqual(shell, original[0]);
+        assert.equal(cutter.cutTarget, shell.id);
+        if (kind === 'box') {
+          near(cutter.size[0], 33);
+          near(cutter.position[0] - cutter.size[0] / 2, -15);
+          near(cutter.position[0] + cutter.size[0] / 2, 18);
+          assert.deepEqual(cutter.position.slice(1), original[1].position.slice(1));
+          assert.deepEqual(cutter.size.slice(1), original[1].size.slice(1));
+        } else {
+          near(cutter.profile[0][0], -15);
+          near(cutter.profile[1][0], 18);
+          near(cutter.sketch.origin[0], 1.5);
+          near(cutter.sketch.size[0], 33);
+          assert.equal(cutter.start, original[1].start);
+          assert.deepEqual(cutter.size, original[1].size);
+        }
+        await tool('Undo').tap();
+        assert.deepEqual(await features(), original);
+        await tool('Redo').tap();
+        assert.deepEqual(await features(), [shell, cutter]);
+        await tool('Done').tap();
+        await editor.waitFor({ state: 'detached' });
+      }
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => loadJsonData({ schemaVersion: 7, nodes: [{ id: 877, titleHtml: 'Empty map' }] }));
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Wall thickness.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 876);
+      await page.evaluate(() => selectAndPan(nodes[0]));
+      await pickWall();
+      assert.equal(await value.textContent(), '9 mm');
+      await tool('Cancel shaping').tap();
+      await tool('Model tools').tap();
+      await tool('Top').tap();
+      const { x, y, width, height } = await surface.boundingBox();
+      await tool('Pointer').tap();
+      await tool('Extrude profile').tap();
+      await page.touchscreen.tap(x + width / 2, y + height / 2);
+      assert.equal(await overlay.getByRole('button', { name: /Edit cavity depth/ }).textContent(), '18 mm');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Extrude sets all four inside walls to one thickness with a single edit', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 430, height: 870 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const overlay = editor.locator('.modeling-extrusion-overlay');
+      const value = overlay.getByRole('button', { name: /Edit wall thickness/ });
+      const features = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-6, `${actual} ≈ ${expected}`);
+
+      async function pickWall() {
+        await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+        await tool('Extrude profile').tap();
+        const { x, y, width, height } = await editor.locator('.modeling-stage canvas').boundingBox();
+        await page.touchscreen.tap(x + width / 2, y + height / 2 - width * .17);
+        await value.waitFor();
+      }
+
+      for (const kind of ['box', 'extrusion']) {
+        await page.evaluate(kind => {
+          const pose = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
+          const cutter = kind === 'box' ? { position: [2, 1, 4], size: [36, 26, 20] } : {
+            start: -6, size: [20], profile: [[-16,-12],[20,-12],[20,14],[-16,14]],
+            sketch: { tool: 'center', origin: [2, 1], size: [36, 26], unit: 'mm',
+              inputs: { origin: ['2','1'], size: ['36','26'], start: '-6', depth: '20' } }
+          };
+          loadJsonData({ schemaVersion: 7, nodes: [{
+            id: 878, titleHtml: 'Equal cavity walls', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+            modelNodeView: { direction: [1 / Math.sqrt(5), 0, 2 / Math.sqrt(5)], roll: 0 },
+            canvasModels: [{ id: 1, model: { solids: [
+              { ...pose, id: 1, kind: 'box', name: 'Shell', size: [48, 38, 24] },
+              { ...pose, ...cutter, id: 2, kind, name: 'Cutter', cutTarget: 1 }
+            ] } }]
+          }] });
+          selectAndPan(nodes[0]);
+        }, kind);
+        const original = await features();
+        await pickWall();
+        assert.equal(await value.textContent(), '8 mm');
+        const walls = tool('All four walls');
+        assert.equal(await walls.getAttribute('aria-pressed'), 'false');
+        await walls.tap();
+        assert.equal(await walls.getAttribute('aria-pressed'), 'true');
+        assert.equal(await value.textContent(), 'Mixed');
+        assert.equal(await tool('Apply shape').isDisabled(), true);
+        assert.deepEqual(await features(), original);
+        await walls.tap();
+        assert.equal(await value.textContent(), '8 mm');
+        await walls.tap();
+        await value.tap();
+        const thickness = overlay.getByRole('textbox', { name: 'Wall thickness', exact: true });
+        assert.equal(await thickness.inputValue(), '');
+        await thickness.fill('19 mm');
+        await thickness.press('Enter');
+        assert.equal(await thickness.getAttribute('aria-invalid'), 'true');
+        await thickness.fill('0.9 cm');
+        await thickness.press('Enter');
+        assert.equal(await value.textContent(), '9 mm');
+        assert.deepEqual(await features(), original);
+        await tool('Apply shape').tap();
+
+        const [shell, cutter] = await features();
+        assert.deepEqual(shell, original[0]);
+        assert.equal(cutter.cutTarget, shell.id);
+        if (kind === 'box') {
+          near(cutter.position[0], 0);
+          near(cutter.position[1], 0);
+          near(cutter.size[0], 30);
+          near(cutter.size[1], 20);
+          assert.equal(cutter.position[2], original[1].position[2]);
+          assert.equal(cutter.size[2], original[1].size[2]);
+        } else {
+          assert.deepEqual(cutter.profile.map(point => point.map(Math.round)), [[-15,-10],[15,-10],[15,10],[-15,10]]);
+          near(cutter.sketch.origin[0], 0);
+          near(cutter.sketch.origin[1], 0);
+          near(cutter.sketch.size[0], 30);
+          near(cutter.sketch.size[1], 20);
+          assert.equal(cutter.start, original[1].start);
+          assert.deepEqual(cutter.size, original[1].size);
+        }
+        await tool('Undo').tap();
+        assert.deepEqual(await features(), original);
+        await tool('Redo').tap();
+        assert.deepEqual(await features(), [shell, cutter]);
+        await tool('Done').tap();
+        await editor.waitFor({ state: 'detached' });
+      }
+
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => loadJsonData({ schemaVersion: 7, nodes: [{ id: 879, titleHtml: 'Empty map' }] }));
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Equal cavity walls.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 878);
+      await page.evaluate(() => selectAndPan(nodes[0]));
+      await pickWall();
+      await tool('All four walls').tap();
+      assert.equal(await value.textContent(), '9 mm');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('pushing a profile into a face creates an editable blind cut', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 460, height: 860 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 7, nodes: [{
+          id: 869, titleHtml: 'Push into a face', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          canvasModels: [{ id: 1, model: { solids: [{
+            id: 1, name: 'Stock', kind: 'box', size: [50, 38, 20], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1]
+          }] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const surface = editor.locator('.modeling-stage canvas');
+      const overlay = editor.locator('.modeling-extrusion-overlay');
+      const features = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      const points = raw => raw.split(' ').map(point => point.split(',').map(Number));
+      await tool('Model tools').tap();
+      await tool('Top').tap();
+      await tool('Sketch options').tap();
+      await tool('Centered rectangle').tap();
+      await tool('Sketch options').tap();
+      await tool('Pick face').tap();
+      const stage = await surface.boundingBox();
+      const cx = stage.x + stage.width / 2, cy = stage.y + stage.height / 2;
+      await page.touchscreen.tap(cx, cy);
+      await tool('Top view').waitFor();
+      await page.touchscreen.tap(cx, cy);
+      await page.touchscreen.tap(cx + 43, cy - 35);
+      await tool('Extrude profile').tap();
+      assert.equal(await overlay.getAttribute('data-operation'), 'add');
+
+      const [base, end] = points(await overlay.locator('.extrusion-axis').getAttribute('points'));
+      const [dx, dy] = end.map((value, i) => value - base[i]);
+      const extent = Math.hypot(dx, dy);
+      const profile = points(await overlay.locator('polygon.extrusion-hit').first().getAttribute('points'));
+      const [px, py] = [0, 1].map(i => profile.reduce((sum, point) => sum + point[i], 0) / profile.length);
+      const { x: stageX, y: stageY } = await surface.boundingBox();
+      const x = stageX + px, y = stageY + py;
+      const touch = await page.context().newCDPSession(page);
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      await touch.send('Input.dispatchTouchEvent', {
+        type: 'touchMove', touchPoints: [{ x: x - 54 * dx / extent, y: y - 54 * dy / extent }]
+      });
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await overlay.getByRole('button', { name: 'Cut', exact: true, pressed: true }).waitFor();
+      const [cutBase, cutEnd] = points(await overlay.locator('.extrusion-axis').getAttribute('points'));
+      assert.ok((cutEnd[0] - cutBase[0]) * dx + (cutEnd[1] - cutBase[1]) * dy < 0,
+        'The arrow reverses to point into the cut');
+      const readout = overlay.getByRole('button', { name: /Edit cut depth/ });
+      assert.ok(Number.parseFloat(await readout.textContent()) > 0);
+      assert.equal((await features()).length, 1);
+      await readout.tap();
+      const cutInput = overlay.getByRole('textbox', { name: 'Cut depth', exact: true });
+      await cutInput.fill('6 mm');
+      await cutInput.press('Enter');
+      assert.equal(await readout.textContent(), '6 mm');
+      await tool('Apply cut').tap();
+      await editor.getByText('Cutter added.', { exact: true }).waitFor();
+      const [stock, cutter] = await features();
+      assert.deepEqual(stock.size, [50, 38, 20]);
+      assert.deepEqual(cutter.size, [6]);
+      assert.equal(cutter.anchor.id, stock.id);
+      assert.equal(cutter.cutTarget, stock.id);
+      assert.equal(cutter.reverse, true);
+
+      await tool('Model tools').tap();
+      await tool('Front').tap();
+      await tool('Model tools').tap();
+      await editor.locator('.modeling-sheet').getByRole('button', { name: 'Wireframe', exact: true }).tap();
+      await tool('Sketch dimension').tap();
+      const ruler = editor.locator('.modeling-dimension-overlay');
+      const hover = ruler.locator('.hover-geometry[data-dimension-target^="1:solid-edge-"]');
+      let wall;
+      for (let y = cy - 22; y > cy - 108 && !wall; y -= 9) {
+        for (let x = cx - 94; x < cx + 94; x += 8) {
+          await page.mouse.move(x, y);
+          if (!await hover.count()) continue;
+          const [a, b] = points(await hover.getAttribute('points'));
+          const height = Math.abs(a[1] - b[1]);
+          if (height > 5 && height < stage.height * .18 && Math.abs(a[0] - b[0]) < 1) {
+            wall = [stage.x + (a[0] + b[0]) / 2, stage.y + (a[1] + b[1]) / 2];
+            break;
+          }
+        }
+      }
+      assert.ok(wall, 'Locate a vertical wall of the finished pocket');
+      await page.mouse.move(...wall);
+      await page.mouse.down();
+      await page.mouse.move(wall[0] + 48, wall[1]);
+      await page.mouse.up();
+      const length = ruler.getByRole('button', { name: /Edit edge length/ });
+      assert.equal(Number.parseFloat(await length.textContent()), 6);
+      await length.click();
+      const distance = ruler.getByRole('textbox', { name: 'Dimension value', exact: true });
+      await distance.fill('8');
+      await distance.press('Enter');
+      assert.deepEqual((await features())[1].size, [8]);
+      assert.deepEqual((await features())[0].size, [50, 38, 20]);
+      await tool('Undo').tap();
+      assert.deepEqual((await features())[1].size, [6]);
+      await tool('Redo').tap();
+      assert.deepEqual((await features())[1].size, [8]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('additional 3D shapes and formula text labels extrude and reopen offline', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, name: 'Sketch shapes', nodes: [
+          { id: 970, titleHtml: 'Sketch shapes', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252 },
+          { id: 971, parentId: 970, titleHtml: '6', name: 'TileSides' },
+          { id: 972, parentId: 970, titleHtml: 'OB', name: 'Marking' }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      const open = () => page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const sheet = editor.locator('.modeling-sheet');
+      const field = name => sheet.getByLabel(name, { exact: true });
+      const choose = async name => {
+        await tool('Sketch options').tap();
+        await tool(name).tap();
+      };
+      const tap = async (u = 0, v = 0) => {
+        const { x, y, width, height } = await editor.locator('.modeling-stage canvas').boundingBox();
+        await page.touchscreen.tap(x + width / 2 + u, y + height / 2 + v);
+      };
+      const extrude = async (method = 'linear') => {
+        await openExtrusionOptions(editor, 'tap');
+        if (method === 'revolve') {
+          await sheet.getByLabel('Extrusion type').selectOption('revolve');
+          await sheet.getByLabel('Rotation axis').selectOption('edge:1');
+        } else await field('Depth').fill('4');
+        await tool('Extrude').tap();
+        await editor.getByText('Solid extruded.', { exact: true }).waitFor();
+      };
+      const data = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      await open();
+      await choose('Ellipse');
+      await faceSketchPlane(editor);
+      await tap();
+      await tap(46, 28);
+      assert.ok(await tool('Sketch width').isVisible());
+      await extrude();
+      assert.notEqual((await data())[0].sketch.size[0], (await data())[0].sketch.size[1]);
+
+      for (const [name, input, inside] of [
+        ['Inscribed polygon', '$TileSides', true], ['Circumscribed polygon', '5', false]
+      ]) {
+        await choose(name);
+        await faceSketchPlane(editor);
+        await tap();
+        await tap(43, 0);
+        await tool('Sketch options').tap();
+        await tool('Polygon settings').tap();
+        await field('Sides').fill(input);
+        await tool('Apply polygon settings').tap();
+        await extrude();
+        const { profile, sketch } = (await data()).at(-1);
+        const [a, b] = profile;
+        const point = inside ? a : a.map((value, i) => (value + b[i]) / 2);
+        assert.equal(profile.length, inside ? 6 : 5);
+        assert.ok(Math.abs(Math.hypot(point[0] - sketch.origin[0], point[1] - sketch.origin[1]) - sketch.size[0] / 2) < 1e-6);
+      }
+
+      await choose('Center point arc');
+      await faceSketchPlane(editor);
+      await tap();
+      await tap(0, -42);
+      await tap(0, 42);
+      await tool('Sketch options').tap();
+      await tool('Close with line').tap();
+      await extrude('revolve');
+      const revolved = (await data()).at(-1);
+      assert.equal(revolved.sketch.path.segments[0].kind, 'centerArc');
+      assert.equal(revolved.revolve.axis, 'edge:1');
+
+      await choose('Text label');
+      await tool('Sketch options').tap();
+      await tool('Pick face').tap();
+      await tap();
+      await faceSketchPlane(editor);
+      await tap();
+      const label = field('Label text');
+      await label.fill('$Mark');
+      const suggestion = editor.getByRole('option', { name: '$Marking', exact: true });
+      await suggestion.tap();
+      assert.equal(await label.inputValue(), '$Marking');
+      await label.fill('=LET($labelText, CONCAT($Marking," 8"))');
+      await field('Letter height').fill('8');
+      await tool('Apply label').tap();
+      await tool('Save sketch').tap();
+      assert.equal((await data()).at(-1).kind, 'sketch');
+      await extrude();
+      const text = (await data()).at(-1);
+      assert.equal(text.sketch.text, 'OB 8');
+      assert.ok(text.anchor?.id);
+      await tool('Done').tap();
+
+      await page.evaluate(() => {
+        nodes[1].titleHtml = '7';
+        nodes[2].titleHtml = 'BBB';
+        renderMapLayout(true, true);
+      });
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => loadJsonData({ schemaVersion: 9, nodes: [{ id: 975, titleHtml: 'Empty test map' }] }));
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Sketch shapes.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 970);
+      assert.equal(await page.evaluate(() => evalFormula('$labelText', namedFormulaNodes(nodes), nodes[0])), 'BBB 8');
+
+      await page.evaluate(() => selectAndPan(nodes[0]));
+      await open();
+      await tool('Model tools').tap();
+      await tool('Solids and coordinates').tap();
+      const polygon = (await data())[1];
+      await editor.locator('[data-feature-id="' + polygon.id + '"]').getByRole('button', { name: polygon.name, exact: true }).tap();
+      const details = await editor.locator('.modeling-panel p').filter({ hasText: 'Volume' }).first().textContent();
+      const expected = 7 / 2 * (polygon.sketch.size[0] / 2) ** 2 * Math.sin(2 * Math.PI / 7) * polygon.size[0];
+      assert.ok(Math.abs(Number(details.match(/Volume ([\d,.]+)/)[1].replaceAll(',', '')) - expected) < .001);
+      await tool(text.name).tap();
+      await tool('Edit sketch').tap();
+      assert.equal(await field('Label text').inputValue(), '=LET($labelText, CONCAT($Marking," 8"))');
+      await tool('Apply label').tap();
+      await tool('Done').tap();
+      assert.equal((await data()).at(-1).sketch.text, 'BBB 8');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('line arc and spline sketches make revolves and circle sweeps and survive a JMM round trip', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 4, name: 'Profile construction', nodes: [
+          { id: 848, titleHtml: 'Profile construction', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252 }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      const open = () => page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const sheet = editor.locator('.modeling-sheet');
+      const chooseSketch = async name => {
+        await tool('Sketch options').tap();
+        await tool(name).tap();
+      };
+      const tap = async (u, v) => {
+        const { x, y, width, height } = await editor.locator('.modeling-stage canvas').boundingBox();
+        await page.touchscreen.tap(x + width / 2 + u, y + height / 2 + v);
+      };
+      const form = async method => {
+        await openExtrusionOptions(editor, 'tap');
+        await sheet.getByLabel('Extrusion type').selectOption(method);
+      };
+      const submit = async () => {
+        await tool('Extrude').tap();
+        await editor.getByText('Solid extruded.', { exact: true }).waitFor();
+      };
+      const data = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      await open();
+      await tool('Model tools').tap();
+      await tool('Top').tap();
+      await chooseSketch('Arc');
+      await tap(0, -62);
+      await tap(62, 0);
+      await tap(0, 62);
+      await chooseSketch('Line');
+      await tap(0, -62);
+      await form('revolve');
+      await sheet.getByLabel('Rotation axis').selectOption('edge:1');
+      await submit();
+      const [sphere] = await data();
+      assert.deepEqual(sphere.sketch.path.segments.map(segment => segment.kind), ['arc', 'line']);
+      assert.deepEqual([sphere.revolve.start, sphere.revolve.stop], [0, 360]);
+
+      await chooseSketch('Line');
+      await tap(-36, 36);
+      await tap(34, 36);
+      await tap(-36, -66);
+      await tap(-36, 36);
+      await form('revolve');
+      await sheet.getByLabel('Rotation axis').selectOption('edge:2');
+      await sheet.getByLabel('Start angle', { exact: true }).fill('25');
+      await sheet.getByLabel('Stop angle', { exact: true }).fill('=25+180');
+      await submit();
+      const cone = (await data())[1];
+      assert.equal(cone.revolve.axis, 'edge:2');
+      assert.deepEqual([cone.revolve.start, cone.revolve.stop], [25, 205]);
+      assert.equal(cone.revolve.inputs.stop, '=25+180');
+
+      await chooseSketch('Circle');
+      await tap(0, 0);
+      await tap(16, 0);
+      await form('sweep');
+      await tool('Path plane U').tap();
+      await faceSketchPlane(editor);
+      await tap(0, -50);
+      await chooseSketch('Spline');
+      await tap(0, -74);
+      await tap(34, -92);
+      await tap(62, -102);
+      await tool('Use path').tap();
+      await sheet.getByText('Path ready.', { exact: true }).waitFor();
+      await submit();
+      const [, , circle, path, tube] = await data();
+      assert.equal(circle.kind, 'sketch');
+      assert.equal(circle.sketch.tool, 'circle');
+      assert.equal(path.kind, 'sketch');
+      assert.deepEqual(path.sketch.path.segments.map(segment => segment.kind), ['line', 'spline']);
+      assert.deepEqual(tube.sweep, { profileId: circle.id, pathId: path.id });
+
+      await tool('Done').tap();
+      const before = JSON.parse(JSON.stringify(await data()));
+      assert.equal(await page.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content).schemaVersion), 7);
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => loadJsonData({ schemaVersion: 4, nodes: [{ id: 849, titleHtml: 'Empty test map' }] }));
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Profile construction.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 848 && nodes[0]?.canvasModels[0]?.model.solids.length === 5);
+      assert.deepEqual(JSON.parse(JSON.stringify(await data())), before);
+      await page.locator('.model-node-view img').tap();
+      await open();
+      await tool('Model tools').tap();
+      await tool('Solids and coordinates').tap();
+      await tool('Sweep').tap();
+      assert.equal(await tool('Edit path').isVisible(), true);
+      await tool('Edit circle').tap();
+      await tool('Sketch radius').tap();
+      const radiusInput = editor.getByRole('textbox', { name: 'Radius on sketch', exact: true });
+      await radiusInput.fill(String(circle.sketch.size[0]));
+      await radiusInput.press('Enter');
+      await tool('Save sketch').tap();
+      const edited = await data();
+      assert.equal(edited[2].sketch.size[0], circle.sketch.size[0] * 2);
+      assert.deepEqual(edited[4].sweep, tube.sweep);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('flat circle and path sketches stay on their planes and update a linked sweep after reopening', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(14000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 5, name: 'Flat sketches', nodes: [
+          { id: 851, titleHtml: 'Flat sketches', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252 }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      const preview = page.locator('.model-node-view');
+      const open = () => preview.getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const sheet = editor.locator('.modeling-sheet');
+      const data = () => page.evaluate(() => JSON.parse(JSON.stringify(nodes[0].canvasModels[0].model.solids)));
+      const tap = async (u, v) => {
+        const { x, y, width, height } = await editor.locator('.modeling-stage canvas').boundingBox();
+        await page.touchscreen.tap(x + width / 2 + u, y + height / 2 + v);
+      };
+      await open();
+      await tool('Model tools').tap();
+      await tool('Top').tap();
+      await tool('Sketch options').tap();
+      await tool('Circle').tap();
+      await tap(0, 0);
+      await tap(28, 0);
+      await tool('Save sketch').tap();
+      const [circle] = await data();
+      assert.equal(circle.kind, 'sketch');
+      assert.equal(circle.sketch.tool, 'circle');
+      assert.ok(circle.sketch.size[0] > 0);
+      await openExtrusionOptions(editor, 'tap');
+      await sheet.getByLabel('Extrusion type').selectOption('sweep');
+      await tool('Path plane U').tap();
+      await faceSketchPlane(editor);
+      await tool('Save path').waitFor({ state: 'hidden' });
+      await tap(0, -52);
+      await tool('Sketch options').tap();
+      await tool('Spline').tap();
+      await tap(0, -74);
+      await tap(32, -91);
+      await tap(55, -103);
+      await tool('Save path').tap();
+      const flat = await data();
+      assert.deepEqual(flat[0], circle);
+      assert.equal(flat[1].kind, 'sketch');
+      assert.deepEqual(flat[1].rotation, [90, 0, 0]);
+      assert.deepEqual(flat[1].sketch.path.segments.map(segment => segment.kind), ['line', 'spline']);
+      assert.equal(flat[1].sketch.path.closed, false);
+      await tool('Done').tap();
+      const image = preview.getByRole('img', { name: '3D model' });
+      await image.evaluate(async element => {
+        await element.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = element.naturalWidth;
+        canvas.height = element.naturalHeight;
+        const context = canvas.getContext('2d');
+        context.drawImage(element, 0, 0);
+        if (!context.getImageData(0, 0, canvas.width, canvas.height).data.some((value, i) => i % 4 === 3 && value)) {
+          throw new Error('The Canvas preview is missing both flat sketches.');
+        }
+      });
+      assert.equal(await page.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content).schemaVersion), 6);
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => loadJsonData({ schemaVersion: 5, nodes: [{ id: 852, titleHtml: 'Empty test map' }] }));
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Flat sketches.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 851 && nodes[0]?.canvasModels[0]?.model.solids.length === 2);
+      assert.deepEqual(await data(), flat);
+
+      await preview.getByRole('img', { name: '3D model' }).tap();
+      await open();
+      await tool('Model tools').tap();
+      await tool('Solids and coordinates').tap();
+      await tool('Circle sketch').tap();
+      await openExtrusionOptions(editor, 'tap');
+      await sheet.getByLabel('Extrusion type').selectOption('sweep');
+      await sheet.getByLabel('Saved path').selectOption({ label: 'Path sketch' });
+      await tool('Extrude').tap();
+      await editor.getByText('Solid extruded.', { exact: true }).waitFor();
+      const swept = await data();
+      assert.equal(swept.length, 3);
+      assert.equal(swept[0].kind, 'sketch');
+      assert.deepEqual(swept[0].profile, flat[0].profile);
+      assert.deepEqual(swept[1], flat[1]);
+      assert.deepEqual(swept[2].sweep, { profileId: flat[0].id, pathId: flat[1].id });
+      const showSweep = async () => {
+        await tool('Model tools').tap();
+        await tool('Solids and coordinates').tap();
+        await tool('Sweep').tap();
+      };
+      const volume = async () => {
+        const detail = await editor.locator('.modeling-panel p').filter({ hasText: 'Volume' }).first().textContent();
+        return Number(detail.match(/Volume (.+) units/)[1].replace(/,/g, ''));
+      };
+      await showSweep();
+      const originalVolume = await volume();
+      assert.ok(originalVolume > 0);
+      await tool('Edit circle').tap();
+      await tool('Sketch radius').tap();
+      const radius = editor.getByRole('textbox', { name: 'Radius on sketch', exact: true });
+      await radius.fill(String(flat[0].sketch.size[0]));
+      await radius.press('Enter');
+      await tool('Save sketch').tap();
+      assert.equal((await data())[0].sketch.size[0], flat[0].sketch.size[0] * 2);
+      await showSweep();
+      const widerVolume = await volume();
+      assert.ok(Math.abs(widerVolume / originalVolume - 4) < .02,
+        `Volume ${widerVolume} should be about four times ${originalVolume} after doubling the radius`);
+      await tool('Edit path').tap();
+      await tool('Sketch options').tap();
+      await tool('Remove last segment').tap();
+      await tool('Save sketch').tap();
+      await showSweep();
+      const shorterVolume = await volume();
+      assert.ok(shorterVolume < widerVolume * .85, `Volume should drop from ${widerVolume} after shortening the path, got ${shorterVolume}`);
+      assert.deepEqual((await data())[2].sweep, swept[2].sweep);
+      assert.deepEqual((await data())[1].sketch.path.segments.map(segment => segment.kind), ['line']);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('spline point Undo and Redo keep the sweep draft and saved circle', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 7, nodes: [
+          { id: 855, titleHtml: 'Point history', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252 }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      await tool('Model tools').tap();
+      await tool('Top').tap();
+      const sheet = editor.locator('.modeling-sheet');
+      const hint = () => editor.locator('.modeling-stage-panel .modeling-hint').textContent();
+      const data = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      const choose = async name => {
+        await tool('Sketch options').tap();
+        await tool(name).tap();
+      };
+      const tap = async (dx, dy) => {
+        const { x, y, width, height } = await editor.locator('.modeling-stage canvas').boundingBox();
+        await page.touchscreen.tap(x + width / 2 + dx, y + height / 2 + dy);
+      };
+      await choose('Circle');
+      await tap(0, 0);
+      await tap(26, 0);
+      await tool('Save sketch').tap();
+      const [originalCircle] = await data();
+      assert.equal(await tool('Undo').isEnabled(), true);
+      await openExtrusionOptions(editor, 'tap');
+      await sheet.getByLabel('Extrusion type').selectOption('sweep');
+      await tool('Path plane U').tap();
+      await faceSketchPlane(editor);
+      await choose('Spline');
+      assert.equal(await tool('Undo').isDisabled(), true);
+
+      await tap(0, -72);
+      assert.match(await hint(), /second spline control point/);
+      await page.keyboard.press('Control+z');
+      assert.match(await hint(), /first spline control point/);
+      assert.equal(await tool('Undo').isDisabled(), true);
+      assert.deepEqual(await data(), [originalCircle]);
+      await tool('Redo').tap();
+      assert.match(await hint(), /second spline control point/);
+
+      await tap(60, -124);
+      assert.match(await hint(), /end of the spline/);
+      await choose('Undo point');
+      assert.match(await hint(), /second spline control point/);
+      await tool('Redo').tap();
+      assert.match(await hint(), /end of the spline/);
+      await tap(119, -124);
+      await tool('Use path').tap();
+      await sheet.getByText('Path ready.', { exact: true }).waitFor();
+      await tool('Path plane U').tap();
+      await faceSketchPlane(editor);
+      await tool('Undo').tap();
+      assert.match(await hint(), /end of the spline/);
+      await tool('Undo').tap();
+      assert.match(await hint(), /second spline control point/);
+      await page.keyboard.press('Control+Shift+z');
+      assert.match(await hint(), /end of the spline/);
+      await tap(145, -136);
+      assert.equal(await tool('Redo').isDisabled(), true);
+      await tool('Use path').tap();
+      await tool('Extrude').tap();
+      await editor.getByText('Solid extruded.', { exact: true }).waitFor();
+      const [circle, path, sweep] = await data();
+      assert.equal(circle.id, originalCircle.id);
+      assert.deepEqual(sweep.sweep, { profileId: circle.id, pathId: path.id });
+      assert.equal(path.sketch.path.segments.length, 1);
+      assert.equal(path.sketch.path.segments[0].kind, 'spline');
+      const [first, second, end] = path.sketch.path.segments[0].points;
+      assert.ok(first[0] === 0 && first[1] > 0 && second[0] > 0 && end[0] > second[0]);
+
+      await tool('Undo').tap();
+      assert.deepEqual(await data(), [originalCircle]);
+      await tool('Redo').tap();
+      assert.equal((await data()).length, 3);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('spline control handles can be dragged before and after creating a linked sweep', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true,
+      reducedMotion: 'reduce' });
+    page.setDefaultTimeout(14000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 7, nodes: [
+          { id: 857, titleHtml: 'Sweep control points', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252 }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      await tool('Model tools').tap();
+      await tool('Top').tap();
+      const sheet = editor.locator('.modeling-sheet');
+      const hint = () => editor.locator('.modeling-stage-panel .modeling-hint').textContent();
+      const stage = editor.locator('.modeling-stage canvas');
+      const point = key => editor.locator(`[data-sketch-path-grip="${key}"]`);
+      const touch = await page.context().newCDPSession(page);
+      const center = async locator => {
+        const { x, y, width, height } = await locator.boundingBox();
+        return [x + width / 2, y + height / 2];
+      };
+      const tap = async (dx, dy) => {
+        const [x, y] = await center(stage);
+        await page.touchscreen.tap(x + dx, y + dy);
+      };
+      const drag = async (key, dx, dy) => {
+        const grip = point(key);
+        const [x, y] = await center(grip);
+        const send = (type, touchPoints) => touch.send('Input.dispatchTouchEvent', { type, touchPoints });
+        await send('touchStart', [{ x, y, id: 1 }]);
+        for (let i = 1; i <= 6; i++) await send('touchMove', [{ x: x + dx * i / 6, y: y + dy * i / 6, id: 1 }]);
+        await send('touchEnd', []);
+        const [endX, endY] = await center(grip);
+        return [endX - x, endY - y];
+      };
+      const showSweep = async () => {
+        await tool('Model tools').tap();
+        await tool('Solids and coordinates').tap();
+        await tool('Sweep').tap();
+      };
+      const volume = async () => {
+        const detail = await editor.locator('.modeling-panel p').filter({ hasText: 'Volume' }).first().textContent();
+        return Number(detail.match(/Volume (.+) units/)[1].replace(/,/g, ''));
+      };
+      const features = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      await tool('Sketch options').tap();
+      await tool('Circle').tap();
+      await tap(0, 0);
+      await tap(18, 0);
+      await openExtrusionOptions(editor, 'tap');
+      await sheet.getByLabel('Extrusion type').selectOption('sweep');
+      await tool('Path plane U').tap();
+      await faceSketchPlane(editor);
+      await tool('Sketch options').tap();
+      await tool('Spline').tap();
+      await tap(0, -64);
+      await tap(55, -122);
+      assert.equal(await point('0:1').getAttribute('data-control-point'), '');
+      const pendingDrag = await drag('0:1', 28, 16);
+      assert.ok(pendingDrag[0] > 20 && pendingDrag[1] > 10);
+      assert.match(await hint(), /end of the spline/);
+      const constrainedDrag = await drag('0:0', 27, -19);
+      assert.ok(Math.abs(constrainedDrag[0]) < 1 && constrainedDrag[1] < -12);
+      await tap(126, -141);
+      const beforeDrag = await center(point('0:1'));
+      await drag('0:1', -36, 19);
+      const afterDrag = await center(point('0:1'));
+      assert.ok(afterDrag[0] < beforeDrag[0] - 24);
+      const waitForHandle = position => page.waitForFunction(([x, y]) => {
+        const grip = document.querySelector('[data-sketch-path-grip="0:1"]:not([hidden])');
+        const bounds = grip?.getBoundingClientRect();
+        return bounds && Math.abs(bounds.left + bounds.width / 2 - x) < 1
+          && Math.abs(bounds.top + bounds.height / 2 - y) < 1;
+      }, position);
+      await tool('Undo').tap();
+      await waitForHandle(beforeDrag);
+      await page.keyboard.press('Control+Shift+z');
+      await waitForHandle(afterDrag);
+      await tool('Use path').tap();
+      await tool('Extrude').tap();
+      await editor.getByText('Solid extruded.', { exact: true }).waitFor();
+      const [, originalPath, sweep] = await features();
+      await showSweep();
+      const originalVolume = await volume();
+      await tool('Edit path').tap();
+      await faceSketchPlane(editor);
+      assert.equal(await point('-1:0').getAttribute('data-locked'), '');
+      const editedFirst = await drag('0:0', 30, -32);
+      assert.ok(Math.abs(editedFirst[0]) < 1 && editedFirst[1] < -20);
+      const editedSecond = await drag('0:1', -65, -45);
+      assert.ok(editedSecond[0] < -40 && editedSecond[1] < -30);
+      await tool('Save sketch').tap();
+      const [, editedPath, updatedSweep] = await features();
+      const [first, second] = editedPath.sketch.path.segments[0].points;
+      assert.equal(first[0], 0);
+      assert.notEqual(first[1], originalPath.sketch.path.segments[0].points[0][1]);
+      assert.notDeepEqual(second, originalPath.sketch.path.segments[0].points[1]);
+      assert.deepEqual(updatedSweep.sweep, sweep.sweep);
+      await showSweep();
+      const rebuiltVolume = await volume();
+      assert.ok(rebuiltVolume > 0 && Math.abs(rebuiltVolume / originalVolume - 1) > .005);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('the 3D workbench saves editable formula sketches and anchored live cutters', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 3, nodes: [{
+          id: 812, titleHtml: 'Workshop', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          canvasModels: [{ id: 1, model: { solids: [{
+            id: 1, kind: 'box', name: 'Base', size: [44, 34, 20], position: [0, 0, 0],
+            rotation: [0, 0, 0], scale: [1, 1, 1]
+          }] } }]
+        }, { id: 813, parentId: 812, titleHtml: '8', name: 'Diameter' }] });
+        selectAndPan(nodes[0]);
+      });
+      const open = () => page.locator('.model-node-view').getByRole('button', { name: '3D modeling' }).tap();
+      await open();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const sheet = editor.locator('.modeling-sheet');
+      const stage = editor.locator('canvas[aria-label="3D model preview"]');
+      const solids = async () => {
+        await tool('Model tools').tap();
+        await tool('Solids and coordinates').tap();
+      };
+      const model = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      assert.ok((await tool('Pointer').boundingBox()).y < (await stage.boundingBox()).y);
+      await tool('Model tools').tap();
+      await tool('Top').tap();
+      const bounds = await stage.boundingBox();
+      await page.touchscreen.tap(bounds.x + bounds.width / 2 + 28, bounds.y + bounds.height / 2 - 31);
+      await editor.getByText('Face selected. Choose Sketch to draw.', { exact: true }).waitFor();
+      await tool('Sketch options').tap();
+      await tool('Circle').tap();
+      await openExtrusionOptions(editor, 'tap');
+      await sheet.getByLabel('Diameter', { exact: true }).fill('$Diameter');
+      await sheet.getByLabel('Depth', { exact: true }).fill('24');
+      await sheet.getByLabel('Extrusion operation').selectOption('subtract');
+      assert.equal(await sheet.getByLabel('Reverse direction').isChecked(), true);
+      await tool('Extrude').tap();
+      await editor.getByText('Cutter added.', { exact: true }).waitFor();
+      let features = await model();
+      assert.equal(features[1].anchor.id, 1);
+      assert.equal(features[1].cutTarget, 1);
+      assert.equal(features[1].sketch.inputs.size[0], '$Diameter');
+      await solids();
+      await tool('Base').tap();
+      const volume = async () => {
+        const content = await editor.locator('.modeling-panel p').filter({ hasText: 'Volume' }).first().textContent();
+        return Number(content.match(/Volume ([\d,.]+)/)[1].replaceAll(',', ''));
+      };
+      const initialCut = await volume();
+      assert.ok(initialCut > 28000 && initialCut < 29400);
+      await editor.getByLabel('Position X', { exact: true }).fill('10');
+      await tool('Apply changes').tap();
+      assert.equal(await volume(), initialCut, 'Moving the host carries the cut with it');
+      await tool('Cutter').tap();
+      await editor.getByLabel('Rotation Y (°)', { exact: true }).fill('90');
+      await tool('Apply changes').tap();
+      await tool('Edit sketch').tap();
+      await openExtrusionOptions(editor, 'tap');
+      assert.equal(await sheet.getByLabel('Diameter', { exact: true }).inputValue(), '$Diameter');
+      await sheet.getByLabel('Depth', { exact: true }).fill('2.4 cm');
+      await tool('Apply sketch').tap();
+      features = await model();
+      assert.equal(features[1].rotation[1], 90);
+      assert.equal(features[1].size[0], 24);
+      await tool('Done').tap();
+      await page.evaluate(() => {
+        nodes[1].titleHtml = '12';
+        renderMapLayout(true, true);
+      });
+      await open();
+      await solids();
+      await tool('Cutter').tap();
+      await tool('Edit sketch').tap();
+      await openExtrusionOptions(editor, 'tap');
+      assert.equal(await sheet.locator('output').textContent(), '12 mm');
+      await tool('Apply sketch').tap();
+      await solids();
+      await tool('Unanchor').tap();
+      features = await model();
+      assert.equal(features[1].cutTarget, 1);
+      assert.equal(features[1].anchor, undefined);
+      await tool('Done').tap();
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Workshop.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 812);
+      assert.deepEqual(await model(), features);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('a fixed cutter respects creation order for separate and joined extrusions', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        const pose = { rotation: [0, 0, 0], scale: [1, 1, 1] };
+        loadJsonData({ schemaVersion: 4, name: 'Joined live cut', nodes: [{
+          id: 838, titleHtml: 'Cut model', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          modelNodeView: { direction: [0, -.00001, 1], roll: 0 },
+          canvasModels: [{ id: 1, model: { solids: [
+            { ...pose, id: 1, kind: 'box', name: 'Base', position: [0, 0, 0], size: [40, 40, 10] },
+            { ...pose, id: 2, kind: 'extrusion', name: 'Cut', position: [0, 0, -6], size: [28], cutTarget: 1,
+              profile: [[-5, -5], [5, -5], [5, 5], [-5, 5]] }
+          ] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      const preview = page.locator('.model-node-view');
+      const image = preview.getByRole('img', { name: '3D model' });
+      const pixels = () => image.evaluate(async img => {
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const context = canvas.getContext('2d');
+        context.drawImage(img, 0, 0);
+        const alpha = column => context.getImageData(Math.floor(canvas.width * column), Math.floor(canvas.height / 2), 1, 1).data[3];
+        return { src: img.src, hole: alpha(.5), solid: alpha(.62) };
+      });
+      const original = await pixels();
+      assert.equal(original.hole, 0);
+      assert.equal(original.solid, 255);
+      await preview.getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const sheet = editor.locator('.modeling-sheet');
+      await tool('Sketch options').tap();
+      await tool('Centered rectangle').tap();
+      await openExtrusionOptions(editor, 'tap');
+      for (const [label, value] of [['Width', '40'], ['Height', '40'], ['Depth', '10'], ['Start offset', '5']]) {
+        await sheet.getByLabel(label, { exact: true }).fill(value);
+      }
+      await tool('Extrude').tap();
+      await editor.getByText('Solid extruded.', { exact: true }).waitFor();
+      await tool('Model tools').tap();
+      await tool('Solids and coordinates').tap();
+      const volume = () => editor.locator('.modeling-panel p').filter({ hasText: 'Volume' }).first().textContent();
+      assert.match(await volume(), /Volume 16[,.]000 units³/);
+      assert.equal(await page.evaluate(() => nodes[0].canvasModels[0].model.solids.some(solid => solid.kind === 'boolean')), false);
+      await tool('Model tools').tap();
+      await tool('Top').tap();
+      await tool('Done').tap();
+      await page.waitForFunction(src => document.querySelector('.model-node-view img')?.src !== src, original.src);
+      const separate = await pixels();
+      assert.equal(separate.hole, 255, 'Material added after the cut stays solid');
+      assert.equal(separate.solid, 255);
+
+      await preview.getByRole('button', { name: '3D modeling', exact: true }).tap();
+      await tool('Model tools').tap();
+      await tool('Solids and coordinates').tap();
+      await tool('Base').tap();
+      await tool('Combine').tap();
+      await editor.getByText('Combine added.', { exact: true }).waitFor();
+      assert.match(await volume(), /Volume 31[,.]000 units³/);
+      await tool('Model tools').tap();
+      await tool('Top').tap();
+      await tool('Done').tap();
+      const combined = await pixels();
+      assert.equal(combined.hole, 255, 'Combining keeps the original cut and the later material');
+      assert.equal(combined.solid, 255);
+
+      const bytes = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Joined live cut.jmm', mimeType: 'application/zip', buffer: bytes });
+      await page.waitForFunction(() => nodes[0]?.id === 838);
+      assert.deepEqual(await pixels(), combined);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('dragging a fixed cutter in the solids list changes what it cuts and preserves the new JMM order', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 430, height: 870 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        const pose = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
+        loadJsonData({ schemaVersion: 7, nodes: [{
+          id: 881, titleHtml: 'Reorder a shell cutter', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          canvasModels: [{ id: 1, model: { solids: [
+            { ...pose, id: 1, kind: 'box', name: 'Shell', size: [44, 36, 18] },
+            { ...pose, id: 2, kind: 'extrusion', name: 'Cutter', start: -4, size: [14], cutTarget: 1,
+              profile: [[-16,-12],[16,-12],[16,12],[-16,12]] },
+            { ...pose, id: 3, kind: 'box', name: 'Insert', position: [13, 0, -2], size: [8, 8, 4] }
+          ] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const panel = editor.locator('.modeling-panel');
+      const handle = tool('Reorder Cutter');
+      const features = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      const order = async () => (await features()).map(feature => feature.id);
+      const visibleOrder = () => panel.locator('.modeling-feature-row').evaluateAll(rows => rows.map(row => Number(row.dataset.featureId)));
+      const touch = await page.context().newCDPSession(page);
+      async function open() {
+        await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+        await tool('Model tools').tap();
+        await tool('Solids and coordinates').tap();
+        await tool('Insert').tap();
+      }
+      async function dragOver(target, bottom) {
+        const grip = await handle.boundingBox();
+        const row = await target.boundingBox();
+        const start = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 };
+        const drop = { x: start.x, y: row.y + (bottom ? .8 : .2) * row.height };
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [start] });
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [drop] });
+        assert.equal(await target.locator('..').getAttribute('data-drop'), bottom ? 'after' : 'before');
+        await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      }
+
+      await open();
+      const originalCutter = (await features())[1];
+      assert.deepEqual(await visibleOrder(), [1, 2, 3]);
+      await panel.getByText('Volume 256 units³', { exact: true }).waitFor();
+      await dragOver(tool('Insert'), true);
+      await panel.getByText('Volume 32 units³', { exact: true }).waitFor();
+      assert.deepEqual(await order(), [1, 3, 2]);
+      assert.deepEqual(await visibleOrder(), [1, 3, 2]);
+      assert.deepEqual((await features())[2], originalCutter);
+
+      await tool('Undo').tap();
+      assert.deepEqual(await order(), [1, 2, 3]);
+      await panel.getByText('Volume 256 units³', { exact: true }).waitFor();
+      await tool('Redo').tap();
+      assert.deepEqual(await order(), [1, 3, 2]);
+      await panel.getByText('Volume 32 units³', { exact: true }).waitFor();
+
+      await handle.press('ArrowUp');
+      assert.deepEqual(await order(), [1, 2, 3]);
+      await page.keyboard.press('ArrowDown');
+      assert.deepEqual(await order(), [1, 3, 2]);
+      await dragOver(tool('Shell'), false);
+      await editor.getByText('Keep Cutter after Shell.', { exact: true }).waitFor();
+      assert.deepEqual(await order(), [1, 3, 2]);
+
+      await tool('Done').tap();
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => loadJsonData({ schemaVersion: 7, nodes: [{ id: 882, titleHtml: 'Empty' }] }));
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Reordered cutter.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 881);
+      await page.evaluate(() => selectAndPan(nodes[0]));
+      await open();
+      await panel.getByText('Volume 32 units³', { exact: true }).waitFor();
+      assert.deepEqual(await visibleOrder(), [1, 3, 2]);
+      assert.deepEqual((await features())[2], originalCutter);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('a Through all cutter reaches a later solid and keeps its fixed depth after a JMM round trip', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        const pose = { rotation: [0, 0, 0], scale: [1, 1, 1] };
+        loadJsonData({ schemaVersion: 4, name: 'Through all test', nodes: [{
+          id: 844, titleHtml: 'Through all test', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          modelNodeView: { direction: [0, -.00001, 1], roll: 0 },
+          canvasModels: [{ id: 1, model: { solids: [
+            { ...pose, id: 1, kind: 'box', name: 'Base', position: [0, 0, 0], size: [40, 40, 10] },
+            { ...pose, id: 2, kind: 'extrusion', name: 'Cut', position: [0, 0, -6], size: [14], cutTarget: 1,
+              profile: [[-5, -5], [5, -5], [5, 5], [-5, 5]],
+              sketch: { tool: 'center', unit: 'mm', origin: [0, 0], size: [10, 10],
+                inputs: { origin: ['0', '0'], size: ['10', '10'], depth: '14' } } }
+          ] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      const preview = page.locator('.model-node-view');
+      const image = preview.getByRole('img', { name: '3D model' });
+      const open = () => preview.getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const sheet = editor.locator('.modeling-sheet');
+      const mode = sheet.getByLabel('Depth mode');
+      const depth = sheet.getByLabel('Depth', { exact: true });
+      const solids = async () => {
+        await tool('Model tools').tap();
+        await tool('Solids and coordinates').tap();
+      };
+      const editCut = async () => {
+        await solids();
+        await tool('Cut').tap();
+        await tool('Edit sketch').tap();
+        await openExtrusionOptions(editor, 'tap');
+      };
+      const volume = () => editor.locator('.modeling-panel p').filter({ hasText: 'Volume' }).first().textContent();
+      const switchToCanvas = async () => {
+        await tool('Model tools').tap();
+        await tool('Top').tap();
+        await tool('Done').tap();
+      };
+      const cutter = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids.find(solid => solid.id === 2));
+      const pixels = () => image.evaluate(async img => {
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        const context = canvas.getContext('2d');
+        context.drawImage(img, 0, 0);
+        const alpha = column => context.getImageData(Math.floor(canvas.width * column), Math.floor(canvas.height / 2), 1, 1).data[3];
+        return { src: img.src, hole: alpha(.5), solid: alpha(.62) };
+      });
+      const original = await pixels();
+      await open();
+      await editCut();
+      assert.equal(await mode.inputValue(), 'fixed');
+      assert.equal(await depth.inputValue(), '14');
+      await mode.selectOption('through');
+      assert.equal(await depth.isVisible(), false);
+      await tool('Apply sketch').tap();
+      await editor.getByText('Sketch updated.', { exact: true }).waitFor();
+      assert.equal((await cutter()).throughAll, true);
+      assert.deepEqual((await cutter()).size, [14]);
+      await tool('Sketch options').tap();
+      await tool('Centered rectangle').tap();
+      await openExtrusionOptions(editor, 'tap');
+      for (const [label, value] of [['Width', '40'], ['Height', '40'], ['Depth', '10'], ['Start offset', '12']]) {
+        await sheet.getByLabel(label, { exact: true }).fill(value);
+      }
+      await tool('Extrude').tap();
+      await editor.getByText('Solid extruded.', { exact: true }).waitFor();
+      await solids();
+      assert.match(await volume(), /Volume 15[,.]000 units³/);
+      await switchToCanvas();
+      await page.waitForFunction(src => document.querySelector('.model-node-view img')?.src !== src, original.src);
+      const cut = await pixels();
+      assert.equal(cut.hole, 0);
+      assert.equal(cut.solid, 255);
+
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Through all test.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 844);
+      assert.deepEqual(await pixels(), cut);
+      await image.tap();
+      await open();
+      await editCut();
+      assert.equal(await mode.inputValue(), 'through');
+      await mode.selectOption('fixed');
+      assert.equal(await depth.inputValue(), '14');
+      await tool('Apply sketch').tap();
+      await editor.getByText('Sketch updated.', { exact: true }).waitFor();
+      await solids();
+      await tool('Extrusion').tap();
+      assert.match(await volume(), /Volume 16[,.]000 units³/);
+      await switchToCanvas();
+      await page.waitForFunction(src => document.querySelector('.model-node-view img')?.src !== src, cut.src);
+      assert.equal((await pixels()).hole, 255);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('the 3D workbench nudges, quarter-turns and translates on a chosen axis', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 780, height: 820 } });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 3, nodes: [{
+          id: 815, titleHtml: 'Axis test', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+          canvasModels: [{ id: 1, model: { solids: [{
+            id: 1, kind: 'box', name: 'Block', size: [20, 30, 40], position: [0, 0, 0],
+            rotation: [0, 0, 0], scale: [1, 1, 1]
+          }] } }]
+        }, { id: 816, parentId: 815, titleHtml: '92.5', name: 'Twist' }] });
+        selectAndPan(nodes[0]);
+      });
+      const open = () => page.locator('.model-node-view').getByRole('button', { name: '3D modeling' }).click();
+      await open();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const pose = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids[0]);
+      async function hitPoint(selector) {
+        return editor.locator(selector).evaluate(path => {
+          const matrix = path.getScreenCTM();
+          for (let i = 2; i < 24; i++) {
+            const point = path.getPointAtLength(path.getTotalLength() * i / 24).matrixTransform(matrix);
+            if (document.elementFromPoint(point.x, point.y) === path) return { x: point.x, y: point.y };
+          }
+          throw new Error('No exposed target on the transform handle.');
+        });
+      }
+      await editor.locator('.modeling-rotation-handles').waitFor({ state: 'hidden' });
+      await tool('Rotate').click();
+      const ring = await hitPoint('.modeling-rotation-hit[data-axis="X"]');
+      assert.equal(await editor.locator('.modeling-axis-move:visible').count(), 0);
+      await page.mouse.click(ring.x, ring.y);
+      await tool('Rotate X by 90°').click();
+      assert.equal((await pose()).rotation[0], 90);
+      await tool('Rotate X by -5°').click();
+      assert.equal((await pose()).rotation[0], 85);
+      const angle = editor.getByRole('textbox', { name: 'Angle X', exact: true });
+      await angle.fill('$Twist');
+      await tool('Apply axis value').click();
+      assert.equal((await pose()).rotation[0], 92.5);
+      assert.equal((await pose()).motions.rotate.source, '$Twist');
+      await tool('Move').click();
+      assert.equal(await editor.locator('.modeling-rotation-ring:visible').count(), 0);
+      const selector = '.modeling-rotation-hit[data-move-axis="Y"]';
+      const arrow = await hitPoint(selector);
+      const direction = await editor.locator(selector).evaluate(path => {
+        const matrix = path.getScreenCTM();
+        const a = path.getPointAtLength(0).matrixTransform(matrix);
+        const b = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix);
+        const length = Math.hypot(b.x - a.x, b.y - a.y);
+        return [(b.x - a.x) / length, (b.y - a.y) / length];
+      });
+      await page.mouse.move(arrow.x, arrow.y);
+      await page.mouse.down();
+      await page.mouse.move(arrow.x + 28 * direction[0], arrow.y + 28 * direction[1], { steps: 6 });
+      await page.mouse.up();
+      const dragged = (await pose()).position;
+      assert.ok(Math.abs(dragged[0]) < .001 && Math.abs(dragged[1]) < .001 && dragged[2] > 0);
+      const distance = editor.getByRole('textbox', { name: 'Distance Y', exact: true });
+      await distance.fill('1 cm');
+      await tool('Apply axis value').click();
+      const { position, motions } = await pose();
+      assert.ok(Math.abs(position[0]) < .001 && Math.abs(position[1]) < .001 && Math.abs(position[2] - 10) < .001);
+      assert.equal(motions.rotate.source, '$Twist');
+      await tool('Done').click();
+      await page.evaluate(() => { nodes[1].titleHtml = '67.5'; renderMapLayout(true, true); });
+      await open();
+      await tool('Model tools').click();
+      await tool('Solids and coordinates').click();
+      assert.equal(await editor.getByLabel('Rotation X (°)', { exact: true }).inputValue(), '67.5');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('modeling tools separate linked features from independent copies across a JMM round trip', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 430, height: 870 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 7, nodes: [{
+          id: 869, titleHtml: 'Linked solids', bodyType: 'model3d', rolledUp: false, bodyW: 280, bodyH: 250,
+          canvasModels: [{ id: 1, model: { solids: [{
+            id: 1, kind: 'box', name: 'Tile', size: [12, 8, 4], position: [21, 0, 0],
+            rotation: [0, 0, 0], scale: [1, 1, 1]
+          }] } }]
+        }, { id: 871, parentId: 869, titleHtml: '2', name: 'TilesAcross' },
+        { id: 872, parentId: 869, titleHtml: '0xf', name: 'TileGap' }] });
+        selectAndPan(nodes[0]);
+      });
+      const open = () => page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      await open();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const solids = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      const more = async name => { await tool('Model tools').tap(); await tool(name).tap(); };
+      await more('Copy object');
+      await more('Paste object');
+      await more('Top');
+      await tool('Mirror').tap();
+      const source = editor.getByLabel('Source object');
+      const reference = editor.getByLabel('Mirror reference');
+      await source.selectOption('1');
+      await tool('Pick planar face').tap();
+      const stage = await editor.locator('.modeling-stage canvas').boundingBox();
+      await page.touchscreen.tap(stage.x + stage.width / 2, stage.y + stage.height / 2);
+      assert.equal(await reference.inputValue(), 'Picked face');
+      assert.equal(await source.inputValue(), '1');
+      await reference.selectOption('YZ plane');
+      await tool('Create mirror').tap();
+      await tool('Linear replication').tap();
+      await editor.getByLabel('Source object').selectOption('1');
+      const count = editor.getByLabel('Y count');
+      await count.fill('$Til');
+      await editor.getByRole('option', { name: '$TilesAcross', exact: true }).waitFor();
+      await count.press('ArrowDown');
+      assert.equal(await editor.locator('.formula-autocomplete [aria-selected="true"]').textContent(), '$TileGap');
+      await count.press('ArrowUp');
+      await count.press('Enter');
+      assert.equal(await count.inputValue(), '$TilesAcross');
+      assert.equal((await solids()).length, 3);
+      await count.fill('=IN');
+      await editor.getByRole('option', { name: 'INT', exact: true }).waitFor();
+      await count.press('Tab');
+      assert.equal(await count.inputValue(), '=INT(');
+      await count.pressSequentially('DI');
+      await editor.getByRole('option', { name: 'DIV', exact: true }).waitFor();
+      await count.press('Tab');
+      assert.equal(await count.inputValue(), '=INT(DIV(');
+      await count.pressSequentially('MU');
+      await editor.getByRole('option', { name: 'MUL', exact: true }).waitFor();
+      await count.press('Tab');
+      await count.pressSequentially('$TilesAcross,2)+1,2))');
+      const spacing = editor.getByLabel('X spacing');
+      await spacing.fill('=FOR');
+      await spacing.press('Tab');
+      assert.equal(await spacing.inputValue(), '=FORMAT(');
+      assert.match(await editor.locator('.formula-format-help').textContent(), /zero-pad to four digits/);
+      await spacing.fill('=SU');
+      await editor.getByRole('option', { name: 'SUM', exact: true }).tap();
+      await spacing.pressSequentially('1,mO');
+      await editor.getByRole('option', { name: 'MOD', exact: true }).waitFor();
+      await spacing.press('Tab');
+      await spacing.pressSequentially('$TileG');
+      await editor.getByRole('option', { name: '$TileGap', exact: true }).tap();
+      await spacing.pressSequentially(',0x14)) mm');
+      assert.equal(await spacing.inputValue(), '=SUM(1,MOD($TileGap,0x14)) mm');
+      await tool('Create pattern').tap();
+      await more('Solids and coordinates');
+      await tool('Tile').tap();
+      const width = editor.getByLabel('Width', { exact: true });
+      await width.fill('=PO');
+      await editor.getByRole('option', { name: 'POW', exact: true }).tap();
+      assert.equal(await width.inputValue(), '=POW(');
+      await width.pressSequentially('AD');
+      await editor.getByRole('option', { name: 'ADD', exact: true }).waitFor();
+      await width.press('Tab');
+      await width.pressSequentially('$TilesAcross,2),2)');
+      const scale = editor.getByLabel('Scale X', { exact: true });
+      await scale.fill('=RO');
+      await editor.getByRole('option', { name: 'ROUND', exact: true }).tap();
+      await scale.pressSequentially('SQ');
+      await editor.getByRole('option', { name: 'SQRT', exact: true }).tap();
+      assert.equal(await scale.inputValue(), '=ROUND(SQRT(');
+      await scale.pressSequentially('$TilesAcross),3)');
+      const position = editor.getByLabel('Position Z', { exact: true });
+      await position.fill('=BI');
+      await editor.getByRole('option', { name: 'BIN', exact: true }).tap();
+      await position.pressSequentially('-0o3)');
+      await tool('Apply changes').tap();
+      function verify([source, copy, mirror, pattern]) {
+        assert.equal(source.expressions.size[0], '=POW(ADD($TilesAcross,2),2)');
+        assert.equal(source.expressions.scale[0], '=ROUND(SQRT($TilesAcross),3)');
+        assert.equal(source.position[2], -3);
+        assert.equal(source.expressions.position[2], '=BIN(-0o3)');
+        assert.equal(copy.kind, 'box');
+        assert.equal(copy.source, undefined);
+        assert.deepEqual(copy.position, [31, 0, 0]);
+        assert.equal(mirror.source, source.id);
+        assert.deepEqual(mirror.reference.normal, [1, 0, 0]);
+        assert.equal(pattern.source, source.id);
+        assert.deepEqual(pattern.counts, [3, 2, 1]);
+        assert.deepEqual(pattern.spacing, [16, 20, 20]);
+        assert.equal(pattern.patternInputs.counts[1], '=INT(DIV(MUL($TilesAcross,2)+1,2))');
+        assert.equal(pattern.patternInputs.spacing[0], '=SUM(1,MOD($TileGap,0x14)) mm');
+      }
+      verify(await solids());
+      await tool('Done').tap();
+      await editor.waitFor({ state: 'detached' });
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => loadJsonData({ schemaVersion: 4, nodes: [{ id: 870, titleHtml: 'Empty map' }] }));
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').click();
+      await page.getByRole('button', { name: 'Import JMM' }).click();
+      await (await chooser).setFiles({ name: 'Linked solids.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 869);
+      verify(await solids());
+      const pattern = (await solids()).at(-1);
+      await page.evaluate(() => {
+        nodes.find(node => node.name === 'TilesAcross').titleHtml = '3';
+        nodes.find(node => node.name === 'TileGap').titleHtml = '0b10001';
+        renderMapLayout(true, true);
+        selectAndPan(nodes[0]);
+      });
+      await open();
+      await more('Solids and coordinates');
+      await tool(pattern.name).tap();
+      await tool('Edit linear replication').tap();
+      await editor.getByLabel('X count').fill('4');
+      await editor.getByLabel('Y spacing').fill('0x12 mm');
+      await tool('Apply changes').tap();
+      const updated = await solids();
+      assert.deepEqual(updated.at(-1).counts, [4, 3, 1]);
+      assert.deepEqual(updated.at(-1).spacing, [18, 18, 20]);
+      assert.equal(updated[0].size[0], 25);
+      assert.equal(updated[0].scale[0], 1.732);
+      assert.equal(updated[1].size[0], 12);
+      assert.equal(updated[1].scale[0], 1);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('modeling tools separate a linked sketch mirror from a pasted editable sketch', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 430, height: 870 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        const transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
+        loadJsonData({ schemaVersion: 8, nodes: [{
+          id: 872, titleHtml: 'Sketch symmetry', bodyType: 'model3d', rolledUp: false, bodyW: 280, bodyH: 250,
+          canvasModels: [{ id: 1, model: { solids: [{
+            ...transform, id: 1, name: 'Guide', kind: 'sketch', construction: true, profile: [[0,-25],[0,25]],
+            sketch: { tool: 'path', unit: 'mm', path: { start: [0,-25], closed: false, segments: [
+              { kind: 'line', points: [[0,25]] }
+            ] } }
+          }, {
+            ...transform, id: 2, name: 'Rectangle', kind: 'sketch', profile: [[9,-4],[21,-4],[21,4],[9,4]],
+            sketch: { tool: 'center', origin: [15,0], size: [12,8], unit: 'mm',
+              inputs: { origin: ['15','0'], size: ['12','8'] } }
+          }] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const more = async name => { await tool('Model tools').tap(); await tool(name).tap(); };
+      await tool('Mirror').tap();
+      await editor.getByLabel('Mirror reference').selectOption('Line in Guide');
+      await tool('Create mirror').tap();
+      await more('Copy object');
+      await more('Paste object');
+      const [guide, source, mirror, copy] = await page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      assert.equal(guide.construction, true);
+      assert.equal(mirror.source, source.id);
+      assert.deepEqual(mirror.reference, { id: guide.id, line: 0 });
+      assert.equal(copy.source, undefined);
+      assert.equal(copy.kind, 'sketch');
+      assert.deepEqual(copy.sketch.origin, [-15, 0]);
+      assert.deepEqual(copy.sketch.size, [12, 8]);
+      assert.deepEqual(copy.position, [10, 0, 0]);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('edge treatments preview an exact chamfer and face shaping preserves the opposite cap', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 640, height: 800 }, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 7, nodes: [{
+          id: 871, titleHtml: 'Shape a face', bodyType: 'model3d', rolledUp: false, bodyW: 280, bodyH: 250,
+          canvasModels: [{ id: 1, model: { solids: [{
+            id: 1, name: 'Extruded rectangle', kind: 'extrusion', size: [20], position: [0, 0, 0],
+            rotation: [0, 0, 0], scale: [1, 1, 1], profile: [[-30,-18],[30,-18],[30,18],[-30,18]],
+            sketch: { tool: 'center', origin: [0, 0], size: [60, 36], unit: 'mm',
+              inputs: { origin: ['0','0'], size: ['60','36'], depth: '20' } }
+          }] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).click();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const more = async name => { await tool('Model tools').click(); await tool(name).click(); };
+      const stage = () => editor.locator('.modeling-stage canvas').boundingBox();
+      const solids = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      await more('Top');
+      await tool('Extrude profile').click();
+      const top = await stage();
+      await page.mouse.click(top.x + top.width / 2, top.y + top.height / 2);
+      const extrusion = editor.locator('.modeling-extrusion-overlay');
+      await extrusion.getByRole('button', { name: /Edit extrusion depth/ }).click();
+      const depth = extrusion.getByRole('textbox', { name: 'Extrusion depth', exact: true });
+      await depth.fill('2.8 cm');
+      await depth.press('Enter');
+      await extrusion.getByRole('button', { name: /Apply/ }).click();
+      const [shaped] = await solids();
+      assert.deepEqual(shaped.sketch.origin, [0, 0]);
+      assert.deepEqual(shaped.sketch.size, [60, 36]);
+      assert.deepEqual(shaped.size, [28]);
+      assert.equal(shaped.start ?? 0, 0);
+
+      await tool('Sketch dimension').click();
+      const hover = editor.locator('.modeling-dimension-overlay .hover-geometry');
+      const { x, y, width, height } = await stage();
+      const centerX = x + width / 2;
+      for (let scan = y + 65; scan < y + height / 2; scan += 9) {
+        await page.mouse.move(centerX, scan);
+        if (await hover.count()) break;
+      }
+      await hover.waitFor({ state: 'attached' });
+      const [left, right] = (await hover.getAttribute('points')).split(' ').map(point => point.split(',').map(Number));
+      const edgeY = y + (left[1] + right[1]) / 2;
+      await tool('Chamfer').click();
+      await tool('Chamfer').click();
+      await editor.getByLabel('Distance', { exact: true }).fill('0.3 cm');
+      await tool('Select edges').click();
+      await page.mouse.click(centerX, edgeY);
+      await tool('Apply chamfer').waitFor();
+      await tool('Done').click();
+      const [, chamfer] = await solids();
+      assert.equal(chamfer.kind, 'edgeFinish');
+      assert.equal(chamfer.source, shaped.id);
+      assert.equal(chamfer.finish.tool, 'chamfer');
+      assert.equal(chamfer.finish.size, 3);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Fillet rounds a circular rim from the touch toolbar and survives JMM export', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 850 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 7, nodes: [{
+          id: 884, titleHtml: 'Rounded rim', bodyType: 'model3d', rolledUp: false, bodyW: 260, bodyH: 230,
+          canvasModels: [{ id: 1, model: { solids: [{
+            id: 1, name: 'Cylinder', kind: 'extrusion', size: [18], position: [0, 0, 0],
+            rotation: [0, 0, 0], scale: [1, 1, 1],
+            profile: Array.from({ length: 48 }, (_, i) => [20 * Math.cos(i * Math.PI / 24), 20 * Math.sin(i * Math.PI / 24)]),
+            sketch: { tool: 'circle', origin: [0, 0], size: [40], unit: 'mm',
+              inputs: { origin: ['0', '0'], size: ['40'], depth: '18' } }
+          }] } }]
+        }] });
+        selectAndPan(nodes[0]);
+      });
+      const open = () => page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      await open();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const solids = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      const sheet = editor.locator('.modeling-sheet');
+      await tool('Model tools').tap();
+      await tool('Top').tap();
+      const { x, y, width, height } = await editor.locator('.modeling-stage canvas').boundingBox();
+      await tool('Sketch dimension').tap();
+      const hover = editor.locator('.modeling-dimension-overlay .hover-geometry');
+      for (let scan = y + 65; scan < y + height / 2; scan += 7) {
+        await page.mouse.move(x + width / 2, scan);
+        if (await hover.count()) break;
+      }
+      await hover.waitFor({ state: 'attached' });
+      const [a, b] = (await hover.getAttribute('points')).split(' ').map(point => point.split(',').map(Number));
+      const rim = () => page.touchscreen.tap(x + (a[0] + b[0]) / 2, y + (a[1] + b[1]) / 2);
+
+      await tool('Fillet').tap();
+      assert.equal(await tool('Fillet').getAttribute('aria-pressed'), 'true');
+      assert.ok(!await sheet.isVisible());
+      await tool('Fillet').tap();
+      await sheet.getByRole('heading', { name: 'Fillet options' }).waitFor();
+      await sheet.getByLabel('Radius').fill('30 mm');
+      await tool('Select edges').tap();
+      await rim();
+      await editor.locator('.modeling-error').getByText('Choose a radius or bevel smaller than the straight extrusion depth.').waitFor();
+      assert.equal((await solids()).length, 1);
+
+      await tool('Fillet').tap();
+      await sheet.getByLabel('Radius').fill('0.25 cm');
+      await tool('Update preview').tap();
+      assert.ok(await tool('Apply fillet').isEnabled());
+      await tool('Cancel').tap();
+      assert.equal((await solids()).length, 1);
+      await rim();
+      await tool('Apply fillet').tap();
+      assert.equal((await solids())[1].finish.size, 2.5);
+      await tool('Fillet').tap();
+      await sheet.getByLabel('Radius').fill('3 mm');
+      await tool('Apply changes').tap();
+      const [, rounded] = await solids();
+      assert.deepEqual([rounded.kind, rounded.source, rounded.finish.tool, rounded.finish.rim, rounded.finish.size],
+        ['edgeFinish', 1, 'fillet', 'end', 3]);
+
+      await tool('Done').tap();
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => loadJsonData({ schemaVersion: 7, nodes: [{ id: 885, titleHtml: 'Empty' }] }));
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Rounded rim.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 884);
+      assert.deepEqual((await solids())[1].finish, rounded.finish);
+      await page.evaluate(() => selectAndPan(nodes[0]));
+      await open();
+      await tool('Model tools').tap();
+      await tool('Solids and coordinates').tap();
+      await editor.getByText(/^Volume [\d,.]+ units³$/).waitFor();
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Grouped edge finishes apply adjacent edges together and keep a shared dimension after JMM export', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 460, height: 850 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      const open = () => page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const more = async name => { await tool('Model tools').tap(); await tool(name).tap(); };
+      const solids = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+      const sheet = editor.locator('.modeling-sheet');
+      for (const [mode, field] of [['Fillet', 'Radius'], ['Chamfer', 'Distance']]) {
+        await page.evaluate(() => {
+          loadJsonData({ schemaVersion: 8, nodes: [{
+            id: 886, titleHtml: 'Grouped edges', bodyType: 'model3d', rolledUp: false, bodyW: 260, bodyH: 230,
+            canvasModels: [{ id: 1, model: { solids: [{ id: 1, kind: 'box', name: 'Stock', size: [50, 38, 20],
+              position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }] } }]
+          }] });
+          selectAndPan(nodes[0]);
+        });
+        await open();
+        await more('Top');
+        await tool('Sketch dimension').tap();
+        const hover = editor.locator('.modeling-dimension-overlay .hover-geometry');
+        const { x, y, width, height } = await editor.locator('.modeling-stage canvas').boundingBox();
+        async function findEdge(horizontal) {
+          const count = horizontal ? height : width;
+          for (let distance = 12; distance < count / 2 - 18; distance += 7) {
+            await page.mouse.move(x + (horizontal ? width / 2 : distance), y + (horizontal ? distance : height / 2));
+            if (!await hover.count()) continue;
+            const [a, b] = (await hover.getAttribute('points')).split(' ').map(point => point.split(',').map(Number));
+            if (horizontal ? Math.abs(a[1] - b[1]) > 1 : Math.abs(a[0] - b[0]) > 1) continue;
+            return [x + (a[0] + b[0]) / 2, y + (a[1] + b[1]) / 2];
+          }
+          assert.fail('Expected to find a visible edge');
+        }
+        const top = await findEdge(true), left = await findEdge(false);
+        await tool(mode).tap();
+        await tool(mode).tap();
+        await sheet.getByLabel(field).fill('2 mm');
+        await tool('Select edges').tap();
+        await page.touchscreen.tap(...top);
+        await sheet.getByText(/1 edge selected/).waitFor();
+        await page.touchscreen.tap(...left);
+        await sheet.getByText(/2 edges selected/).waitFor();
+        await page.touchscreen.tap(...top);
+        await sheet.getByText(/1 edge selected/).waitFor();
+        await page.touchscreen.tap(...top);
+        await sheet.getByText(/2 edges selected/).waitFor();
+        assert.equal((await solids()).length, 1);
+        await tool('Apply ' + mode.toLowerCase()).tap();
+        const [, grouped] = await solids();
+        assert.equal(grouped.finish.edges.length, 2);
+        assert.equal(grouped.finish.size, 2);
+        await tool('Undo').tap();
+        assert.equal((await solids()).length, 1);
+        await tool('Redo').tap();
+        assert.deepEqual((await solids())[1].finish, grouped.finish);
+        await tool('Done').tap();
+        assert.equal(await page.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content).schemaVersion), 9);
+        const archive = await readFile(await (await downloadMapArchive(page)).path());
+
+        await page.reload();
+        await page.waitForFunction(() => initComplete);
+        await page.evaluate(() => loadJsonData({ schemaVersion: 8, nodes: [{ id: 887, titleHtml: 'Empty' }] }));
+        const chooser = page.waitForEvent('filechooser');
+        await page.locator('#tbBack').tap();
+        await page.getByRole('button', { name: 'Import JMM' }).tap();
+        await (await chooser).setFiles({ name: 'Grouped edges.jmm', mimeType: 'application/zip', buffer: archive });
+        await page.waitForFunction(() => nodes[0]?.id === 886);
+        assert.deepEqual((await solids())[1].finish, grouped.finish);
+        await page.evaluate(() => selectAndPan(nodes[0]));
+        await open();
+        await more('Solids and coordinates');
+        await tool(grouped.name).tap();
+        const volume = editor.getByText(/^Volume [\d,.]+ units³$/);
+        const before = await volume.textContent();
+        await tool('Edit ' + mode.toLowerCase()).tap();
+        await sheet.getByText(/2 edges share this/).waitFor();
+        await sheet.getByLabel(field).fill('0.4 cm');
+        await tool('Apply changes').tap();
+        assert.deepEqual((await solids())[1].finish, { ...grouped.finish, size: 4, input: '0.4 cm' });
+        await more('Solids and coordinates');
+        await tool(grouped.name).tap();
+        const value = text => Number(text.replace(/[^\d.]/g, ''));
+        assert.ok(value(await volume.textContent()) < value(before), 'The shared dimension changes the solid');
+        await tool('Done').tap();
+        await editor.waitFor({ state: 'detached' });
+      }
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Canvas models stay visible, move and resize independently, and reopen the clicked solid', async () => {
+    const modelPage = await browser.newPage({ offline: true, viewport: { width: 1040, height: 790 } });
+    modelPage.setDefaultTimeout(10000);
+    const errors = [];
+    modelPage.on('pageerror', error => errors.push(error.message));
+    try {
+      await modelPage.goto(MAP_URL);
+      await modelPage.waitForFunction(() => initComplete);
+      await modelPage.evaluate(() => {
+        loadJsonData({ schemaVersion: 3, nodes: [
+          { id: 556, titleHtml: 'Placed model', bodyType: 'canvas', rolledUp: false, bodyW: 460, bodyH: 340 }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      const body = modelPage.locator('.node > .canvas-viewport');
+      const image = body.getByRole('img', { name: '3D model', exact: true });
+      const editor = modelPage.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const atSolid = async id => image.evaluate((img, featureId) => {
+        const rect = img.getBoundingClientRect();
+        const view = nodes.find(node => node.el === img.closest('.node'));
+        for (let yi = 2; yi <= 18; yi++) {
+          for (let xi = 2; xi <= 18; xi++) {
+            const x = rect.left + rect.width * xi / 20;
+            const y = rect.top + rect.height * yi / 20;
+            if (MindMap.pickCanvasModelAt(view, x, y)?.solid === featureId) return [x, y];
+          }
+        }
+        throw new Error('The solid is not visible in the Canvas preview');
+      }, id);
+      await modelPage.evaluate(() => MindMap.openCanvasModeler(nodes[0]));
+      await tool('Add 3D shape').click();
+      await editor.getByLabel('3D shape', { exact: true }).selectOption('sphere');
+      await tool('Add 3D shape').click();
+      await editor.getByLabel('Position X', { exact: true }).fill('38');
+      await tool('Apply changes').click();
+      assert.equal(await tool('Sphere').getAttribute('aria-pressed'), 'true');
+      await tool('Done').click();
+      await image.waitFor();
+      await image.evaluate(img => img.decode());
+      const initial = await image.boundingBox();
+
+      await modelPage.mouse.click(...await atSolid(1));
+      assert.equal(await image.evaluate(img => getComputedStyle(img).outlineStyle), 'solid');
+      const [x, y] = await atSolid(1);
+      const originalPan = await modelPage.evaluate(() => [nodes[0].innerPanX || 0, nodes[0].innerPanY || 0]);
+      await modelPage.mouse.move(x, y);
+      await modelPage.mouse.down();
+      await modelPage.mouse.move(x + 45, y + 26, { steps: 5 });
+      await modelPage.mouse.up();
+      const placed = await image.boundingBox();
+      assert.ok(Math.abs(placed.x - initial.x - 45) < 2);
+      assert.ok(Math.abs(placed.y - initial.y - 26) < 2);
+      assert.deepEqual(await modelPage.evaluate(() => [nodes[0].innerPanX || 0, nodes[0].innerPanY || 0]), originalPan);
+      await modelPage.locator('#tbUndo').click();
+      assert.ok(Math.abs((await image.boundingBox()).x - initial.x) < 2);
+      await modelPage.locator('#tbRedo').click();
+      assert.ok(Math.abs((await image.boundingBox()).x - placed.x) < 2);
+
+      const geometry = () => modelPage.evaluate(() => JSON.stringify(nodes[0].canvasModels[0].model));
+      const originalGeometry = await geometry();
+      const grips = body.locator('.canvas-model-grip');
+      assert.equal(await grips.filter({ visible: true }).count(), 4);
+      const corner = await body.locator('.canvas-model-grip[data-corner="nw"]').boundingBox();
+      await modelPage.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+      await modelPage.mouse.down();
+      await modelPage.mouse.move(corner.x + corner.width / 2 + 68, corner.y + corner.height / 2 + 35, { steps: 6 });
+      const shrunk = await image.boundingBox();
+      assert.ok(shrunk.width < placed.width - 35);
+      assert.ok(Math.abs(shrunk.width / shrunk.height - placed.width / placed.height) < 0.002);
+      assert.ok(Math.abs(shrunk.x + shrunk.width - placed.x - placed.width) < 2);
+      assert.ok(Math.abs(shrunk.y + shrunk.height - placed.y - placed.height) < 2);
+      assert.equal(await modelPage.evaluate(() => nodes[0].canvasModels[0].scale), undefined);
+      await modelPage.mouse.up();
+      const displaySize = await modelPage.evaluate(() => nodes[0].canvasModels[0].scale);
+      assert.ok(displaySize > 0 && displaySize < 1);
+      assert.equal(await geometry(), originalGeometry);
+      assert.deepEqual(await modelPage.evaluate(() => [nodes[0].innerPanX || 0, nodes[0].innerPanY || 0]), originalPan);
+      await modelPage.locator('#tbUndo').click();
+      assert.ok(Math.abs((await image.boundingBox()).width - placed.width) < 2);
+      await modelPage.locator('#tbRedo').click();
+      assert.ok(Math.abs((await image.boundingBox()).width - shrunk.width) < 2);
+
+      await modelPage.mouse.dblclick(...await atSolid(1));
+      await editor.waitFor();
+      assert.equal(await tool('Box').getAttribute('aria-pressed'), 'true');
+      await tool('Done').click();
+      const boundingBody = await body.boundingBox();
+      const cx = boundingBody.x + 19, cy = boundingBody.y + 24;
+      await modelPage.mouse.move(cx, cy);
+      await modelPage.mouse.down();
+      await modelPage.mouse.move(cx + 30, cy + 12, { steps: 4 });
+      await modelPage.mouse.up();
+      assert.notDeepEqual(await modelPage.evaluate(() => [nodes[0].innerPanX || 0, nodes[0].innerPanY || 0]), originalPan);
+
+      const placement = await modelPage.evaluate(() => {
+        const map = JSON.parse(MindMap.prepareJmmSave().content);
+        const offset = map.nodes[0].canvasModels[0].offset;
+        loadJsonData(map);
+        nodes[0].setRolled(false, { animate: false });
+        return offset;
+      });
+      assert.ok(placement?.every(value => value > 0));
+      await image.waitFor();
+      await image.evaluate(img => img.decode());
+      assert.deepEqual(await modelPage.evaluate(() => nodes[0].canvasModels[0].offset), placement);
+      assert.equal(await modelPage.evaluate(() => nodes[0].canvasModels[0].scale), displaySize);
+      assert.equal(await geometry(), originalGeometry);
+      await modelPage.mouse.dblclick(...await atSolid(2));
+      await editor.waitFor();
+      assert.equal(await tool('Sphere').getAttribute('aria-pressed'), 'true');
+      assert.deepEqual(errors, []);
+    } finally {
+      await modelPage.close();
+    }
+  });
+
+  test('one Canvas supports separate models and scoped moves, rotations and solids', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 1200, height: 850 } });
+    page.setDefaultTimeout(10000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 3, name: 'Independent 3D models', nodes: [
+          { id: 900, titleHtml: 'Two models', bodyType: 'canvas', rolledUp: false, bodyW: 590, bodyH: 410,
+            canvasModelOffset: [-127, 19], canvasModelScale: 0.51,
+            canvasModel: { solids: [{
+              id: 1, kind: 'box', name: 'Original box', size: [30, 24, 20], scale: [1, 1, 1],
+              position: [0, 0, 0], rotation: [0, 0, 0]
+            }] } }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      const models = () => page.evaluate(() => nodes[0].canvasModels);
+      const original = (await models())[0];
+      assert.deepEqual(original.offset, [-127, 19]);
+      assert.equal(original.scale, 0.51);
+      const display = id => page.locator('.canvas-model-display[data-model-id="' + id + '"]');
+      const previews = page.getByRole('img', { name: '3D model', exact: true });
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const button = name => editor.getByRole('button', { name, exact: true });
+      const picker = editor.getByLabel('3D model', { exact: true });
+      const type = editor.getByLabel('3D shape', { exact: true });
+      await page.locator('.canvas-viewport').getByRole('button', { name: '3D modeling', exact: true }).click();
+      await button('New model').click();
+      assert.equal(await picker.inputValue(), '');
+      assert.deepEqual(await models(), [original]);
+
+      await type.selectOption('cylinder');
+      await button('Add 3D shape').click();
+      assert.equal(await picker.inputValue(), '2');
+      await type.selectOption('sphere');
+      await button('Add 3D shape').click();
+      await button('Remove solid').click();
+      assert.deepEqual((await models())[1].model.solids.map(solid => solid.kind), ['cylinder']);
+      await type.selectOption('box');
+      await button('Add 3D shape').click();
+      await button('Box').click();
+      await button('Subtract').click();
+      assert.equal((await models())[1].model.solids.at(-1).operation, 'subtract');
+
+      await button('Rotate model in 3D').click();
+      await editor.getByLabel('Model rotation X (°)', { exact: true }).fill('30');
+      await button('Apply model rotation').click();
+      assert.equal((await models())[1].model.solids.at(-1).rotation[0], 30);
+      assert.deepEqual((await models())[0], original);
+
+      await button('Front').click();
+      const move = editor.locator('.modeling-move-handle circle');
+      const moveBox = await move.boundingBox();
+      const moveX = moveBox.x + moveBox.width / 2, moveY = moveBox.y + moveBox.height / 2;
+      await page.mouse.move(moveX, moveY);
+      await page.mouse.down();
+      await page.mouse.move(moveX + 45, moveY + 5, { steps: 6 });
+      await page.mouse.up();
+      await editor.getByText('Solid moved.', { exact: true }).waitFor();
+      assert.ok((await models())[1].model.solids.at(-1).position[0] > 0);
+      assert.deepEqual((await models())[0], original);
+
+      await picker.selectOption('1');
+      assert.equal(await button('Original box').getAttribute('aria-pressed'), 'true');
+      await picker.selectOption('2');
+      await button('Done').click();
+      await previews.nth(1).waitFor();
+      assert.equal(await previews.count(), 2);
+      await previews.nth(1).evaluate(img => img.decode());
+      const moveHandle = display(2).locator('[data-action="move"]');
+      const target = await moveHandle.boundingBox();
+      const hx = target.x + target.width / 2, hy = target.y + target.height / 2;
+      await page.mouse.move(hx, hy);
+      await page.mouse.down();
+      await page.mouse.move(hx - 30, hy + 19, { steps: 5 });
+      await page.mouse.up();
+      const placed = (await models())[1];
+      assert.deepEqual((await models())[0], original);
+      assert.notDeepEqual(placed.offset, [0, 0]);
+
+      const rotate = await display(2).locator('[data-action="rotate"]').boundingBox();
+      const center = await display(2).evaluate(display => MindMap.canvasModelFrameGeometry(display));
+      const rx = rotate.x + rotate.width / 2, ry = rotate.y + rotate.height / 2;
+      const theta = Math.PI / 5, x = rx - center.x, y = ry - center.y;
+      await page.mouse.move(rx, ry);
+      await page.mouse.down();
+      await page.mouse.move(center.x + x * Math.cos(theta) - y * Math.sin(theta),
+        center.y + x * Math.sin(theta) + y * Math.cos(theta), { steps: 5 });
+      await page.mouse.up();
+      const rotated = await models();
+      assert.ok(Math.abs(rotated[1].angle - 36) < 2);
+      assert.deepEqual(rotated[1].model, placed.model);
+      assert.deepEqual(rotated[0], original);
+
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      const openPicker = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').click();
+      await page.getByRole('button', { name: 'Import JMM' }).click();
+      await (await openPicker).setFiles({ name: 'Independent 3D models.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.canvasModels?.length === 2);
+      assert.deepEqual(await models(), rotated);
+      await page.evaluate(() => {
+        nodes[0].setRolled(false, { animate: false });
+        selectAndPan(nodes[0]);
+      });
+      await display(2).getByRole('img').evaluate(img => img.decode());
+      const point = await display(2).evaluate(display => {
+        const { left, top, width, height } = display.firstElementChild.getBoundingClientRect();
+        for (let i = 2; i < 18; i++) {
+          for (let j = 2; j < 18; j++) {
+            const x = left + width * i / 20, y = top + height * j / 20;
+            const target = document.elementFromPoint(x, y);
+            if (MindMap.pickCanvasModelAt(nodes[0], x, y)?.id === 2
+                && target?.closest('.node') === nodes[0].el && !target.closest(NOTE_GESTURE_CONTROLS)) return [x, y];
+          }
+        }
+        throw new Error('Second model has no exposed pixels');
+      });
+      await page.mouse.dblclick(...point);
+      assert.equal(await picker.inputValue(), '2');
+      await button('Remove model').click();
+      assert.deepEqual(await models(), [original]);
+      await button('Undo').click();
+      assert.deepEqual(await models(), rotated);
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('the Slicer splits a solid into a formula-driven grid and preserves it in JMM and STL', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 393, height: 840 }, isMobile: true, hasTouch: true });
+    page.setDefaultTimeout(12000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, name: 'Slicing grid', nodes: [
+          { id: 981, titleHtml: 'Slicing grid', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+            canvasModels: [{ id: 1, model: { solids: [{ id: 1, name: 'Blank', kind: 'box',
+              position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], size: [12, 8, 6] }] } }] },
+          { id: 982, parentId: 981, titleHtml: '2', name: 'gap' },
+          { id: 983, parentId: 981, titleHtml: '5', name: 'interval' }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      const open = () => page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const sheet = editor.locator('.modeling-sheet');
+      const field = name => sheet.getByLabel(name, { exact: true });
+      const data = () => page.evaluate(() => nodes[0].canvasModels[0].model.solids);
+
+      async function exportGrid() {
+        await tool('Model tools').tap();
+        await tool('Export STL').tap();
+        const [download] = await Promise.all([page.waitForEvent('download'), tool('Save STL').tap()]);
+        const stl = await readFile(await download.path());
+        const count = stl.readUInt32LE(80);
+        assert.equal(stl.length, 84 + count * 50);
+        const coordinates = Array.from({ length: 3 }, () => new Set());
+        let volume = 0;
+        for (let i = 0; i < count; i++) {
+          const triangle = [0, 1, 2].map(vertex => [0, 1, 2].map(axis => {
+            const value = stl.readFloatLE(96 + i * 50 + vertex * 12 + axis * 4);
+            coordinates[axis].add(Number(value.toFixed(4)));
+            return value;
+          }));
+          const [[ax, ay, az], [bx, by, bz], [cx, cy, cz]] = triangle;
+          volume += (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6;
+        }
+        await tool('Close').tap();
+        return { x: [...coordinates[0]].sort((a, b) => a - b), y: [...coordinates[1]].sort((a, b) => a - b),
+          volume: Number(volume.toFixed(3)) };
+      }
+
+      await open();
+      await tool('Slicer').tap();
+      await field('Slice mode').selectOption('interval');
+      await field('X interval').fill('=SUM($step, LET($step,$interval))/2');
+      await field('X gap').fill('$gap');
+      await field('Y interval').fill('4 mm');
+      await field('Y gap').fill('1');
+      await tool('Slice solid').tap();
+      await editor.getByText('Solid sliced.', { exact: true }).waitFor();
+      const [source, sliced] = await data();
+      assert.equal(sliced.source, source.id);
+      assert.deepEqual(sliced.slice.intervals, [5, 4, 0]);
+      assert.deepEqual(sliced.slice.gaps.slice(0, 2), [2, 1]);
+      assert.equal(await page.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content).schemaVersion), 10);
+      assert.deepEqual(await exportGrid(), { x: [-6, -1, 1, 6, 8, 10], y: [-4, 0, 1, 5], volume: 576 });
+
+      await tool('Done').tap();
+      await page.evaluate(() => {
+        nodes[1].titleHtml = '3';
+        nodes[2].titleHtml = '4';
+        renderMapLayout(true, true);
+      });
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => loadJsonData({ schemaVersion: 9, nodes: [{ id: 985, titleHtml: 'Empty test map' }] }));
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').tap();
+      await page.getByRole('button', { name: 'Import JMM' }).tap();
+      await (await chooser).setFiles({ name: 'Slicing grid.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.id === 981);
+      await page.evaluate(() => selectAndPan(nodes[0]));
+      await open();
+      assert.deepEqual(await exportGrid(), { x: [-6, -2, 1, 5, 8, 12], y: [-4, 0, 1, 5], volume: 576 });
+      await tool('Slicer').tap();
+      assert.equal(await field('X interval').inputValue(), '=SUM($step, LET($step,$interval))/2');
+      assert.equal(await field('X gap').inputValue(), '$gap');
+      await field('X gap').fill('0');
+      await tool('Apply changes').tap();
+      assert.deepEqual(await exportGrid(), { x: [-6, 6], y: [-4, 0, 1, 5], volume: 576 });
+
+      await tool('Model tools').tap();
+      await tool('Solids and coordinates').tap();
+      await tool('Remove solid').tap();
+      assert.deepEqual(await exportGrid(), { x: [-6, 6], y: [-4, 4], volume: 576 });
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('the Slicer uses equal counts and multiple source faces with offset or removed gaps', async () => {
+    const preview = await browser.newPage({ offline: true, viewport: { width: 840, height: 800 } });
+    preview.setDefaultTimeout(12000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, name: 'Multiple slice planes', nodes: [
+          { id: 988, titleHtml: 'Blank', bodyType: 'model3d', rolledUp: false, bodyW: 286, bodyH: 252,
+            canvasModels: [{ id: 1, model: { solids: [{ id: 1, name: 'Blank', kind: 'box',
+              position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], size: [3.5, 8, 6] }] } }] }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      const open = () => preview.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).click();
+      const editor = preview.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const field = name => editor.locator('.modeling-sheet').getByLabel(name, { exact: true });
+      const savedSlice = () => preview.evaluate(() => nodes[0].canvasModels[0].model.solids.at(-1).slice);
+      async function exportShape() {
+        await tool('Model tools').click();
+        await tool('Export STL').click();
+        const [download] = await Promise.all([preview.waitForEvent('download'), tool('Save STL').click()]);
+        const stl = await readFile(await download.path());
+        await tool('Close').click();
+        const axes = Array.from({ length: 3 }, () => new Set());
+        let volume = 0;
+        for (let i = 0; i < stl.readUInt32LE(80); i++) {
+          const [[ax, ay, az], [bx, by, bz], [cx, cy, cz]] = [0, 1, 2].map(vertex => [0, 1, 2].map(axis => {
+            const coordinate = stl.readFloatLE(96 + i * 50 + vertex * 12 + axis * 4);
+            axes[axis].add(Number(coordinate.toFixed(4)));
+            return coordinate;
+          }));
+          volume += (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6;
+        }
+        return { axes: axes.map(values => [...values].sort((a, b) => a - b)), volume: Number(volume.toFixed(3)) };
+      }
+      await open();
+      await tool('Slicer').click();
+      await field('X count').fill('=SUM(5,5)');
+      await field('X gap').fill('.1');
+      await tool('Slice solid').click();
+      const offset = await exportShape();
+      assert.equal(offset.volume, 168);
+      assert.deepEqual(offset.axes[0], Array.from({ length: 10 }, (_, i) =>
+        [-1.75 + i * .45, -1.4 + i * .45]).flat().map(value => Number(value.toFixed(4))));
+      await tool('Slicer').click();
+      assert.equal(await field('X count').inputValue(), '=SUM(5,5)');
+      await field('Spacing').selectOption('cut');
+      await tool('Apply changes').click();
+      const cut = await exportShape();
+      assert.equal(cut.volume, 124.8);
+      assert.deepEqual(cut.axes[0], Array.from({ length: 10 }, (_, i) =>
+        [-1.75 + i * .36, -1.49 + i * .36]).flat().map(value => Number(value.toFixed(4))));
+
+      await tool('Slicer').click();
+      await field('Slice mode').selectOption('face');
+      const stage = editor.locator('.modeling-stage canvas');
+      const pick = async direction => {
+        await tool('Add slice plane').click();
+        await tool(direction).click();
+        await preview.waitForTimeout(480);
+        const box = await stage.boundingBox();
+        await stage.click({ position: { x: box.width / 2, y: box.height / 2 } });
+        await editor.getByText('Slice plane selected.', { exact: true }).waitFor();
+      };
+      await pick('Right');
+      await field('Plane 1 slice width').fill('1.1');
+      await field('Plane 1 gap').fill('.25');
+      await pick('Top');
+      await field('Plane 2 slice width').fill('2');
+      await field('Plane 2 gap').fill('.5');
+      await tool('Apply changes').click();
+      const faces = await savedSlice();
+      assert.equal(faces.mode, 'face');
+      assert.ok(faces.planes[0].normal[0] > .999);
+      assert.ok(faces.planes[1].normal[2] > .999);
+      assert.equal((await exportShape()).volume, 120);
+      await tool('Done').click();
+      await preview.evaluate(() => {
+        const saved = JSON.parse(MindMap.prepareJmmSave().content);
+        if (saved.schemaVersion !== 12) throw new Error('Expected schema 12 for face slicing');
+        loadJsonData(saved);
+        selectAndPan(nodes[0]);
+      });
+      assert.deepEqual(await savedSlice(), faces);
+      await open();
+      assert.equal((await exportShape()).volume, 120);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('3D editor exports whole and selected STL meshes with live cuts and round-trips the finished model', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 460, height: 850 },
+      isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
+    page.setDefaultTimeout(15000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      const original = await page.evaluate(() => {
+        const pose = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
+        loadJsonData({ schemaVersion: 9, nodes: [
+          { id: 918, titleHtml: 'Finished assembly', bodyType: 'model3d', rolledUp: false, bodyW: 300, bodyH: 260,
+            canvasModels: [{ id: 1, model: { solids: [
+              { ...pose, id: 1, kind: 'box', name: 'Base', size: [20, 16, 12] },
+              { ...pose, id: 2, kind: 'box', name: 'Overlapping block', size: [12, 16, 12], position: [12, 0, 0] },
+              { ...pose, id: 3, kind: 'box', name: 'Separate rotated block', size: [8, 10, 10],
+                position: [34, 0, 0], rotation: [0, 0, 90] },
+              { ...pose, id: 4, kind: 'box', name: 'Cutter', size: [6, 4, 20], cutTarget: 1 },
+              { ...pose, id: 5, kind: 'sketch', name: 'Reference profile', profile: [[70,70],[76,70],[76,76],[70,76]],
+                sketch: { tool: 'corner', origin: [70, 70], size: [6, 6], unit: 'mm' } }
+            ] } }]
+          },
+          { id: 919, parentId: 918, titleHtml: 'Reimport STL', bodyType: 'model3d', rolledUp: false, bodyW: 300, bodyH: 260 }
+        ] });
+        selectAndPan(nodes[0]);
+        return nodes[0].canvasModels;
+      });
+      const open = () => page.locator('.node.selected > .body .model-node-view')
+        .getByRole('button', { name: '3D modeling', exact: true }).tap();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => editor.getByRole('button', { name, exact: true });
+      const more = async name => { await tool('Model tools').tap(); await tool(name).tap(); };
+      const scope = editor.getByLabel('Export scope');
+      async function save() {
+        const [download] = await Promise.all([page.waitForEvent('download'), tool('Save STL').tap()]);
+        return { filename: download.suggestedFilename(), bytes: await readFile(await download.path()) };
+      }
+      function inspect(bytes) {
+        const triangles = bytes.readUInt32LE(80);
+        assert.ok(triangles > 0 && 84 + 50 * triangles === bytes.length);
+        const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+        let volume = 0;
+        for (let i = 0; i < triangles; i++) {
+          const points = Array.from({ length: 3 }, (_, j) => [0, 1, 2].map(axis => bytes.readFloatLE(96 + i * 50 + j * 12 + axis * 4)));
+          for (const point of points) point.forEach((value, axis) => {
+            min[axis] = Math.min(min[axis], value);
+            max[axis] = Math.max(max[axis], value);
+          });
+          const [[ax, ay, az], [bx, by, bz], [cx, cy, cz]] = points;
+          volume += (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6;
+        }
+        return { min, max, volume: Math.round(volume) };
+      }
+      await open();
+      await more('Export STL');
+      assert.equal(await scope.inputValue(), 'whole');
+      const whole = await save();
+      assert.equal(whole.filename, 'Finished assembly.stl');
+      assert.deepEqual(inspect(whole.bytes), { min: [-10, -8, -6], max: [39, 8, 6], volume: 5888 });
+
+      await more('Solids and coordinates');
+      await tool('Base').tap();
+      await more('Export STL');
+      await scope.selectOption('1');
+      const selected = await save();
+      assert.equal(selected.filename, 'Base.stl');
+      assert.deepEqual(inspect(selected.bytes), { min: [-10, -8, -6], max: [10, 8, 6], volume: 3552 });
+      assert.deepEqual(await page.evaluate(() => nodes[0].canvasModels), original);
+      await tool('Done').tap();
+
+      await page.evaluate(() => selectAndPan(nodes[1]));
+      await open();
+      const chooser = page.waitForEvent('filechooser');
+      await tool('Import STL').tap();
+      await (await chooser).setFiles({ name: whole.filename, mimeType: 'model/stl', buffer: whole.bytes });
+      assert.equal(await editor.getByLabel('Import scale').inputValue(), '1');
+      await editor.getByRole('checkbox', { name: 'Center mesh in model' }).uncheck();
+      await tool('Import mesh').tap();
+      await editor.getByText('Finished assembly added.', { exact: true }).waitFor();
+      await more('Solids and coordinates');
+      await editor.getByText('Volume 5,888 units³', { exact: true }).waitFor();
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Android stages the 3D editor STL for the native file picker', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 760, height: 800 } });
+    try {
+      await page.route(MAP_URL, async route => {
+        const html = (await readFile(fileURLToPath(MAP_URL), 'utf8'))
+          .replace("location.protocol === 'file:' && location.pathname === ANDROID_ASSET", 'true')
+          .replace('location.href = `mindnote:save-image-export/${owner.id}`;', 'window.stlExportNode = owner.id;');
+        await route.fulfill({ body: html, contentType: 'text/html' });
+      });
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, nodes: [{ id: 920, titleHtml: 'Android model', bodyType: 'model3d', rolledUp: false,
+          canvasModels: [{ id: 1, model: { solids: [{ id: 1, name: 'Box', kind: 'box', size: [10, 20, 30],
+            position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }] } }] }] });
+        selectAndPan(nodes[0]);
+      });
+      await page.locator('.model-node-view').getByRole('button', { name: '3D modeling', exact: true }).click();
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      for (const name of ['Model tools', 'Export STL', 'Save STL']) {
+        await editor.getByRole('button', { name, exact: true }).click();
+      }
+      await page.waitForFunction(() => window.stlExportNode === 920);
+      const staged = await page.evaluate(() => {
+        const metadata = MindMap.prepareNativeImageExport(window.stlExportNode);
+        const data = MindMap.readNativeExportChunk(0);
+        MindMap.clearNativeExport();
+        return { metadata, data };
+      });
+      assert.equal(staged.metadata.filename, 'Android model.stl');
+      assert.equal(staged.metadata.mimeType, 'model/stl');
+      const bytes = Buffer.from(staged.data, 'base64');
+      assert.equal(bytes.readUInt32LE(80), 12);
+      assert.equal(staged.metadata.size, 84 + 12 * 50);
+      assert.equal(bytes.length, staged.metadata.size);
+      assert.equal(await editor.isVisible(), true);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('meter-scale STL is framed in the 3D editor on import and reopening', async () => {
+    const page = await browser.newPage({ offline: true, isMobile: true, hasTouch: true, viewport: { width: 393, height: 840 } });
+    page.setDefaultTimeout(10000);
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 3, nodes: [
+          { id: 916, titleHtml: 'CAD export', bodyType: 'model3d', rolledUp: false, bodyW: 300, bodyH: 260 }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      const open = page.locator('.model-node-view').getByRole('button', { name: '3D modeling' });
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const stage = editor.locator('.modeling-stage canvas');
+      const visibleSurface = async () => {
+        const pixels = await stage.screenshot();
+        return page.evaluate(async png => {
+          const bitmap = await createImageBitmap(new Blob([Uint8Array.from(png)], { type: 'image/png' }));
+          const canvas = document.createElement('canvas');
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const context = canvas.getContext('2d');
+          context.drawImage(bitmap, 0, 0);
+          bitmap.close();
+          const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
+          let area = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i] < 130 && data[i + 1] > data[i] + 18 && data[i + 2] > data[i] + 32) area++;
+          }
+          return area / (data.length / 4);
+        }, [...pixels]);
+      };
+      const bytes = Buffer.from([
+        'solid Metric sample', 'facet normal 0 0 1', 'outer loop',
+        'vertex 1 2 3', 'vertex 1.04 2 3', 'vertex 1 2.026 3.013',
+        'endloop', 'endfacet', 'endsolid Metric sample'
+      ].join('\n'));
+      await open.tap();
+      const chooser = page.waitForEvent('filechooser');
+      await editor.getByRole('button', { name: 'Import STL' }).tap();
+      await (await chooser).setFiles({ name: 'Metric sample.stl', mimeType: 'application/sla', buffer: bytes });
+      assert.equal(await editor.getByLabel('Import scale').inputValue(), 'fit');
+      await editor.locator('.modeling-sheet').getByRole('button', { name: 'Import mesh', exact: true }).tap();
+      await editor.getByText('Metric sample added.', { exact: true }).waitFor();
+      assert.ok(await visibleSurface() > 0.03, 'The STL should be visible on import');
+      const scale = await page.evaluate(() => nodes[0].canvasModels[0].model.solids[0].scale[0]);
+      assert.equal(scale, 1000);
+      await editor.getByRole('button', { name: 'Done' }).tap();
+      await page.getByRole('img', { name: '3D model' }).evaluate(img => img.decode());
+      await open.tap();
+      await stage.waitFor();
+      assert.ok(await visibleSurface() > 0.03, 'The STL should remain visible when reopening the editor');
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Canvas X Y Z handles rotate a selected model with a live undoable preview', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 1180, height: 850 } });
+    page.setDefaultTimeout(10000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        const box = (id, offset, size) => ({
+          id, offset, scale: 0.55, angle: 18, viewDirection: [0, -1, 0],
+          model: { solids: [{ id: 1, kind: 'box', name: 'Box', size, scale: [1, 1, 1], position: [0, 0, 0], rotation: [0, 0, 0] }] }
+        });
+        loadJsonData({ schemaVersion: 3, name: 'Canvas rotation', nodes: [
+          { id: 997, titleHtml: 'Rotate on Canvas', bodyType: 'canvas', rolledUp: false, bodyW: 580, bodyH: 390,
+            canvasModels: [box(1, [-98, 7], [34, 20, 12]), box(2, [135, 5], [19, 13, 21])] }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      const display = page.locator('.canvas-model-display[data-model-id="1"]');
+      const image = display.getByRole('img');
+      const other = page.locator('.canvas-model-display[data-model-id="2"]').getByRole('img');
+      await image.evaluate(img => img.decode());
+      await other.evaluate(img => img.decode());
+      const records = () => page.evaluate(() => nodes[0].canvasModels);
+      const [initial, neighbor] = await records();
+      const src = await image.getAttribute('src');
+      const otherSrc = await other.getAttribute('src');
+      const center = await display.evaluate(item => {
+        const { x, y } = MindMap.canvasModelFrameGeometry(item);
+        return [x, y];
+      });
+      await page.mouse.click(...center);
+      const count = () => page.evaluate(() => history.undo.length);
+      const startDrag = async axis => {
+        const handle = display.getByRole('button', { name: 'Rotate model around ' + axis, exact: true });
+        const box = await handle.boundingBox();
+        const x = box.x + box.width / 2, y = box.y + box.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + 42, y, { steps: 7 });
+        await display.locator('.canvas-model-live').waitFor();
+      };
+
+      for (const [index, axis] of ['X', 'Y', 'Z'].entries()) {
+        const edits = await count();
+        await startDrag(axis);
+        assert.equal(await count(), edits);
+        assert.deepEqual(await records(), [initial, neighbor]);
+        assert.notEqual(await display.locator('.canvas-model-live').evaluate(canvas => canvas.toDataURL()), src);
+        await page.mouse.up();
+        await display.locator('.canvas-model-live').waitFor({ state: 'detached' });
+        await page.waitForFunction(original => document.querySelector('[data-model-id="1"] img')?.src !== original, src);
+        const [rotated, untouched] = await records();
+        const expected = [0, 0, 0];
+        expected[index] = 42;
+        assert.deepEqual(rotated.model.solids[0].rotation, expected);
+        assert.deepEqual(rotated.viewDirection, initial.viewDirection);
+        assert.equal(rotated.angle, initial.angle);
+        assert.deepEqual(rotated.offset, initial.offset);
+        assert.deepEqual(untouched, neighbor);
+        assert.equal(await other.getAttribute('src'), otherSrc);
+        assert.equal(await count(), edits + 1);
+        assert.equal(await page.locator('#canvasModeler').count(), 0);
+        await page.locator('#tbUndo').click();
+        assert.deepEqual(await records(), [initial, neighbor]);
+        await page.waitForFunction(original => document.querySelector('[data-model-id="1"] img')?.src === original, src);
+      }
+
+      await startDrag('Y');
+      await page.keyboard.press('Escape');
+      await page.mouse.up();
+      assert.equal(await display.locator('.canvas-model-live').count(), 0);
+      assert.deepEqual(await records(), [initial, neighbor]);
+      assert.equal(await image.getAttribute('src'), src);
+      await page.locator('#tbRedo').click();
+      const restored = await records();
+      assert.equal(restored[0].model.solids[0].rotation[2], 42);
+
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      const picker = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').click();
+      await page.getByRole('button', { name: 'Import JMM' }).click();
+      await (await picker).setFiles({ name: 'Canvas rotation.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.canvasModels?.[0]?.model.solids[0].rotation[2] === 42);
+      assert.deepEqual(await records(), JSON.parse(JSON.stringify(restored)));
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Canvas preview shows the 3D viewpoint and rotation saved by Done', async () => {
+    const page = await browser.newPage({ offline: true, viewport: { width: 1100, height: 820 } });
+    page.setDefaultTimeout(10000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(() => {
+        loadJsonData({ schemaVersion: 3, name: 'Saved angle', nodes: [
+          { id: 910, titleHtml: 'Orientation', bodyType: 'canvas', rolledUp: false, bodyW: 420, bodyH: 330 }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      const open = page.locator('.canvas-viewport').getByRole('button', { name: '3D modeling', exact: true });
+      const editor = page.getByRole('dialog', { name: '3D modeling' });
+      const tool = label => editor.getByRole('button', { name: label, exact: true });
+      const record = () => page.evaluate(() => nodes[0].canvasModels[0]);
+      const image = page.getByRole('img', { name: '3D model', exact: true });
+      const preview = async earlier => {
+        if (earlier) {
+          await page.waitForFunction(src => document.querySelector('.canvas-model-preview')?.src !== src, earlier);
+        }
+        return image.evaluate(async img => {
+          await img.decode();
+          return { src: img.src, aspect: img.naturalWidth / img.naturalHeight };
+        });
+      };
+
+      await page.evaluate(() => MindMap.openCanvasModeler(nodes[0]));
+      await tool('Add 3D shape').click();
+      await tool('Done').click();
+      const orbit = await preview();
+      const originalGeometry = (await record()).model;
+
+      await open.click();
+      await tool('Front').click();
+      await tool('Fit').click();
+      await tool('Done').click();
+      const front = await preview(orbit.src);
+      assert.ok(Math.abs(front.aspect - 1.5) < 0.045);
+      assert.deepEqual((await record()).model, originalGeometry);
+      assert.ok((await record()).viewDirection[1] < -0.999);
+      await page.locator('#tbUndo').click();
+      assert.equal((await preview(front.src)).src, orbit.src);
+      await page.locator('#tbRedo').click();
+      assert.equal((await preview(orbit.src)).src, front.src);
+
+      await open.click();
+      const stage = await editor.locator('.modeling-stage canvas').boundingBox();
+      await page.mouse.move(stage.x + 12, stage.y + 18);
+      await page.mouse.down();
+      await page.mouse.move(stage.x + 102, stage.y + 63, { steps: 5 });
+      await page.mouse.up();
+      await tool('Done').click();
+      const draggedView = await preview(front.src);
+      assert.deepEqual((await record()).model, originalGeometry);
+      assert.ok(Math.abs((await record()).viewDirection[0]) > 0.2);
+      await page.locator('#tbUndo').click();
+      assert.equal((await preview(draggedView.src)).src, front.src);
+
+      await open.click();
+      await tool('Extrude profile').click();
+      await tool('Done').click();
+      assert.equal((await preview()).src, front.src);
+      assert.deepEqual((await record()).model, originalGeometry);
+
+      await open.click();
+      await editor.getByLabel('Rotation Z (°)', { exact: true }).fill('90');
+      await tool('Done').click();
+      const turned = await preview(front.src);
+      assert.deepEqual((await record()).model.solids[0].rotation, [0, 0, 90]);
+      assert.ok(Math.abs(turned.aspect - 1.2) < 0.045);
+
+      await open.click();
+      await tool('Rotate model in 3D').click();
+      await editor.getByLabel('Model rotation Y (°)', { exact: true }).fill('90');
+      await tool('Done').click();
+      const assembly = await preview(turned.src);
+      assert.ok(Math.abs(assembly.aspect - 1 / 1.2) < 0.045);
+
+      const saved = JSON.parse(JSON.stringify(await record()));
+      const archive = await readFile(await (await downloadMapArchive(page)).path());
+      await page.reload();
+      const chooser = page.waitForEvent('filechooser');
+      await page.locator('#tbBack').click();
+      await page.getByRole('button', { name: 'Import JMM' }).click();
+      await (await chooser).setFiles({ name: 'Saved angle.jmm', mimeType: 'application/zip', buffer: archive });
+      await page.waitForFunction(() => nodes[0]?.canvasModels?.[0]?.viewDirection);
+      await page.evaluate(() => nodes[0].setRolled(false, { animate: false }));
+      assert.deepEqual(await record(), saved);
+      const reopened = await preview();
+      assert.ok(Math.abs(reopened.aspect - assembly.aspect) < 0.002);
+      assert.deepEqual(errors, []);
+    } finally {
+      await page.close();
+    }
+  });
+
+  test('Canvas rotation handles preview each axis and save one undoable edit', async () => {
+    const modelPage = await browser.newPage({ offline: true, viewport: { width: 1100, height: 800 } });
+    modelPage.setDefaultTimeout(8000);
+    const errors = [];
+    modelPage.on('pageerror', error => errors.push(error.message));
+    try {
+      await modelPage.goto(MAP_URL);
+      await modelPage.evaluate(() => {
+        loadJsonData({ schemaVersion: 3, nodes: [{ id: 536, titleHtml: 'Rotation handles', bodyType: 'canvas', rolledUp: false }] });
+        select(nodes[0], { part: 'body' });
+      });
+      const dialog = modelPage.getByRole('dialog', { name: '3D modeling' });
+      const button = name => dialog.getByRole('button', { name, exact: true });
+      const angle = axis => dialog.getByLabel('Rotation ' + axis + ' (°)', { exact: true });
+      const saved = () => modelPage.evaluate(() => nodes[0].canvasModels[0].model.solids[0].rotation);
+      const ring = axis => dialog.locator('.modeling-rotation-hit[data-axis="' + axis + '"]');
+      const gesture = axis => ring(axis).evaluate(path => {
+        const rect = path.ownerSVGElement.getBoundingClientRect();
+        const length = path.getTotalLength();
+        const at = distance => {
+          const point = path.getPointAtLength(distance % length);
+          return [point.x + rect.left, point.y + rect.top];
+        };
+        for (let fraction = 0.03; fraction < 0.95; fraction += 0.025) {
+          const start = at(length * fraction);
+          const end = at(length * (fraction + 0.055));
+          if (document.elementFromPoint(...start) === path && Math.hypot(end[0] - start[0], end[1] - start[1]) > 14) {
+            return { start, end };
+          }
+        }
+        throw new Error('No exposed arc for ' + path.dataset.axis);
+      });
+      const startDrag = async axis => {
+        const { start, end } = await gesture(axis);
+        await modelPage.mouse.move(...start);
+        await modelPage.mouse.down();
+        await modelPage.mouse.move(...end, { steps: 5 });
+      };
+
+      await modelPage.evaluate(() => MindMap.openCanvasModeler(nodes[0]));
+      await button('Add 3D shape').click();
+      const name = dialog.getByLabel('Name', { exact: true });
+      await name.fill('Pending name');
+
+      for (const [idx, axis] of ['X', 'Y', 'Z'].entries()) {
+        await startDrag(axis);
+        const preview = Number(await angle(axis).inputValue());
+        assert.ok(Math.abs(preview) > 1, 'No rotation preview for ' + axis);
+        assert.deepEqual(await saved(), [0, 0, 0]);
+        await modelPage.mouse.up();
+        const expected = [0, 0, 0];
+        expected[idx] = preview;
+        assert.deepEqual(await saved(), expected);
+        assert.equal(await name.inputValue(), idx === 0 ? 'Pending name' : 'Box');
+        await button('Undo').click();
+        assert.deepEqual(await saved(), [0, 0, 0]);
+        await button('Redo').click();
+        assert.deepEqual(await saved(), expected);
+        await button('Undo').click();
+        assert.deepEqual(await saved(), [0, 0, 0]);
+      }
+
+      await button('Top').click();
+      await angle('Z').fill('22.375');
+      await startDrag('Z');
+      assert.notEqual(await angle('Z').inputValue(), '22.375');
+      await modelPage.keyboard.press('Escape');
+      await modelPage.mouse.up();
+      assert.equal(await dialog.isVisible(), true);
+      assert.equal(await angle('Z').inputValue(), '22.375');
+      assert.deepEqual(await saved(), [0, 0, 0]);
+      await button('Apply changes').click();
+      assert.deepEqual(await saved(), [0, 0, 22.375]);
+
+      await button('Orbit').click();
+      const beforeOrbit = await ring('Z').getAttribute('d');
+      const canvas = await dialog.locator('.modeling-stage canvas').boundingBox();
+      await modelPage.mouse.move(canvas.x + 12, canvas.y + 12);
+      await modelPage.mouse.down();
+      await modelPage.mouse.move(canvas.x + 105, canvas.y + 57, { steps: 4 });
+      await modelPage.mouse.up();
+      assert.notEqual(await ring('Z').getAttribute('d'), beforeOrbit);
+      assert.deepEqual(await saved(), [0, 0, 22.375]);
+
+      await button('Extrude profile').click();
+      assert.equal(await dialog.locator('.modeling-rotation-handles').isVisible(), false);
+      await button('Cancel').click();
+      assert.equal(await dialog.locator('.modeling-rotation-handles').isVisible(), true);
+      await button('Done').click();
+      await dialog.waitFor({ state: 'hidden' });
+      await modelPage.evaluate(() => { nodes[0].bodyMode = 'view'; });
+      await modelPage.evaluate(() => MindMap.openCanvasModeler(nodes[0]));
+      assert.equal(await dialog.locator('.modeling-rotation-handles').isVisible(), false);
+      assert.deepEqual(errors, []);
+    } finally {
+      await modelPage.close();
+    }
+  });
+
+  test('Canvas modeling rotates solids, evaluates Booleans and keeps STL assets in JMM', async () => {
+    const modelPage = await browser.newPage({ offline: true });
+    modelPage.setDefaultTimeout(10000);
+    const errors = [];
+    const remoteRequests = [];
+    modelPage.on('pageerror', error => errors.push(error.message));
+    modelPage.on('request', request => {
+      if (/^https?:/.test(request.url())) remoteRequests.push(request.url());
+    });
+    try {
+      await modelPage.goto(MAP_URL);
+      await modelPage.evaluate(() => {
+        loadJsonData({ schemaVersion: 3, name: 'Canvas models', nodes: [
+          { id: 7762, titleHtml: '3D Canvas', bodyType: 'canvas', rolledUp: false, bodyW: 350, bodyH: 300 }
+        ] });
+        select(nodes[0], { part: 'body' });
+      });
+      const dialog = modelPage.getByRole('dialog', { name: '3D modeling' });
+      const tool = name => dialog.getByRole('button', { name, exact: true });
+      const status = () => dialog.getByRole('status').textContent();
+      const open = modelPage.locator('#tbModel3d');
+      const model = () => modelPage.evaluate(() => JSON.parse(MindMap.prepareJmmSave().content).nodes[0].canvasModels[0].model);
+      const downloadSTL = async () => {
+        const [download] = await Promise.all([modelPage.waitForEvent('download'), tool('Save STL').click()]);
+        return readFile(await download.path());
+      };
+      const boundsInSTL = bytes => {
+        const min = [Infinity, Infinity, Infinity];
+        const max = [-Infinity, -Infinity, -Infinity];
+        for (let triangle = 0; triangle < bytes.readUInt32LE(80); triangle++) {
+          for (let vertex = 0; vertex < 3; vertex++) {
+            for (let axis = 0; axis < 3; axis++) {
+              const value = bytes.readFloatLE(96 + triangle * 50 + vertex * 12 + axis * 4);
+              min[axis] = Math.min(value, min[axis]);
+              max[axis] = Math.max(value, max[axis]);
+            }
+          }
+        }
+        return max.map((value, axis) => Math.round(value - min[axis]));
+      };
+      await modelPage.evaluate(() => MindMap.openCanvasModeler(nodes[0]));
+      await tool('Add 3D shape').click();
+      assert.match(await dialog.innerText(), /Volume 14[,.]400 units³/);
+
+      for (const [rotated, bounds] of [['X', [30, 20, 24]], ['Y', [20, 24, 30]], ['Z', [24, 30, 20]]]) {
+        for (const axis of ['X', 'Y', 'Z']) {
+          await dialog.getByLabel('Rotation ' + axis + ' (°)', { exact: true }).fill(axis === rotated ? '90' : '0');
+        }
+        await tool('Apply changes').click();
+        assert.equal(await status(), 'Changes applied.');
+        assert.deepEqual(boundsInSTL(await downloadSTL()), bounds);
+      }
+      const remembered = (await model()).solids[0].rotation;
+      await tool('Top').click();
+      await tool('Front').click();
+      assert.deepEqual((await model()).solids[0].rotation, remembered);
+
+      await tool('Extrude profile').click();
+      const profile = dialog.getByLabel('Profile points (X, Y per line)', { exact: true });
+      await profile.fill('-5,-5\n5,5\n-5,5\n5,-5');
+      await tool('Create extrusion').click();
+      assert.match(await status(), /without crossing/);
+      await profile.fill('-5,-5\n-5,5\n5,5\n5,-5');
+      await tool('Create extrusion').click();
+      assert.match(await dialog.innerText(), /Volume 1[,.]000 units³/);
+
+      await tool('Box').click();
+      await tool('Subtract').click();
+      assert.match(await dialog.innerText(), /Volume 13[,.]400 units³/);
+      const cut = await downloadSTL();
+      await tool('Undo').click();
+      assert.equal((await model()).solids.length, 2);
+      await tool('Redo').click();
+      assert.equal((await model()).solids.at(-1).operation, 'subtract');
+      await tool('Subtract').click();
+      await tool('Remove solid').click();
+      await tool('Box').click();
+      await tool('Combine').click();
+      assert.match(await dialog.innerText(), /Volume 14[,.]400 units³/);
+
+      const importSTL = async (name, buffer) => {
+        const picker = modelPage.waitForEvent('filechooser');
+        await tool('Import STL').click();
+        await (await picker).setFiles({ name, mimeType: 'application/octet-stream', buffer });
+      };
+      await importSTL('cut.stl', cut);
+      await dialog.getByText('cut added.').waitFor();
+      assert.match(await dialog.innerText(), /Volume 13[,.]400 units³/);
+
+      const openTriangle = Buffer.from('solid triangle\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\n' +
+        'vertex 6 0 0\nvertex 0 6 0\nendloop\nendfacet\nendsolid triangle\n');
+      await importSTL('triangle.stl', openTriangle);
+      await dialog.getByText('triangle added.').waitFor();
+      assert.match(await dialog.innerText(), /Open mesh/);
+      assert.equal(await tool('Subtract').count(), 0);
+
+      await modelPage.locator('#tbBack').dispatchEvent('click');
+      await dialog.waitFor({ state: 'hidden' });
+      const archive = await readFile(await (await downloadMapArchive(modelPage)).path());
+      const entries = await modelPage.evaluate(bytes => {
+        const zip = fflate.unzipSync(Uint8Array.from(bytes));
+        const map = JSON.parse(fflate.strFromU8(zip['map.json']));
+        const assets = map.nodes[0].canvasModels[0].model.solids.filter(solid => solid.kind === 'stl');
+        return assets.map(({ attachment }) => [attachment.mimeType, [...zip[attachment.content]]]);
+      }, [...archive]);
+      assert.deepEqual(entries, [['model/stl', [...cut]], ['model/stl', [...openTriangle]]]);
+
+      await modelPage.reload();
+      await modelPage.waitForFunction(() => worldStack.length === 1);
+      const openPicker = modelPage.waitForEvent('filechooser');
+      await modelPage.locator('#tbBack').click();
+      await modelPage.getByRole('button', { name: 'Import JMM' }).click();
+      await (await openPicker).setFiles({ name: 'Canvas models.jmm', mimeType: 'application/zip', buffer: archive });
+      await modelPage.waitForFunction(() => nodes[0]?.canvasModels?.[0]?.model.solids.length === 5);
+      await modelPage.evaluate(() => select(nodes[0], { part: 'body' }));
+      await open.click();
+      await tool('cut').click();
+      assert.match(await dialog.innerText(), /Volume 13[,.]400 units³/);
+      assert.deepEqual((await model()).solids[0].rotation, remembered);
+      assert.deepEqual(remoteRequests, []);
+      assert.deepEqual(errors, []);
+    } finally {
+      await modelPage.close();
     }
   });
 
@@ -4706,7 +12421,7 @@ async function run() {
     }
   });
 
-  test('long-press Copy and Cut use the selected editor text and Paste restores it', async () => {
+  test('long-press Copy and Cut use the selected editor text, with Paste and Select all', async () => {
     const preview = await browser.newPage({
       viewport: { width: 720, height: 760 }, isMobile: true, hasTouch: true,
       permissions: ['clipboard-read', 'clipboard-write']
@@ -4755,6 +12470,11 @@ async function run() {
       const body = await editor.boundingBox();
       await hold({ x: body.x + 35, y: body.y + 65 }, 'Paste');
       await editor.getByText('selected words', { exact: true }).waitFor();
+      const expected = (await editor.innerText()).trim();
+      await hold(firstWord, 'Select all');
+      assert.equal(await preview.evaluate(() => getSelection().toString().trim()), expected);
+      await menu.getByRole('button', { name: 'Copy', exact: true }).tap();
+      assert.equal((await preview.evaluate(() => navigator.clipboard.readText())).trim(), expected);
     } finally {
       await preview.close();
     }
@@ -4777,6 +12497,11 @@ async function run() {
       await preview.mouse.dblclick(640, 310);
       assert.equal(await preview.evaluate(() => nodes.length), 1);
       await preview.mouse.click(640, 310, { button: 'right' });
+      assert.ok(await menu.getByRole('button').count() <= 7);
+      await menu.getByRole('button', { name: 'More', exact: true }).click();
+      await menu.getByRole('button', { name: 'Back', exact: true }).click();
+      await menu.getByRole('button', { name: '3D Model', exact: true }).waitFor();
+      await menu.getByRole('button', { name: 'More', exact: true }).click();
       await menu.getByRole('button', { name: /Query/ }).click();
       assert.deepEqual(await preview.evaluate(() => [selected.bodyType, selected.isFloatingRoot, selected.parent]), ['query', true, null]);
       const touch = await preview.context().newCDPSession(preview);
@@ -4790,8 +12515,9 @@ async function run() {
       assert.deepEqual(await preview.evaluate(() => [selected.bodyType, selected.isFloatingRoot, selected.parent]), ['document', true, null]);
 
       await preview.mouse.click(580, 120, { button: 'right' });
-      const imagePicker = preview.waitForEvent('filechooser');
       await menu.getByRole('button', { name: 'Image', exact: true }).click();
+      const imagePicker = preview.waitForEvent('filechooser');
+      await preview.getByRole('button', { name: 'Choose image', exact: true }).click();
       const png = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGO0WNzOwMAAAAapAWQdNkvYAAAAAElFTkSuQmCC';
       await (await imagePicker).setFiles({ name: 'Canvas image.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
       const image = preview.locator('.node .note-attachment-image img[alt="Canvas image.png"]');
@@ -4815,6 +12541,155 @@ async function run() {
       assert.deepEqual(await view(), before);
       assert.match(await preview.locator('.node').filter({ hasText: 'Owner' }).locator(':scope > .body > .body-content').textContent(), /Original text/);
       assert.equal(await image.getAttribute('src'), `data:image/png;base64,${png}`);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Image node Take photo reports unavailable camera without opening the file picker', async () => {
+    const preview = await browser.newPage();
+    preview.setDefaultTimeout(5000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      let pickerOpened = false;
+      preview.on('filechooser', () => { pickerOpened = true; });
+      await preview.evaluate(() => {
+        Object.defineProperty(navigator, 'mediaDevices', { value: undefined });
+        MindMap.pickAttachment(nodes[0], 'image/*');
+      });
+      const dialog = preview.getByRole('dialog', { name: 'Add an image' });
+      await dialog.getByRole('button', { name: 'Take photo', exact: true }).click();
+      assert.equal(pickerOpened, false);
+      assert.match(await dialog.getByRole('status').textContent(), /camera capture is unavailable/i);
+      const fileChooser = preview.waitForEvent('filechooser');
+      await dialog.getByRole('button', { name: 'Choose image', exact: true }).click();
+      assert.equal(await (await fileChooser).element().getAttribute('accept'), 'image/*');
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Image node Take photo uses the Android camera bridge when the host advertises it', async () => {
+    const preview = await browser.newPage();
+    preview.setDefaultTimeout(5000);
+    try {
+      await preview.route(MAP_URL, async route => {
+        const html = (await readFile(fileURLToPath(MAP_URL), 'utf8'))
+          .replace("location.protocol === 'file:' && location.pathname === ANDROID_ASSET", 'false')
+          .replace('location.href = `mindnote:${command}`;', 'window.nativeImageCommand = command;');
+        await route.fulfill({ body: html, contentType: 'text/html' });
+      });
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      let pickerOpened = false;
+      preview.on('filechooser', () => { pickerOpened = true; });
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [{ id: 7102, titleHtml: 'Images' }] });
+        MindMap.enableNativeImageCapture();
+        MindMap.pickAttachment(nodes[0], 'image/*');
+      });
+      await preview.getByRole('button', { name: 'Take photo', exact: true }).click();
+      assert.equal(pickerOpened, false);
+      const result = await preview.evaluate(() => {
+        const jpeg = document.createElement('canvas').toDataURL('image/jpeg').split(',')[1];
+        MindMap.appendNativeAttachmentChunk(jpeg);
+        const { attached } = MindMap.finishNativeAttachment('Photo.jpg', 'image/jpeg');
+        MindMap.clearNativeAttachment();
+        return [window.nativeImageCommand, attached, nodes[0].children[0]?.attachment?.mimeType];
+      });
+      assert.deepEqual(result, ['capture-image-photo', true, 'image/jpeg']);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Image node source actions capture a photo and screenshot into normal image attachments', async () => {
+    const preview = await browser.newPage();
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, nodes: [{ id: 7101, titleHtml: 'Images' }] });
+        window.imageCaptureStreams = [];
+        function sampleVideo() {
+          const source = document.createElement('canvas');
+          source.width = 56;
+          source.height = 32;
+          const context = source.getContext('2d');
+          context.fillStyle = '#0a875a';
+          context.fillRect(0, 0, source.width, source.height);
+          const stream = source.captureStream(5);
+          window.imageCaptureStreams.push(stream);
+          return stream;
+        }
+        Object.defineProperty(navigator, 'mediaDevices', { value: {
+          getDisplayMedia: async () => sampleVideo(),
+          getUserMedia: async () => sampleVideo()
+        } });
+      });
+      const openMenu = () => preview.evaluate(() => MindMap.pickAttachment(nodes[0], 'image/*'));
+      let dialog = preview.getByRole('dialog', { name: 'Add an image' });
+      await openMenu();
+      assert.deepEqual(await dialog.getByRole('button').allTextContents(), ['Take photo', 'Take screenshot', 'Choose image', 'Cancel']);
+      await dialog.getByRole('button', { name: 'Take screenshot', exact: true }).click();
+      await preview.waitForFunction(() => nodes[0].children.some(node => node.attachment?.name === 'Screenshot.png'));
+      await openMenu();
+      await dialog.getByRole('button', { name: 'Take photo', exact: true }).click();
+      dialog = preview.getByRole('dialog', { name: 'Take photo' });
+      await dialog.getByRole('button', { name: 'Take photo', exact: true }).click();
+      await preview.waitForFunction(() => nodes[0].children.some(node => node.attachment?.name === 'Photo.jpg'));
+      await preview.waitForFunction(() => window.imageCaptureStreams.every(stream => stream.getTracks().every(track => track.readyState === 'ended')));
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      const attachments = await preview.evaluate(() => nodes[0].children.map(node => [node.attachment.name, node.attachment.mimeType]));
+      assert.deepEqual(attachments.sort(), [['Photo.jpg', 'image/jpeg'], ['Screenshot.png', 'image/png']]);
+      const images = preview.locator('.note-attachment-image img');
+      await preview.waitForFunction(() => [...document.querySelectorAll('.note-attachment-image img')].every(img => img.naturalWidth === 56));
+      assert.equal(await images.count(), 2);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('reparenting a branch keeps the destination folded through undo, redo, and JMM reopen', async () => {
+    const preview = await browser.newPage({ viewport: { width: 1100, height: 720 }, reducedMotion: 'reduce' });
+    preview.setDefaultTimeout(8000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Folded destination', nodes: [
+          { id: 7580, titleHtml: 'Root', x: 440, y: 360 },
+          { id: 7581, parentId: 7580, titleHtml: 'Destination', x: 180, y: 285, side: 'left', folded: true },
+          { id: 7582, parentId: 7581, titleHtml: 'Existing child', x: 65, y: 350, side: 'left' },
+          { id: 7583, parentId: 7580, titleHtml: 'Moved branch', x: 775, y: 385, side: 'right' },
+          { id: 7584, parentId: 7583, titleHtml: 'Moved child', x: 980, y: 438, side: 'right' }
+        ] });
+        restoreJmmViewport({ zoom: .8, originX: 0, originY: 0, centerX: 550, centerY: 370 });
+      });
+      const title = name => preview.locator('.titlebar > .title').getByText(name, { exact: true });
+      const target = await title('Destination').boundingBox();
+      await title('Moved branch').hover();
+      await preview.mouse.down();
+      await preview.waitForFunction(() => drag?.reparentMode);
+      await preview.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 });
+      await preview.mouse.up();
+      await preview.locator('#dropActionMenu').getByRole('button', { name: 'Move', exact: true }).click();
+      const state = () => preview.evaluate(() => {
+        const destination = nodes.find(node => node.id === 7581);
+        const branch = nodes.find(node => node.id === 7583);
+        return [destination.folded, branch.parent.id, branch.el.isConnected, branch.children[0].el.isConnected];
+      });
+      assert.deepEqual(await state(), [true, 7581, false, false]);
+      assert.equal(await preview.evaluate(() => selected.id), 7581);
+      await preview.evaluate(() => doUndo());
+      assert.deepEqual(await state(), [true, 7580, true, true]);
+      await preview.evaluate(() => doRedo());
+      assert.deepEqual(await state(), [true, 7581, false, false]);
+      await preview.evaluate(() => loadJsonData(JSON.parse(MindMap.prepareJmmSave().content)));
+      assert.deepEqual(await state(), [true, 7581, false, false]);
+      await preview.evaluate(() => nodes.find(node => node.id === 7581).el.querySelector(':scope > .fold').click());
+      assert.deepEqual(await state(), [false, 7581, true, true]);
     } finally {
       await preview.close();
     }
@@ -5015,6 +12890,7 @@ async function run() {
         return { height: owner.bodyH, bottom: owner.y + nodeH(owner), siblingY: sibling.y, inner: [shadow.x, shadow.y] };
       });
       const before = await geometry();
+      await preview.evaluate(() => select(selected, { part: 'body' }));
       const grip = await preview.locator('.node.selected > .body > .resize').boundingBox();
       const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
       await preview.mouse.move(x, y);
@@ -5192,6 +13068,7 @@ async function run() {
       assert.equal(moved.height, committed.height);
       assert.ok(moved.above > committed.above && moved.below < committed.below && !moved.overlaps, JSON.stringify(moved));
 
+      await preview.evaluate(() => select(nodes[1], { part: 'body' }));
       const grip = await body.locator(':scope > .resize').boundingBox();
       await preview.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
       await preview.mouse.down();
@@ -5258,6 +13135,60 @@ async function run() {
       await pageThree.waitFor();
     } finally {
       await preview.close();
+    }
+  });
+
+  test('checked undo and redo preserve independent title and subtree updates', async () => {
+    const mapPage = await browser.newPage();
+    try {
+      await mapPage.goto(MAP_URL);
+      await mapPage.waitForFunction(() => initComplete);
+      await mapPage.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, documentId: '4dbe344a-a335-4d59-ab62-ada1a17cb573', nodes: [
+          { id: 9801, titleHtml: 'Root' },
+          { id: 9802, parentId: 9801, titleHtml: 'Projects' },
+          { id: 9803, parentId: 9801, titleHtml: 'Active' },
+          { id: 9804, parentId: 9802, titleHtml: 'Project board', branchLayout: 'matrix' },
+          { id: 9805, parentId: 9804, titleHtml: 'Inbox' },
+          { id: 9806, parentId: 9804, titleHtml: 'Done' },
+          { id: 9807, parentId: 9805, titleHtml: 'Card' }
+        ] });
+        const card = nodes.find(node => node.id === 9807);
+        const done = nodes.find(node => node.id === 9806);
+        applyDropAction('move', card, { type: 'matrix', parent: done, insertAt: 0, point: { x: 0, y: 0 } });
+      });
+      const current = () => mapPage.evaluate(() => {
+        const card = nodes.find(node => node.id === 9807);
+        return [card.parent.id, card.parent.parent.parent.id, card.text];
+      });
+      const refresh = (rows) => mapPage.evaluate(rows => {
+        const map = JSON.parse(MindMap.prepareJmmSave().content);
+        rows.forEach(([id, changes]) => Object.assign(map.nodes.find(node => node.id === id), changes));
+        loadJsonData(map, { reflowSavedLayout: true, preserveMapHistory: true });
+        select(nodes.find(node => node.id === 9807));
+      }, rows);
+      await refresh([[9804, { parentId: 9803 }], [9807, { titleHtml: 'Remote title' }]]);
+      await mapPage.keyboard.press('Control+z');
+      assert.deepEqual(await current(), [9805, 9803, 'Remote title']);
+      await mapPage.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await current(), [9806, 9803, 'Remote title']);
+      await refresh([[9807, { parentId: 9805 }]]);
+      await mapPage.keyboard.press('Control+z');
+      assert.deepEqual(await current(), [9805, 9803, 'Remote title']);
+      assert.equal(await mapPage.evaluate(() => history.undo.at(-1)?.command?.change.type), 'move');
+
+      await mapPage.evaluate(() => openTiptapEditor(nodes.find(node => node.id === 9807), 'title'));
+      await mapPage.locator('.title .ProseMirror[contenteditable="true"]').fill('Local title');
+      await mapPage.locator('#tbDone').click();
+      await refresh([[9807, { parentId: 9806 }]]);
+      await mapPage.keyboard.press('Control+z');
+      assert.deepEqual(await current(), [9806, 9803, 'Remote title']);
+      await refresh([[9807, { titleHtml: 'Another device title' }]]);
+      await mapPage.keyboard.press('Control+Shift+z');
+      assert.deepEqual(await current(), [9806, 9803, 'Another device title']);
+      assert.equal(await mapPage.evaluate(() => history.redo.at(-1)?.command?.change.type), 'title');
+    } finally {
+      await mapPage.close();
     }
   });
 
@@ -6956,6 +14887,151 @@ async function run() {
       assert.ok(Math.abs(green.left - red.left - 90) < 2, JSON.stringify({ red, green }));
       assert.ok(textY['Review text before the references.'] < red.top
         && textY['Next steps after the references.'] > green.bottom, JSON.stringify(report.pages[1]));
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('PDF exports visible 3D previews and omits folded branches and embedded nodes', async () => {
+    const preview = await browser.newPage({ offline: true, viewport: { width: 940, height: 740 }, acceptDownloads: true });
+    preview.setDefaultTimeout(25000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        const model = color => [{ id: 1, model: { solids: [{ id: 1, name: 'Solid', kind: 'box',
+          size: [40, 32, 30], position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+          appearance: { material: 'matte', color } }] } }];
+        loadJsonData({ schemaVersion: 9, nodes: [
+          { id: 7595, titleHtml: 'Model notes', bodyType: 'document', bodyW: 470, bodyH: 280, rolledUp: false,
+            bodyHtml: '<p>Before the model.</p>' },
+          { id: 7596, parentId: 7595, titleHtml: 'Inline solid', bodyType: 'model3d', inBody: true, isNestedMapRoot: true,
+            x: 155, y: 108, bodyW: 225, bodyH: 160, rolledUp: false, titleHidden: true, canvasModels: model('#d81916') },
+          { id: 7597, parentId: 7595, titleHtml: 'Full child solid', bodyType: 'model3d',
+            rolledUp: true, bodyW: 220, bodyH: 160, canvasModels: model('#1aba16') },
+          { id: 7598, parentId: 7595, titleHtml: 'Folded branch', folded: true, bodyHtml: '<h2>Hidden heading</h2>' },
+          { id: 7599, parentId: 7598, titleHtml: 'Hidden descendant', bodyHtml: '<p>Hidden text</p>' },
+          { id: 7600, parentId: 7595, titleHtml: 'Folded model', bodyType: 'model3d', folded: true,
+            inBody: true, isNestedMapRoot: true, x: 20, y: 110, bodyW: 220, bodyH: 160,
+            rolledUp: false, canvasModels: model('#d814c6') }
+        ] });
+        selectAndPan(nodes[0]);
+      });
+      const options = preview.getByRole('dialog', { name: 'Export PDF' });
+      await preview.evaluate(() => MindMap.sharePdf(nodes[0]));
+      await options.getByRole('checkbox', { name: 'Include table of contents' }).check();
+      const [download] = await Promise.all([preview.waitForEvent('download'),
+        options.getByRole('button', { name: 'Save PDF', exact: true }).click()]);
+      assert.equal(download.suggestedFilename(), 'Model notes.pdf');
+      const report = await preview.evaluate(async encoded => {
+        const bundle = document.getElementById('pdfRendererBundle').textContent;
+        const files = fflate.unzipSync(Uint8Array.from(atob(bundle), c => c.charCodeAt(0)));
+        const url = path => URL.createObjectURL(new Blob([files[path]], { type: 'text/javascript' }));
+        const apiUrl = url('legacy/build/pdf.min.mjs'), workerUrl = url('legacy/build/pdf.worker.min.mjs');
+        const api = await import(apiUrl);
+        api.GlobalWorkerOptions.workerSrc = workerUrl;
+        const task = api.getDocument({ data: Uint8Array.from(atob(encoded), c => c.charCodeAt(0)) });
+        try {
+          const pdf = await task.promise;
+          const pages = [];
+          for (let i = 1; i <= pdf.numPages; i++) {
+            const page = await pdf.getPage(i);
+            const text = (await page.getTextContent()).items.map(item => item.str).join(' ');
+            const viewport = page.getViewport({ scale: 1 });
+            const canvas = document.createElement('canvas');
+            canvas.width = viewport.width;
+            canvas.height = viewport.height;
+            await page.render({ canvas, viewport }).promise;
+            const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+            const colors = { red: 0, green: 0, magenta: 0 };
+            for (let offset = 0; offset < pixels.length; offset += 4) {
+              const r = pixels[offset], g = pixels[offset + 1], b = pixels[offset + 2];
+              if (r > 85 && r > 1.6 * Math.max(g, b)) colors.red++;
+              if (g > 85 && g > 1.6 * Math.max(r, b)) colors.green++;
+              if (r > 85 && b > 85 && Math.min(r, b) > 1.6 * g) colors.magenta++;
+            }
+            pages.push({ text, colors });
+          }
+          const [root] = await pdf.getOutline();
+          return { pages, bookmarks: root.items.map(entry => entry.title) };
+        } finally {
+          await task.destroy();
+          URL.revokeObjectURL(apiUrl);
+          URL.revokeObjectURL(workerUrl);
+        }
+      }, (await readFile(await download.path())).toString('base64'));
+      assert.deepEqual(report.bookmarks, ['Full child solid']);
+      assert.equal(report.pages.length, 3);
+      assert.match(report.pages[0].text, /Full child solid/);
+      assert.match(report.pages[1].text, /Before the model/);
+      assert.ok(report.pages[1].colors.red > 400, JSON.stringify(report.pages[1]));
+      assert.ok(report.pages[2].colors.green > 400, JSON.stringify(report.pages[2]));
+      assert.ok(report.pages.every(({ colors }) => colors.magenta === 0));
+      assert.doesNotMatch(report.pages.map(page => page.text).join(' '), /Inline solid|Folded|Hidden|3D preview unavailable/);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('PDF respects hidden titles on the page and promotes visible headings and descendants', async () => {
+    const preview = await browser.newPage({ offline: true, viewport: { width: 940, height: 740 }, acceptDownloads: true });
+    preview.setDefaultTimeout(25000);
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, nodes: [
+          { id: 7610, titleHtml: 'Map root' },
+          { id: 7611, parentId: 7610, titleHtml: 'Hidden cover title', titleHidden: true,
+            bodyType: 'document', bodyHtml: '<p>Cover body stays.</p>', rolledUp: false },
+          { id: 7612, parentId: 7611, titleHtml: 'Hidden inline title', titleHidden: true,
+            inBody: true, isNestedMapRoot: true, bodyHtml: '<p>Inline body stays.</p>', rolledUp: false },
+          { id: 7613, parentId: 7611, titleHtml: 'Hidden branch title', titleHidden: true,
+            bodyHtml: '<h2>Visible body heading</h2><p>Branch body stays.</p>' },
+          { id: 7614, parentId: 7613, titleHtml: 'Visible leaf title', bodyHtml: '<p>Leaf body stays.</p>' }
+        ] });
+      });
+      await preview.evaluate(() => MindMap.sharePdf(nodes.find(node => node.id === 7611)));
+      const options = preview.getByRole('dialog', { name: 'Export PDF' });
+      await options.getByRole('checkbox', { name: 'Include table of contents' }).check();
+      const [download] = await Promise.all([preview.waitForEvent('download'),
+        options.getByRole('button', { name: 'Save PDF', exact: true }).click()]);
+      assert.equal(download.suggestedFilename(), 'Hidden cover title.pdf');
+      const report = await preview.evaluate(async encoded => {
+        const bundle = document.getElementById('pdfRendererBundle').textContent;
+        const files = fflate.unzipSync(Uint8Array.from(atob(bundle), c => c.charCodeAt(0)));
+        const url = path => URL.createObjectURL(new Blob([files[path]], { type: 'text/javascript' }));
+        const apiUrl = url('legacy/build/pdf.min.mjs'), workerUrl = url('legacy/build/pdf.worker.min.mjs');
+        const api = await import(apiUrl);
+        api.GlobalWorkerOptions.workerSrc = workerUrl;
+        const task = api.getDocument({ data: Uint8Array.from(atob(encoded), c => c.charCodeAt(0)) });
+        try {
+          const pdf = await task.promise;
+          const pages = [];
+          for (let i = 1; i <= pdf.numPages; i++) {
+            const page = await pdf.getPage(i);
+            pages.push((await page.getTextContent()).items.map(item => item.str).join(' '));
+          }
+          const bookmarks = await Promise.all((await pdf.getOutline()).map(async item => ({
+            title: item.title, page: (await pdf.getPageIndex(item.dest[0])) + 1
+          })));
+          const title = (await pdf.getMetadata()).info.Title;
+          const links = (await (await pdf.getPage(1)).getAnnotations()).filter(item => item.subtype === 'Link');
+          return { pages, bookmarks, title, links: links.length };
+        } finally {
+          await task.destroy();
+          URL.revokeObjectURL(apiUrl);
+          URL.revokeObjectURL(workerUrl);
+        }
+      }, (await readFile(await download.path())).toString('base64'));
+      assert.equal(report.title, 'MindNote document');
+      assert.equal(report.links, 2);
+      assert.deepEqual(report.bookmarks, [{ title: 'Visible body heading', page: 3 }, { title: 'Visible leaf title', page: 4 }]);
+      assert.match(report.pages[0], /Contents.*Visible body heading.*Visible leaf title/);
+      assert.match(report.pages[1], /Cover body stays\..*Inline body stays\./);
+      assert.match(report.pages[2], /Visible body heading.*Branch body stays\./);
+      assert.match(report.pages[3], /Visible leaf title.*Leaf body stays\./);
+      assert.doesNotMatch(report.pages.join(' '), /Hidden (cover|inline|branch) title/);
     } finally {
       await preview.close();
     }
@@ -8666,6 +16742,78 @@ async function run() {
     }
   });
 
+  test('Invisible frame keeps body focus and resize controls and survives reopening a JMM', async () => {
+    const preview = await browser.newPage({ offline: true, viewport: { width: 1020, height: 760 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 9, nodes: [
+          { id: 7950, titleHtml: 'Root' },
+          { id: 7951, parentId: 7950, titleHtml: 'Frame example', bodyHtml: '<p>Body to display</p>',
+            bodyW: 255, bodyH: 165, frameShadow: true, rolledUp: false },
+          { id: 7952, parentId: 7950, titleHtml: 'Styled example', bodyHtml: '<p>Paper color to keep</p>',
+            background: { type: 'color', color: '#f8e6c4' }, bodyFrameInvisible: true, rolledUp: false }
+        ] });
+        selectAndPan(nodes[1]);
+      });
+      const note = preview.locator('.node').filter({ hasText: 'Frame example' });
+      const body = note.locator(':scope > .body.open');
+      const resize = body.locator(':scope > .resize');
+      const otherTitle = preview.locator('.title').getByText('Styled example', { exact: true });
+      const properties = preview.getByRole('dialog', { name: 'Node properties' });
+      const openProperties = async () => {
+        await preview.waitForFunction(() => selected && !selected._justSelected);
+        await note.locator(':scope > .titlebar > .dots').click();
+        await preview.locator('#menu').getByRole('button', { name: 'Node properties' }).click();
+        await properties.waitFor();
+      };
+      const size = () => body.evaluate(el => [el.offsetWidth, el.offsetHeight]);
+      const initial = await size();
+      assert.ok(await resize.isHidden());
+      assert.notEqual(await body.evaluate(el => getComputedStyle(el).borderRightColor), 'rgba(0, 0, 0, 0)');
+      await openProperties();
+      await properties.getByRole('checkbox', { name: 'Invisible frame' }).check();
+      await properties.getByRole('button', { name: 'Apply', exact: true }).click();
+      await otherTitle.click();
+      await preview.waitForFunction(() => {
+        const n = nodes.find(node => node.id === 7951);
+        return getComputedStyle(n.el.querySelector(':scope > .body')).borderRightColor === 'rgba(0, 0, 0, 0)';
+      });
+      assert.deepEqual(await body.evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el, '::after').content]),
+        ['rgba(0, 0, 0, 0)', 'none']);
+      assert.equal(await note.evaluate(el => getComputedStyle(el).filter), 'none');
+      const styledBody = preview.locator('.node').filter({ hasText: 'Styled example' }).locator(':scope > .body.open');
+      assert.equal(await styledBody.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(248, 230, 196)');
+      assert.ok(await resize.isHidden());
+      await body.getByText('Body to display', { exact: true }).click();
+      await resize.waitFor();
+      assert.match(await body.evaluate(el => getComputedStyle(el, '::after').boxShadow), /rgb\(25, 118, 210\)/);
+      assert.deepEqual(await size(), initial);
+      await note.locator(':scope > .titlebar > .title').click();
+      await resize.waitFor({ state: 'hidden' });
+
+      const archive = await readFile(await (await downloadMapArchive(preview)).path());
+      await preview.reload();
+      await preview.waitForFunction(() => initComplete);
+      const chooser = preview.waitForEvent('filechooser');
+      await preview.locator('#tbBack').click();
+      await preview.getByRole('button', { name: 'Import JMM' }).click();
+      await (await chooser).setFiles({ name: 'Invisible frame.jmm', mimeType: 'application/zip', buffer: archive });
+      await preview.waitForFunction(() => nodes.some(node => node.id === 7951 && node.bodyFrameInvisible === true));
+      await preview.evaluate(() => selectAndPan(nodes.find(node => node.id === 7951)));
+      await openProperties();
+      assert.ok(await properties.getByRole('checkbox', { name: 'Invisible frame' }).isChecked());
+      await properties.getByRole('checkbox', { name: 'Invisible frame' }).uncheck();
+      await properties.getByRole('button', { name: 'Apply', exact: true }).click();
+      await preview.waitForFunction(() => getComputedStyle(selected.el.querySelector(':scope > .body')).borderRightColor !== 'rgba(0, 0, 0, 0)');
+      assert.notEqual(await note.evaluate(el => getComputedStyle(el).filter), 'none');
+      assert.deepEqual(await size(), initial);
+    } finally {
+      await preview.close();
+    }
+  });
+
   test('shadow menus reveal their original and imported shadow loops are detached', async () => {
     const preview = await browser.newPage({ viewport: { width: 900, height: 620 } });
     try {
@@ -9057,6 +17205,134 @@ async function run() {
       } finally {
         await preview.close();
       }
+    }
+  });
+
+  test('the offline Emoji picker inserts at the text selection and survives JMM reopen', async () => {
+    for (const touch of [false, true]) {
+      const preview = await browser.newPage({
+        offline: true, viewport: { width: touch ? 360 : 1000, height: 720 }, isMobile: touch, hasTouch: touch
+      });
+      preview.setDefaultTimeout(8000);
+      try {
+        await preview.goto(MAP_URL);
+        await preview.waitForFunction(() => initComplete);
+        await preview.evaluate(() => loadJsonData({ schemaVersion: 2, name: 'Emoji test', nodes: [
+          { id: 8151, titleHtml: 'Before remove after', bodyHtml: '<p>Keep <strong>bold</strong> formatting.</p>' }
+        ] }));
+        const press = locator => locator[touch ? 'tap' : 'click']();
+        const tool = preview.getByRole('button', { name: 'Emoji', exact: true });
+        const picker = preview.getByRole('dialog', { name: 'Emoji picker' });
+        const search = picker.getByRole('searchbox', { name: 'Search emoji' });
+
+        await preview.getByText('Before remove after', { exact: true }).dblclick();
+        const title = preview.locator('.title .ProseMirror');
+        await title.evaluate(element => {
+          const text = element.firstChild;
+          getSelection().setBaseAndExtent(text, 7, text, 13);
+        });
+        await press(tool);
+        await search.fill('does not exist');
+        await picker.getByText('No matching emoji.').waitFor();
+        await search.press('Escape');
+        await picker.waitFor({ state: 'hidden' });
+        assert.equal(await preview.evaluate(() => getSelection().toString()), 'remove');
+        await press(tool);
+        await search.fill('thumbs up');
+        await press(picker.getByRole('button', { name: 'Thumbs up', exact: true }));
+        assert.equal(await title.textContent(), 'Before 👍 after');
+        assert.equal(await tool.getAttribute('aria-expanded'), 'false');
+        await press(preview.locator('#tbUndo'));
+        assert.equal(await title.textContent(), 'Before remove after');
+        await press(preview.locator('#tbRedo'));
+        assert.equal(await title.textContent(), 'Before 👍 after');
+        await press(preview.locator('#tbDone'));
+
+        await preview.evaluate(() => {
+          nodes[0].setRolled(false, { animate: false });
+          setMaximized(true, nodes[0]);
+          openTiptapEditor(nodes[0], 'body');
+        });
+        const bold = preview.locator('#maxOverlay .ProseMirror strong');
+        await preview.waitForFunction(() => editingField === 'body' && tiptapEditor?.view.dom === document.activeElement);
+        await bold.evaluate(element => getSelection().collapse(element.firstChild, 2));
+        await tool.press('Enter');
+        assert.equal(await search.evaluate(element => element === document.activeElement), true);
+        await search.fill('red heart');
+        await search.press('Enter');
+        await picker.waitFor({ state: 'hidden' });
+        assert.equal(await bold.textContent(), 'bo❤️ld');
+        await press(preview.locator('#tbDone'));
+        await preview.evaluate(() => { if (editorMaximized) setMaximized(false); });
+
+        const saved = await downloadMapArchive(preview);
+        const bytes = await readFile(await saved.path());
+        await preview.evaluate(encoded => {
+          MindMap.beginNativeJmm();
+          MindMap.appendNativeJmmChunk(encoded);
+          MindMap.stageNativeJmm('Emoji test.jmm');
+          if (!MindMap.openNativeJmm(null).opened) throw new Error('Emoji test JMM did not reopen');
+        }, bytes.toString('base64'));
+        assert.equal(await preview.locator('.title').getByText('Before 👍 after', { exact: true }).count(), 1);
+        assert.match(await preview.evaluate(() => nodes[0].bodyHtml), /<strong>bo❤️ld<\/strong>/);
+      } finally {
+        await preview.close();
+      }
+    }
+  });
+
+  test('recent emojis keep their order across an offline browser restart', async () => {
+    const profile = await mkdtemp(path.join(tmpdir(), 'mindnote-recent-emoji-'));
+    let context;
+    async function openPicker(title) {
+      context = await chromium.launchPersistentContext(profile, { offline: true });
+      const page = await context.newPage();
+      await page.goto(MAP_URL);
+      await page.waitForFunction(() => initComplete);
+      await page.evaluate(titleHtml => {
+        loadJsonData({ schemaVersion: 2, name: titleHtml, nodes: [{ id: 8152, titleHtml }] });
+        openTiptapEditor(nodes[0], 'title');
+      }, title);
+      const tool = page.getByRole('button', { name: 'Emoji', exact: true });
+      await tool.click();
+      return {
+        tool,
+        picker: page.getByRole('dialog', { name: 'Emoji picker' })
+      };
+    }
+
+    try {
+      const { tool, picker } = await openPicker('Practice note');
+      const recent = picker.getByRole('region', { name: 'Recently used' });
+      const search = picker.getByRole('searchbox', { name: 'Search emoji' });
+      assert.equal(await recent.count(), 0);
+      const project = picker.getByRole('region', { name: 'Project management' });
+      assert.equal(await project.getByRole('button', { name: 'Milestone', exact: true }).textContent(), '📍');
+      assert.equal(await picker.getByRole('region', { name: 'Science and research' }).count(), 1);
+      assert.equal(await picker.getByRole('region', { name: 'Communication and meetings' }).count(), 1);
+      assert.equal(await picker.getByRole('region', { name: 'Travel and places' }).count(), 1);
+      for (const name of ['Thumbs up', 'Red heart', 'Rocket', 'Star', 'Check mark', 'Light bulb idea', 'Blocked', 'Party popper']) {
+        await search.fill(name);
+        assert.equal(await recent.count(), 0);
+        await picker.getByRole('button', { name, exact: true }).click();
+        await tool.click();
+      }
+      assert.equal(await picker.locator('.emoji-group').first().getAttribute('aria-label'), 'Recently used');
+      assert.deepEqual(await recent.getByRole('button').allTextContents(), ['🎉', '🚧', '💡', '✅', '⭐', '🚀', '❤️']);
+      await recent.getByRole('button', { name: 'Red heart', exact: true }).click();
+      await tool.click();
+      const expected = ['❤️', '🎉', '🚧', '💡', '✅', '⭐', '🚀'];
+      assert.deepEqual(await recent.getByRole('button').allTextContents(), expected);
+
+      await context.close();
+      context = null;
+      const reopened = await openPicker('Another note');
+      const restored = reopened.picker.getByRole('region', { name: 'Recently used' });
+      assert.equal(await reopened.picker.locator('.emoji-group').first().getAttribute('aria-label'), 'Recently used');
+      assert.deepEqual(await restored.getByRole('button').allTextContents(), expected);
+    } finally {
+      await context?.close();
+      await rm(profile, { recursive: true, force: true });
     }
   });
 
@@ -9464,47 +17740,68 @@ async function run() {
     }
   });
 
-  test('formula shows value when cursor leaves', async () => {
-    const r = await page.evaluate(() => {
-      const n = createNode('live', 300, 400, nodes[0]);
-      n.bodyHtml = '<table><tr><td data-formula="=1+1">2</td><td>other</td></tr></table>';
-      openTiptapEditor(n, 'body');
-      const cells = [...n.el.querySelectorAll('td')];
-      const pos = tiptapEditor.view.posAtDOM(cells[1], 0);
-      tiptapEditor.commands.setTextSelection(pos + 1);
-      updateLiveFormulas(tiptapEditor);
-      return cells[0].textContent;
-    });
-    if (r !== '2') throw new Error('expected 2, got ' + r);
-  });
-  test('formula shows formula when cursor enters', async () => {
-    const r = await page.evaluate(() => {
-      const n = createNode('formulaTest2', 300, 550, nodes[0]);
-      n.bodyHtml = '<table><tr><td data-formula="=1+2">3</td><td>x</td></tr></table>';
-      openTiptapEditor(n, 'body');
-      const cells = [...n.el.querySelectorAll('td')];
-      cells[0].dataset.formula = '=1+2';
-      const sel = window.getSelection();
-      const range = document.createRange();
-      range.selectNodeContents(cells[0]);
-      sel.removeAllRanges();
-      sel.addRange(range);
-      updateLiveFormulas(tiptapEditor);
-      return cells[0].textContent;
-    });
-    if (!r.includes('1+2') && !r.includes('=')) throw new Error('formula not shown: ' + r);
-  });
-  test('evaluated formula is italic', async () => {
-    const r = await page.evaluate(() => {
-      const n = createNode('italic', 300, 450, nodes[0]);
-      n.bodyHtml = '<table><tr><td data-formula="=2+2">4</td><td>x</td></tr></table>';
-      openTiptapEditor(n, 'body');
-      const cells = [...n.el.querySelectorAll('td')];
-      tiptapEditor.commands.setTextSelection(tiptapEditor.view.posAtDOM(cells[1], 0) + 1);
-      updateLiveFormulas(tiptapEditor);
-      return cells[0].style.fontStyle;
-    });
-    if (r !== 'italic') throw new Error('not italic: ' + r);
+  test('a space before a formula and clipboard edits preserve the formula span', async () => {
+    const preview = await browser.newPage();
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => {
+        loadJsonData({ schemaVersion: 2, name: 'Formula clipboard', nodes: [{
+          id: 4154, titleHtml: 'Formula note', rolledUp: false, bodyW: 380, bodyH: 250,
+          bodyHtml: '<p>First =SUM(1,3)</p><p>Second </p>'
+        }] });
+        openTiptapEditor(nodes[0], 'body');
+      });
+      const editor = preview.locator('.node.editing .ProseMirror');
+      const value = editor.locator('.formula-value').first();
+      const edit = editor.locator('.formula-editing');
+      await value.click();
+      await edit.evaluate(span => window.getSelection().collapse(span.firstChild, 0));
+      await preview.keyboard.press('Space');
+      assert.deepEqual(await value.evaluate(span => {
+        const caret = window.getSelection();
+        return [span.dataset.formula, span.textContent, span.previousSibling.data,
+          caret.anchorNode === span.previousSibling, caret.anchorOffset];
+      }), ['=SUM(1,3)', '4', ' ', true, 1]);
+      await preview.keyboard.type('before ');
+      assert.equal(await value.evaluate(span => span.previousSibling.data.replaceAll('\u00a0', ' ')), ' before ');
+      await value.click();
+
+      const clipboard = (locator, type, start, end, content = {}) => locator.evaluate((span, { type, start, end, content }) => {
+        const range = document.createRange();
+        range.setStart(span.firstChild, start);
+        range.setEnd(span.firstChild, end);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        const data = new DataTransfer();
+        for (const [format, text] of Object.entries(content)) data.setData(format, text);
+        const event = new ClipboardEvent(type, { clipboardData: data, bubbles: true, cancelable: true });
+        span.dispatchEvent(event);
+        return { handled: event.defaultPrevented, text: data.getData('text/plain'), active: span.className };
+      }, { type, start, end, content });
+      assert.deepEqual(await clipboard(edit, 'copy', 0, 9), {
+        handled: true, text: '=SUM(1,3)', active: 'formula-editing'
+      });
+      assert.equal((await clipboard(edit, 'cut', 5, 6)).text, '1');
+      assert.equal(await edit.textContent(), '=SUM(,3)');
+      await clipboard(edit, 'paste', 5, 5, { 'text/html': '<b>2</b>' });
+      assert.equal(await edit.innerHTML(), '=SUM(2,3)');
+      await preview.keyboard.press('End');
+      await preview.keyboard.press('Space');
+
+      await editor.locator('p').nth(1).evaluate(paragraph => window.getSelection().collapse(paragraph.firstChild, paragraph.firstChild.length));
+      await preview.keyboard.type('=');
+      await clipboard(edit, 'paste', 1, 1, { 'text/plain': '=SUM(1,3)' });
+      assert.equal(await edit.textContent(), '=SUM(1,3)');
+      assert.equal((await clipboard(edit, 'cut', 0, 9)).text, '=SUM(1,3)');
+      assert.equal(await edit.textContent(), '=');
+      await clipboard(edit, 'paste', 1, 1, { 'text/plain': '=SUM(1,3)' });
+      await preview.keyboard.press('Space');
+      assert.deepEqual(await editor.locator('.formula-value').allTextContents(), ['5', '4']);
+    } finally {
+      await preview.close();
+    }
   });
 
   // === Date Functions ===
@@ -9519,6 +17816,111 @@ async function run() {
   test('DATEDIF calculates days', async () => {
     const r = await page.evaluate(() => evalFormula('DATEDIF("2024-01-01", "2024-01-11")', {}));
     if (+r !== 10) throw new Error('expected 10, got ' + r);
+  });
+
+  test('Date formulas handle UTC defaults, calendar rollovers, and typed comparisons', async () => {
+    const preview = await browser.newPage({ offline: true, timezoneId: 'America/Los_Angeles' });
+    try {
+      await preview.clock.setFixedTime(new Date('2026-12-30T00:05:42Z'));
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      const cases = [
+        ['TODAY()', '2026-12-30'],
+        ['NOW()', '2026-12-30 00:05'],
+        ['DATE(26, 12, 30)', '0026-12-30'],
+        ['[YEAR(), MONTH(), DAYOFMONTH(), DAYOFWEEK(), DAY()]', [2026, 12, 30, 4, 30]],
+        ['[NEXTDAY(), PREVDAY(), NEXTMONTH(), PREVMONTH(), NEXTYEAR(), PREVYEAR()]',
+          ['2026-12-31', '2026-12-29', '2027-01-30', '2026-11-30', '2027-12-30', '2025-12-30']],
+        ['NEXTDAY(2)', '2027-01-01'],
+        ['NEXTDAY(NOW(), 2)', '2027-01-01 00:05'],
+        ['NEXTDAY(DATE(2026,12,30), 0)', '2026-12-30'],
+        ['NEXTDAY(DATE(2024,3,9), 2)', '2024-03-11'],
+        ['NEXTMONTH(DATE(2024,1,31))', '2024-02-29'],
+        ['NEXTMONTH(DATE(2024,1,31), 2)', '2024-03-31'],
+        ['PREVMONTH(DATE(2026,3,31))', '2026-02-28'],
+        ['NEXTYEAR(DATE(2024,2,29))', '2025-02-28'],
+        ['PREVYEAR(DATE(2024,2,29))', '2023-02-28'],
+        ['DAYOFWEEK(DATE(2026, 12, 27))', 1],
+        ['DAYOFWEEK(DATE(2026, 12, 28))', 2],
+        ['DAYOFWEEK(DATE(2026, 12, 26))', 7],
+        ['DAYOFWEEK(DATE(2026, 12, 27), "Monday")', 7],
+        ['DAYOFWEEK(DATE(2026, 12, 28), 2)', 1],
+        ['DAYOFWEEK(TODAY(), " wEdNeSdAy ")', 1],
+        ['DAYOFWEEK(TODAY(), 7)', 5],
+        ['DAYOFWEEK(TODAY(), "Weekend")', '#ERR'],
+        ['DAYOFWEEK(TODAY(), 0)', '#ERR'],
+        ['DAYOFWEEK(TODAY(), 2.5)', '#ERR'],
+        ['DAYOFWEEK(TODAY(), 8)', '#ERR'],
+        ['WEEKOFYEAR()', 53],
+        ['WEEKOFYEAR(DATE(2027, 1, 1))', 1],
+        ['WEEKOFYEAR("2027-01-03T00:01Z")', 2],
+        ['WEEKOFYEAR(DATE(2027, 1, 3), "Monday")', 1],
+        ['WEEKOFYEAR(DATE(2027, 1, 4), 2)', 2],
+        ['WEEKOFYEAR(DATE(2027, 1, 2), 7)', 2],
+        ['WEEKOFYEAR(DATE(2000, 12, 31))', 54],
+        ['WEEKOFYEAR(TODAY(), "Weekend")', '#ERR'],
+        ['DATEDIFF("2026-12-31T23:59Z", "2027-01-01T00:01Z")', 1],
+        ['DATEDIFF("2027-01-01", "2026-12-30")', -2],
+        ['DATEDIF("2026-12-31T23:59Z", "2027-01-01T00:01Z")', 0],
+        ['DATEADD("2026-01-01", -1)', '2025-12-31'],
+        ['DATE(2026, 12, 30) === TODAY()', true],
+        ['EQ(DATE(2026, 12, 30), TODAY())', true],
+        ['NEXTDAY() > TODAY()', true],
+        ['UNIQUE(SORT([NEXTDAY(), TODAY(), DATE(2026, 12, 30)]))', ['2026-12-30', '2026-12-31']],
+        ['FILTER([TODAY(), PREVDAY(), NEXTDAY()], $_ >= TODAY())', ['2026-12-30', '2026-12-31']],
+        ['JOIN([[TODAY(), "Start"]], [[DATE(2026,12,30), "Due"]], 1, 1)',
+          [['2026-12-30', 'Start', '2026-12-30', 'Due']]],
+        ['DATE(2026, 2, 29)', '#NUM'],
+        ['NEXTDAY("2026-02-30")', '#ERR'],
+        ['NEXTDAY(TODAY(), -1)', '#NUM'],
+        ['PREVMONTH(TODAY(), 2)', '#ERR'],
+        ['NEXTYEAR(DATE(9999, 1, 1))', '#NUM']
+      ];
+      assert.deepEqual(await preview.evaluate(expressions =>
+        expressions.map(expression => evalFormula(expression, {})), cases.map(([expression]) => expression)),
+      cases.map(([, expected]) => expected));
+      const diagnostic = await preview.evaluate(() => {
+        const expression = 'DATE(2026, 2, 29)';
+        const issue = createFormulaEvaluator({}).diagnose(expression);
+        return [expression.slice(issue.range.start, issue.range.end), issue.message];
+      });
+      assert.equal(diagnostic[0], '29');
+      assert.match(diagnostic[1], /month does not have this day/);
+    } finally {
+      await preview.close();
+    }
+  });
+
+  test('Date variables evaluate in pills and tables and survive a JMM round trip', async () => {
+    const preview = await browser.newPage({ offline: true, viewport: { width: 1100, height: 800 } });
+    try {
+      await preview.goto(MAP_URL);
+      await preview.waitForFunction(() => initComplete);
+      await preview.evaluate(() => loadJsonData({ schemaVersion: 9, name: 'Calendar', nodes: [
+        { id: 9710, name: 'calendar', titleHtml: '=NEXTDAY($d,2)' },
+        { id: 9711, parentId: 9710, titleHtml: '=LET($d,DATE(2026,12,30))' },
+        { id: 9712, parentId: 9710, titleHtml: 'Schedule', rolledUp: false,
+          bodyHtml: '<p>Previous day <span class="formula-value" data-formula="=PREVDAY($calendar.$d)">pending</span></p>' +
+            '<table><tr><td data-formula="=NEXTMONTH($calendar.$d)">pending</td></tr></table>' }
+      ] }));
+      const assertDates = async () => {
+        assert.equal(await preview.getByText('2027-01-01', { exact: true }).count(), 1);
+        await preview.locator('.body-content td[data-formula]').getByText('2027-01-30', { exact: true }).waitFor();
+        await preview.locator('.body-content p .formula-value').getByText('2026-12-29', { exact: true }).waitFor();
+      };
+      await assertDates();
+      const download = await downloadMapArchive(preview);
+      const bytes = await readFile(await download.path());
+      await preview.evaluate(encoded => {
+        MindMap.beginNativeJmm();
+        MindMap.appendNativeJmmChunk(encoded);
+        MindMap.stageNativeJmm('Calendar.jmm');
+        if (!MindMap.openNativeJmm(null).opened) throw new Error('Calendar JMM did not reopen');
+      }, bytes.toString('base64'));
+      await assertDates();
+    } finally {
+      await preview.close();
+    }
   });
 
   // === Task Status ===
@@ -9750,7 +18152,7 @@ async function run() {
   });
   test('query renders results', async () => {
     const r = await page.evaluate(() => {
-      const q = nodes.find(n => n.query);
+      const q = nodes.find(n => n.query === 'budget' && n.text === 'Query');
       return q ? q.el.querySelectorAll('.query-result').length : 0;
     });
     if (r < 1) throw new Error('no results rendered');
@@ -9765,6 +18167,68 @@ async function run() {
       return q._queryCount;
     });
     if (r < 1) throw new Error('tag filter failed');
+  });
+
+  test('query body scrolls to every match across maps with a wheel or swipe', async () => {
+    for (const mobile of [false, true]) {
+      const mapPage = await browser.newPage({ viewport: { width: 650, height: 740 }, isMobile: mobile, hasTouch: mobile });
+      try {
+        await mapPage.goto(MAP_URL);
+        await mapPage.waitForFunction(() => initComplete);
+        await mapPage.evaluate(() => {
+          loadJsonData({ schemaVersion: 9, nodes: [
+            { id: 6010, titleHtml: 'Work', x: 120, y: 120 },
+            { id: 6011, parentId: 6010, titleHtml: 'Open tasks', query: 'context:todo', bodyW: 245, bodyH: 160 },
+            { id: 6012, parentId: 6010, titleHtml: 'First task', context: 'todo' },
+            { id: 6030, titleHtml: 'Personal', x: 500, y: 500 },
+            { id: 6031, parentId: 6030, titleHtml: 'Folded branch', folded: true },
+            ...Array.from({ length: 13 }, (_, i) => ({
+              id: 6032 + i, parentId: 6031, titleHtml: `Personal task ${i + 1}`, context: 'todo'
+            }))
+          ] });
+          setMapMinimized(nodes.find(n => n.id === 6030), true);
+          selectAndPan(nodes.find(n => n.id === 6011));
+        });
+        const query = mapPage.locator('.node.selected');
+        await query.locator(':scope > .titlebar > .rollup').click();
+        const list = query.locator(':scope > .body.open > .body-content');
+        await list.waitFor();
+        await list.evaluate(el => waitForTransitions(el.parentElement, ['max-height', 'height']));
+        assert.equal(await list.getByRole('button').count(), 14);
+        const last = list.getByRole('button', { name: 'Personal task 13', exact: true });
+        const touch = mobile ? await mapPage.context().newCDPSession(mapPage) : null;
+        for (let i = 0; i < 8 && !await last.evaluate(el => {
+          const host = el.parentElement;
+          return el.getBoundingClientRect().bottom <= host.getBoundingClientRect().bottom + 1;
+        }); i++) {
+          const rect = await list.boundingBox();
+          const x = Math.round(rect.x + rect.width / 2);
+          const y = Math.round(rect.y + rect.height * 0.84);
+          if (touch) {
+            await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+            for (const fraction of [0.12, 0.25, 0.4, 0.55, 0.7]) {
+              const delta = Math.round(rect.height * fraction);
+              await touch.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: y - delta }] });
+            }
+            await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          } else {
+            await mapPage.mouse.move(x, y);
+            await mapPage.mouse.wheel(0, 550);
+          }
+          await list.evaluate(el => new Promise(resolve => setTimeout(resolve, 120)));
+        }
+        const lastBox = await last.boundingBox();
+        const listBox = await list.boundingBox();
+        const lastY = lastBox.y + lastBox.height / 2;
+        assert.ok(lastY > listBox.y && lastY < listBox.y + listBox.height, 'the last result scrolls into view');
+        if (mobile) await mapPage.touchscreen.tap(lastBox.x + lastBox.width / 2, lastY);
+        else await mapPage.mouse.click(lastBox.x + lastBox.width / 2, lastY);
+        await mapPage.waitForFunction(() => selected?.id === 6044 && selected.el.isConnected);
+        assert.equal(await mapPage.evaluate(() => nodes.find(n => n.id === 6030).minimized), false);
+      } finally {
+        await mapPage.close();
+      }
+    }
   });
 
   test('gtd today view works', async () => {
