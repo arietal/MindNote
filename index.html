@@ -3956,7 +3956,10 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .edit-bar button { color: #333 !important; width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center; background: transparent; border: none; border-radius: 4px; flex-shrink: 0; }
   .edit-bar button.active { background: #4CAF50 !important; color: #fff !important; }
   .style-wrap { position: relative; flex-shrink: 0; }
-  .style-btn { width: auto !important; min-width: 52px; padding: 0 8px !important; font-size: 12px; font-weight: 600; color: #333; border: 1px solid #ddd !important; background: #fafafa !important; }
+  .style-btn { width: auto !important; min-width: 52px; padding: 0 8px !important; font-size: 12px;
+    line-height: 1; font-weight: 600; color: #333; border: 1px solid #ddd !important; background: #fafafa !important;
+    flex-direction: column; gap: 1px; }
+  .style-btn .style-direction { font-size: 11px; }
   .style-menu { display: none; position: fixed; background: #fff; border: 1px solid #ddd; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.15); z-index: 500; padding: 8px; pointer-events: auto; touch-action: none; flex-direction: column; gap: 6px; }
   .style-menu.open { display: flex; }
   .style-menu.emoji-picker {
@@ -4665,7 +4668,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   <button data-cmd="italic" title="Italic"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="19" x2="10" y1="4" y2="4"/><line x1="14" x2="5" y1="20" y2="20"/><line x1="15" x2="9" y1="4" y2="20"/></svg></button>
   <button data-cmd="underline" title="Underline"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4v6a6 6 0 0 0 12 0V4"/><line x1="4" x2="20" y1="20" y2="20"/></svg></button>
   <div class="style-wrap">
-    <button class="style-btn" id="styleBtn" type="button">Aa</button>
+    <button class="style-btn" id="styleBtn" type="button" aria-label="Aa">Aa<span class="style-direction" hidden></span></button>
   </div>
   <button data-cmd="insertUnorderedList" title="List"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h.01M3 12h.01M3 19h.01M8 5h13M8 12h13M8 19h13"/></svg></button>
   <button data-cmd="insertOrderedList" title="Numbered"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5h10M11 12h10M11 19h10M4 4h1v5M4 9h2M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02"/></svg></button>
@@ -16656,11 +16659,13 @@ fontSizeRow.querySelector('.seg-label').appendChild(currentFontSize);
 const paragraphDirectionRow = document.getElementById('styleParagraphDirection');
 const currentParagraphDirection = document.createElement('strong');
 paragraphDirectionRow.querySelector('.seg-label').appendChild(currentParagraphDirection);
+const styleButton = document.getElementById('styleBtn');
+const styleDirectionLabel = styleButton.querySelector('.style-direction');
 const fontLayoutHelp = document.createElement('small');
 fontLayoutHelp.textContent = 'Set the title font in Layout.';
 fontLayoutHelp.hidden = true;
 fontSizeRow.after(fontLayoutHelp);
-wireToolbarButton(document.getElementById('styleBtn'), (e) => {
+wireToolbarButton(styleButton, (e) => {
   if (!styleTB.el.classList.contains('open')) updateToolbarState(tiptapEditor);
   styleTB.toggle(e.currentTarget);
 });
@@ -16744,6 +16749,11 @@ function updateParagraphDirectionToolbar(editor, range) {
   }
   const label = { ltr: 'LTR', rtl: 'RTL', auto: 'Auto', mixed: 'Mixed' }[direction] || '';
   if (currentParagraphDirection.textContent !== label) currentParagraphDirection.textContent = label;
+  if (styleDirectionLabel.textContent !== label) {
+    styleDirectionLabel.textContent = label;
+    styleDirectionLabel.hidden = !label;
+    styleButton.setAttribute('aria-label', label ? `Aa, paragraph direction ${label}` : 'Aa');
+  }
   for (const button of paragraphDirectionRow.querySelectorAll('[data-direction]')) {
     const active = button.dataset.direction === direction;
     button.classList.toggle('active', active);
@@ -26134,7 +26144,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 16;
-  const MINDNOTE_VERSION = '1.0.185';
+  const MINDNOTE_VERSION = '1.0.186';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
