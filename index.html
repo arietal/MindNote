@@ -11822,8 +11822,8 @@ function nodeDepth(n) {
   while (p) { d++; p = p.parent; }
   return d;
 }
-function applyDepthColors() {
-  nodes.forEach(n => {
+function applyDepthColors(targets = nodes) {
+  targets.forEach(n => {
     const c = depthColors[nodeDepth(n) % depthColors.length];
     n.depthColor = c;
     n.el.style.setProperty('--node-depth-color', c);
@@ -22132,7 +22132,11 @@ function updateLayerTransform(n) {
   }
 }
 function updateTaskStatus(n) {
-  if (!n.dueDate) return;
+  if (!n.dueDate) {
+    delete n._taskStatus;
+    n.el.querySelector('.task-badge')?.remove();
+    return;
+  }
   const [y, m, d] = n.dueDate.split('-').map(Number);
   const due = new Date(y, m - 1, d);
   const now = new Date();
@@ -22693,10 +22697,14 @@ function updateTimelineViews() {
     n._timelineCount = tasks.length;
   });
 }
-function updateProjectStatus() {
-  nodes.forEach(n => {
+function updateProjectStatus(targets = nodes) {
+  targets.forEach(n => {
     const actionable = n.children.filter(c => c.checkEnabled);
-    if (actionable.length < 2) { n._projectStatus = null; return; }
+    if (actionable.length < 2) {
+      n._projectStatus = null;
+      n.el.querySelector('.project-badge')?.remove();
+      return;
+    }
     const pending = actionable.filter(c => !c.checked);
     const waiting = actionable.filter(c => c.context === 'waiting');
     if (pending.length === 0) n._projectStatus = 'complete';
@@ -22802,8 +22810,9 @@ function renderQueryResults(host, matches) {
   host.scrollTop = scrollTop;
 }
 
-function updateQueryNodes() {
+function updateQueryNodes({ reflow = true, changedTitles } = {}) {
   let nodesById;
+  let linksChanged = false;
   nodes.forEach(n => {
     if (!n.query && n._lastMatchIds == null) return;
     const host = n.el.querySelector(':scope > .body > .body-content');
@@ -22829,22 +22838,26 @@ function updateQueryNodes() {
         if (existingShadows === matches.length) return;
       } else if (!needsBody) {
         const hasShadows = (n.children || []).some(c => c._isShadow);
-        if (!hasShadows) return;
+        if (!hasShadows) {
+          if (canRender && matches.some(match => changedTitles?.has(match))) renderQueryResults(host, matches);
+          return;
+        }
       }
     }
     n._lastMatchIds = matchIds;
     if (n.shadowView) {
       syncShadowNodes(n, matches);
-      if (!layoutInProgress && initComplete) requestAnimationFrame(() => { if (nodes[0]) layoutHierarchical(nodes[0]); });
+      if (reflow && !layoutInProgress && initComplete) requestAnimationFrame(() => { if (nodes[0]) layoutHierarchical(nodes[0]); });
     } else {
       clearShadowNodes(n);
       if (canRender) renderQueryResults(host, matches);
-      if (!layoutInProgress && initComplete) requestAnimationFrame(() => { if (nodes[0]) layoutHierarchical(nodes[0]); });
+      if (reflow && !layoutInProgress && initComplete) requestAnimationFrame(() => { if (nodes[0]) layoutHierarchical(nodes[0]); });
     }
     n._queryCount = matches.length;
     n.softLinks = n.softLinks || [];
     n.softLinks = n.softLinks.filter(sl => sl.type !== 'query');
     if (!n.shadowView) {
+      linksChanged ||= hasNodeBox(n);
       matches.forEach(m => {
         if (!n.children.includes(m)) {
           n.softLinks.push({ target: m.id, type: 'query' });
@@ -22852,6 +22865,7 @@ function updateQueryNodes() {
       });
     }
   });
+  return linksChanged;
 }
 function syncShadowNodes(queryNode, matches) {
   const existing = (queryNode.children || []).filter(c => c._isShadow);
@@ -23932,7 +23946,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.160';
+  const MINDNOTE_VERSION = '1.0.161';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -29506,8 +29520,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       ink
     };
   }
-  function loadJsonData(data, { reflowSavedLayout = false, preserveMapHistory = false } = {}) {
-    const map = sanitizeMap(data);
+  function loadJsonData(data, { reflowSavedLayout = false, preserveMapHistory = false, sanitizedMap } = {}) {
+    const map = sanitizedMap ?? sanitizeMap(data);
     if (pointerAnnotation) setPointerAnnotation(null);
     if (editingNode) closeTiptapEditor({ reflow: false });
     while (editorSaved) setMaximized(false);
@@ -30643,7 +30657,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     return { account: driveAccount.user.permissionId, map: activeJmmId };
   }
 
-  function presenceVisible(node) {
+  function nodeInViewport(node) {
     if (!node?.el?.isConnected || !hasVisibleNodeElement(node) || node.el.closest('[hidden], [data-map-minimized]') ||
         (editorSaved && !editorSaved.element.contains(node.el))) return false;
     const rect = node.el.getBoundingClientRect();
@@ -30689,8 +30703,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     if (context && presenceSnapshot?.map === context.map && presenceSnapshot.account === context.account) {
       for (const peer of presenceSnapshot.peers) {
         if (peer.expiresAt <= Date.now()) continue;
-        const node = nodes.find(node => node.id === peer.node && presenceVisible(node)) ||
-          nodes.find(node => node._source?.id === peer.node && presenceVisible(node));
+        const node = nodes.find(node => node.id === peer.node && nodeInViewport(node)) ||
+          nodes.find(node => node._source?.id === peer.node && nodeInViewport(node));
         if (!node) continue;
         if (!byNode.has(node)) byNode.set(node, []);
         byNode.get(node).push(peer);
@@ -30734,7 +30748,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   async function publishDrivePresence(context, device) {
     if (!driveNative && !document.hasFocus()) return;
     const node = editingNode || selected || editorSaved?.node;
-    const visible = presenceVisible(node);
+    const visible = nodeInViewport(node);
     const editing = visible && !isReadingNote(node) &&
       (node === editingNode && (tiptapEditor || editorAnnotating) || document.getElementById('canvasModeler')?.open);
     if (presencePublisher?.account !== context.account) presencePublisher = { account: context.account };
@@ -31044,13 +31058,13 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     if (Number(file.size) > MAX_JMM_BYTES) throw new Error('Drive JMM exceeds the size limit.');
     const bytes = await driveHttp(driveFilePath(file, { alt: 'media' }), { download: true });
     const map = decodeJmmBytes(bytes);
-    sanitizeMap(map);
+    const sanitized = sanitizeMap(map);
     if (mapDocumentId(map.documentId) !== id) throw new Error('The Drive archive has a different map ID.');
     const latest = await driveHttp(driveFilePath(file));
     if (!!latest.trashed !== !!file.trashed || !sameDriveVersion(file, latest)) {
       throw new Error('The Drive copy changed during download. Sync again.');
     }
-    return { bytes, map };
+    return { bytes, map, sanitized };
   }
   async function commonDriveMap(id, binding) {
     const saved = await mapLibraryStorage('read-drive-base', { id, binding });
@@ -31069,6 +31083,228 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       throw error;
     }
   }
+
+  const driveTaskFields = ['checkEnabled', 'checked', 'checkProgress', 'checkSummary', 'progress', 'dueDate', 'context'];
+  const driveNoteFields = new Set(['parentId', 'titleHtml', 'html', 'text', 'titlePlaceholder',
+    'bodyHtml', 'name', 'tags', ...driveTaskFields]);
+
+  // Return null when the update needs the archive loader. Otherwise keep the
+  // live node instances and measure only the pills/bodies that might resize.
+  function updateOpenDriveMap(map, previous) {
+    if (!previous) return null;
+    const oldRecords = new Map(previous.nodes.map(record => [record.id, record]));
+    const live = new Map(nodes.map(node => [node.id, node]));
+    const remoteIds = new Set(map.nodes.map(record => record.id));
+    const roots = records => records.filter(record => record.parentId === null).map(record => record.id);
+    if (!sameJmmValue(roots(map.nodes), roots(previous.nodes))) return null;
+    const ordinaryTreeNote = record => record.type === 'normal' && !record.inBody && !record.isNestedMapRoot &&
+      record.shadowSourceId == null && !record.calendar && !record.query && !record.attachment && !record.pages &&
+      !record.contentElements?.length && !record.tableSchema?.length && !record.choiceOptionsFormula &&
+      ['richtext', 'document', undefined].includes(record.bodyType);
+    const added = map.nodes.filter(record => !oldRecords.has(record.id));
+    const removed = nodes.filter(node => !remoteIds.has(node.id));
+    if (added.some(record => !ordinaryTreeNote(record)) ||
+        removed.some(node => !oldRecords.has(node.id) || !ordinaryTreeNote(oldRecords.get(node.id)))) return null;
+    const membershipChanged = added.length > 0 || removed.length > 0;
+    const changes = [];
+    const childOrder = new Map();
+    for (const record of map.nodes) {
+      const before = oldRecords.get(record.id);
+      const node = live.get(record.id);
+      if (record.parentId !== null) {
+        if (!childOrder.has(record.parentId)) childOrder.set(record.parentId, []);
+        childOrder.get(record.parentId).push(record.id);
+      }
+      if (!before) continue;
+      if (!node) return null;
+      if (sameJmmValue(record, before)) continue;
+      const keys = [...new Set([...Object.keys(record), ...Object.keys(before)])]
+        .filter(key => !sameJmmValue(record[key], before[key]));
+      // A tree drop can explicitly save false for a previously unset flag.
+      if (keys.some(key => !driveNoteFields.has(key) &&
+          !(key === 'isNestedMapRoot' && !record[key] && !before[key])) || node._isShadow) return null;
+      if (keys.includes('bodyHtml') && (!hasTextBody(node) || node.calendar || node.query || node.pages ||
+          node.tableSchema?.length || node.contentElements.length || node.children.some(child => child._inBody))) return null;
+      changes.push({ node, record, keys });
+    }
+    const reordered = nodes.filter(node => {
+      if (!remoteIds.has(node.id)) return false;
+      const children = childOrder.get(node.id) || [];
+      return children.length !== node.children.length || children.some((id, i) => id !== node.children[i].id);
+    });
+    const moved = changes.filter(({ keys }) => keys.includes('parentId'));
+    if (reordered.some(node => node._inBody) || moved.some(({ node, record }) =>
+      live.get(record.parentId)?._inBody || collectSubtree(node).some(child =>
+        child._inBody || child._isShadow || child.calendar || child.type !== 'normal')) ||
+      added.some(record => live.get(record.parentId)?._inBody)) return null;
+    const changedNodes = new Set(changes.map(({ node }) => node));
+    const changedTitles = new Set(changes.filter(({ keys }) => keys.includes('titleHtml')).map(({ node }) => node));
+    if ((changes.length || reordered.length || membershipChanged) && nodes.some(node =>
+      (node.query && node.shadowView) || (node.bodyType === 'query' && !node.query && (changedTitles.size || membershipChanged)) ||
+      (node._isShadow && changedNodes.has(node._source)))) return null;
+    if (changes.some(({ node, record, keys }) => keys.includes('bodyHtml') &&
+        (node.bodyHtml.includes('[[') || record.bodyHtml.includes('[['))) ||
+        ((membershipChanged || changes.some(({ keys }) => keys.includes('name'))) &&
+          nodes.some(node => node.bodyHtml?.includes('[['))) ||
+        added.some(record => record.bodyHtml.includes('[['))) return null;
+
+    nextId = Math.max(nextId, map.nextNodeId);
+    let visible = false;
+    if (map.name !== previous.name) {
+      setDocName(map.name);
+      visible = true;
+    }
+    if (!sameJmmValue(map.background, previous.background)) {
+      canvasBackground = map.background;
+      applyCanvasBackground();
+      visible = true;
+    }
+    if (!sameJmmValue(map.ink, previous.ink)) {
+      mapInk = map.ink;
+      renderMapInk();
+      visible = true;
+    }
+    if (!changes.length && !reordered.length && !membershipChanged) {
+      if (visible) markMapDirty();
+      return visible;
+    }
+    keepMapHistory(map.documentId);
+
+    const tasks = new Set(reordered);
+    const pills = new Set(changedTitles);
+    const bodyPresenceChanged = new Set();
+    const mounts = new Set();
+    for (const { node } of moved) {
+      for (const child of collectSubtree(node)) if (remoteIds.has(child.id)) mounts.add(child);
+    }
+    for (const node of mounts) pills.add(node);
+    for (const { node, keys } of changes) {
+      if (keys.some(key => driveTaskFields.includes(key))) tasks.add(node);
+      if (keys.includes('titlePlaceholder')) pills.add(node);
+    }
+    for (const node of [...tasks]) for (let parent = node.parent; parent; parent = parent.parent) tasks.add(parent);
+    for (const node of changedTitles) tasks.add(node);
+    for (const node of tasks) pills.add(node);
+    const formulaPills = nodes.filter(node => node._formulaValue !== undefined || pillFormulaSource(node));
+    for (const node of formulaPills) pills.add(node);
+    const measure = node => hasNodeBox(node) ? [layoutNodeWidth(node), nodeH(node)] : null;
+    const measured = new Set([...pills, ...mounts]);
+    for (const { node, keys } of changes) {
+      if (keys.includes('bodyHtml') && (!node.rolledUp || node.titleHidden)) measured.add(node);
+    }
+    const beforeSize = new Map([...measured].map(node => [node, measure(node)]));
+    let needsLayout = removed.some(hasNodeBox) || reordered.some(node => !node.folded && hasNodeBox(node));
+    const selectionParent = selected?.parent;
+    for (const node of removed) {
+      visible ||= nodeInViewport(node);
+      node.el.querySelector(':scope > .body > .body-content > .live-preview')?._editor?.destroy();
+      node.el.remove();
+      live.delete(node.id);
+    }
+    if (removed.length) nodes = nodes.filter(node => remoteIds.has(node.id));
+    for (const record of added) {
+      const { parentId, inBody, boardInk, progress, ...fields } = record;
+      const parent = live.get(parentId);
+      const x = parent ? parent.x + 220 : 0;
+      const y = parent ? newBranchNoteY(parent, parent.y + 40) : 0;
+      const node = createNode(record.titleHtml, x, y, null, record.type, record.id);
+      Object.assign(node, fields);
+      if (progress != null) node._progress = progress;
+      node.el.style.opacity = '1';
+      live.set(node.id, node);
+      tasks.add(node);
+      pills.add(node);
+      mounts.add(node);
+      changedTitles.add(node);
+    }
+
+    for (const { node, record, keys } of changes) {
+      if (keys.includes('bodyHtml') && bodyHasContent(node) !== bodyHasContent({ ...node, bodyHtml: record.bodyHtml })) {
+        bodyPresenceChanged.add(node);
+      }
+      for (const key of keys) {
+        if (key === 'parentId') node.parent = live.get(record.parentId);
+        else if (key === 'progress') node._progress = record.progress;
+        else node[key] = record[key];
+      }
+      if (keys.includes('titleHtml')) {
+        node.el.querySelector(':scope > .titlebar > .title').innerHTML = node.titleHtml;
+      }
+      if (keys.includes('titleHtml') || keys.includes('titlePlaceholder') ||
+          (keys.includes('bodyHtml') && (!node.rolledUp || node.titleHidden || bodyPresenceChanged.has(node))) ||
+          keys.some(key => driveTaskFields.includes(key))) visible ||= nodeInViewport(node);
+    }
+    for (const { id, parentId } of added) live.get(id).parent = live.get(parentId);
+    for (const node of [...reordered, ...added.map(({ id }) => live.get(id))]) {
+      node.children = (childOrder.get(node.id) || []).map(id => live.get(id));
+      node.updateFoldBtn();
+    }
+    const movedNodes = new Set([...moved.map(({ node }) => node), ...added.map(({ id }) => live.get(id))]);
+    for (const node of [...mounts].sort((a, b) => nodeDepth(a) - nodeDepth(b))) {
+      if (movedNodes.has(node) || mounts.has(node.parent)) node.side = node.parent?.side || 'right';
+      visible ||= nodeInViewport(node);
+      mountBranchNode(node);
+      syncMapNodeVisibility(node);
+    }
+    for (const { id } of added) {
+      const node = live.get(id);
+      visible ||= nodeInViewport(node);
+      needsLayout ||= hasNodeBox(node);
+      updateRollButtons([node]);
+    }
+    if (mounts.size) applyDepthColors(mounts);
+    const named = namedFormulaNodes(nodes);
+    for (const { node, keys } of changes) {
+      if (keys.includes('titleHtml') && node.titleHtml.includes('formula')) {
+        node.titleHtml = node.html = normalizeFormulaHtml(node.titleHtml, node, named);
+        node.el.querySelector(':scope > .titlebar > .title').innerHTML = node.titleHtml;
+      }
+      if (keys.includes('bodyHtml')) {
+        if (node.bodyHtml.includes('formula')) node.bodyHtml = normalizeFormulaHtml(node.bodyHtml, node, named);
+        if (!node.rolledUp) node.setRolled(false, { animate: false, reflow: false });
+        else if (node.titleHidden || bodyPresenceChanged.has(node)) updateRollButtons([node]);
+      } else if (node.titleHidden && changedTitles.has(node)) updateNodeAppearance(node);
+    }
+    if (formulaPills.length || changedTitles.size) {
+      for (const node of evaluateFormulas()) visible ||= nodeInViewport(node);
+    }
+    for (const node of [...tasks].sort((a, b) => nodeDepth(b) - nodeDepth(a))) {
+      updateCheckDisplay(node);
+      updateTaskStatus(node);
+    }
+    updateProjectStatus(tasks);
+    if (nodes.some(node => !node.rolledUp && (node.tableSchema?.length || /=/.test(node.bodyHtml || '')) ||
+        node.choiceOptionsFormula)) updateTableFormulas();
+    const queryLinksChanged = updateQueryNodes({ reflow: false, changedTitles });
+    if (tasks.size) {
+      updateGTDViews();
+      updateTimelineViews();
+    }
+    for (const node of pills) node.updatePillWidth(false);
+
+    const changedSizes = [...beforeSize].filter(([node, size]) => !sameJmmValue(size, measure(node)));
+    needsLayout ||= changedSizes.length > 0;
+    const referenceChanged = changes.some(({ node, record, keys }) => keys.includes('titleHtml') &&
+      /data-node-ref/.test(record.titleHtml + oldRecords.get(node.id).titleHtml) && hasNodeBox(node));
+    if (needsLayout) {
+      const layoutRoots = new Set([nodes[0], ...changedSizes.map(([node]) => layoutRootFor(node))]);
+      for (const root of layoutRoots) layoutNodeGeometry(root, !!root._inBody);
+      const gpu = useGPU();
+      for (const node of nodes) setNodePos(node, gpu, false);
+      sizeContent({ preserveView: true });
+    }
+    if (needsLayout || referenceChanged || queryLinksChanged) {
+      drawEdges();
+      if (needsLayout) drawClouds();
+    }
+    if (changes.some(({ node, keys }) => !node.parent && keys.includes('titleHtml'))) renderMapTaskbar();
+    if (mounts.size || removed.length) refreshNodeSelection(selectionParent);
+    else if (needsLayout) updateNodeButtons();
+    markMapDirty();
+    if ((needsLayout || visible) && typeof drawMinimap === 'function') drawMinimap();
+    return visible || changedSizes.some(([node]) => nodeInViewport(node));
+  }
+
   async function pullDriveMap(id, file, local) {
     if (id === activeJmmId && driveViewBusy()) return false;
     const incoming = await downloadDriveMap(id, file);
@@ -31110,12 +31346,18 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     if (active) {
       // Apply in the same turn as the safety check. Saves are serialized, but
       // the user can start editing again while an archive write is pending.
-      const selectedId = selected?.id;
-      const focusPart = selected?.el.dataset.focusPart;
-      loadJsonData(map, { reflowSavedLayout: true, preserveMapHistory: true });
-      const selection = nodes.find(node => node.id === selectedId);
-      if (hasNodeBox(selection)) select(selection, { part: focusPart });
-      refreshedView = { id, data: JSON.stringify(snapshotJmmMap({ finishEditing: false }).map) };
+      const sanitized = merged ? sanitizeMap(map) : incoming.sanitized;
+      const previous = librarySaved?.id === id ? sanitizeMap(JSON.parse(librarySaved.data)) : null;
+      let visible = updateOpenDriveMap(sanitized, previous);
+      if (visible === null) {
+        const selectedId = selected?.id;
+        const focusPart = selected?.el.dataset.focusPart;
+        loadJsonData(map, { reflowSavedLayout: true, preserveMapHistory: true, sanitizedMap: sanitized });
+        const selection = nodes.find(node => node.id === selectedId);
+        if (hasNodeBox(selection)) select(selection, { part: focusPart });
+        visible = true;
+      }
+      refreshedView = { id, data: JSON.stringify(snapshotJmmMap({ finishEditing: false }).map), visible };
     }
     await mapLibraryStorage('save', { id, changes: {
       name: map.name || file.name, store: 'drive', revision, drive: binding,
@@ -31123,7 +31365,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     } }, bytes);
     if (refreshedView && activeJmmId === id) {
       librarySaved = refreshedView;
-      if (!libraryDialog.open) announceNoteAction(conflict ? 'Drive update loaded. Your edits were kept in Local.' :
+      if (!libraryDialog.open && (conflict || merged || refreshedView.visible)) announceNoteAction(conflict ? 'Drive update loaded. Your edits were kept in Local.' :
         merged ? 'Local and Drive edits were merged.' : 'Map updated from Google Drive.');
     }
     return true;
