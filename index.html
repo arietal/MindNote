@@ -3126,6 +3126,16 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node.selected { z-index: 5; --node-frame-color: #fff; }
   .node.selected > .titlebar { box-shadow: 0 0 0 4px #333, 0 2px 8px rgba(0,0,0,.4); }
   .node.selected[data-focus-part="title"] > .titlebar { outline: 2px solid #1976d2; outline-offset: -4px; }
+  .node-presence { position: absolute; z-index: 7; top: -11px; right: 12px; display: inline-flex; align-items: center;
+    gap: 4px; min-width: 25px; min-height: 24px; padding: 0 6px; border: 1px solid #9cb6cf; border-radius: 14px;
+    background: #f1f7ff; color: #124d83; font-size: 11px; font-weight: 700; cursor: pointer; touch-action: manipulation; }
+  .node-presence::before { content: ''; display: block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .node-presence[data-editing] { background: #fff3d8; color: #875000; border-color: #c8a464; }
+  .node.maximized > .node-presence { top: 4px; right: 48px; }
+  .node-presence-details { position: fixed; z-index: 1010; margin: 0; padding: 8px 12px; list-style: none;
+    border: 1px solid #afbfce; border-radius: 8px; background: white; color: #16344f;
+    box-shadow: 0 2px 8px rgba(0,0,0,.16); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
+    max-width: min(240px, calc(100vw - 12px)); max-height: var(--popup-available-height, 50vh); overflow: auto; }
   .node.has-bg .body.open { background-size: cover; background-position: center; }
   .node.bg-transparent .body.open { background: transparent; }
   .node.has-body > .titlebar { border-bottom-width: 8px; }
@@ -4592,6 +4602,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
       <button type="button" data-map-store="drive" aria-pressed="false">Google Drive</button>
       <button type="button" id="mapLibraryDriveConnect" hidden>Connect Google Drive</button>
       <button type="button" id="mapLibraryDriveSync" hidden>Sync now</button>
+      <button type="button" id="mapLibraryDeviceName" hidden>Device name</button>
     </div>
     <div class="map-library-filters">
       <label><span id="mapLibraryFolderLabel">Folder</span><select id="mapLibraryFolder" aria-labelledby="mapLibraryFolderLabel"></select></label>
@@ -23918,7 +23929,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 13;
-  const MINDNOTE_VERSION = '1.0.157';
+  const MINDNOTE_VERSION = '1.0.158';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -29998,6 +30009,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   const driveTabs = document.getElementById('mapLibraryStores');
   const driveConnect = document.getElementById('mapLibraryDriveConnect');
   const driveSyncButton = document.getElementById('mapLibraryDriveSync');
+  const driveDeviceName = document.getElementById('mapLibraryDeviceName');
   let libraryStore = 'local';
   let driveAccount = null;
   let driveToken = '';
@@ -30032,6 +30044,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     driveConnect.hidden = libraryStore !== 'drive';
     driveConnect.textContent = driveAccount ? 'Reconnect Google Drive' : 'Connect Google Drive';
     driveSyncButton.hidden = libraryStore !== 'drive' || !driveAccount;
+    driveDeviceName.hidden = driveSyncButton.hidden;
   }
   window.MindMap.enableNativeDrive = () => {
     driveNative = true;
@@ -30482,9 +30495,10 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     const reason = reasons[0];
     return new Error('Google Drive request failed (' + status + (reason ? ', ' + reason : '') + ').');
   }
-  async function driveHttp(path, { method = 'GET', bytes, contentType, download = false } = {}) {
+  async function driveHttp(path, { method = 'GET', bytes, contentType, download = false, presence = false } = {}) {
     if (driveNative) {
-      const result = await mapLibraryStorage('drive-http', { path, method, contentType, download }, bytes);
+      const send = () => mapLibraryStorage('drive-http', { path, method, contentType, download }, bytes);
+      const result = await (presence ? queueLibraryOperation(send) : send());
       if (result.driveStatus) throw Object.assign(driveResponseError(result.driveStatus, result.driveError), { status: result.driveStatus });
       return download ? result.bytes : result.data;
     }
@@ -30494,7 +30508,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     const headers = { Authorization: 'Bearer ' + driveToken };
     if (contentType) headers['Content-Type'] = contentType;
     const response = await fetch('https://www.googleapis.com' + path, {
-      method, headers, body: bytes, redirect: 'error', signal: AbortSignal.timeout(60000)
+      method, headers, body: bytes, redirect: 'error', signal: AbortSignal.timeout(presence ? 8000 : 60000)
     });
     if (!response.ok) {
       const data = await response.json().catch(() => null);
@@ -30517,20 +30531,20 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     }
   }
 
-  function driveJson(path, method, value) {
-    return driveHttp(path, { method, bytes: fflate.strToU8(JSON.stringify(value)), contentType: 'application/json' });
+  function driveJson(path, method, value, { presence = false } = {}) {
+    return driveHttp(path, { method, bytes: fflate.strToU8(JSON.stringify(value)), contentType: 'application/json', presence });
   }
   function drivePath(path, params) {
     return '/drive/v3/' + path + '?' + new URLSearchParams(params);
   }
-  async function driveList(query, { trashed = false } = {}) {
+  async function driveList(query, { trashed = false, presence = false } = {}) {
     const files = [];
     let pageToken;
     do {
       const response = await driveHttp(drivePath('files', {
         q: 'trashed = ' + trashed + ' and (' + query + ')', fields: 'nextPageToken,incompleteSearch,files(' + driveFields + ')',
         spaces: 'drive', ...(pageToken ? { pageToken } : {})
-      }));
+      }), { presence });
       if (response.incompleteSearch) throw new Error('Google Drive could not list every file. Sync again.');
       files.push(...(response.files || []));
       pageToken = response.nextPageToken;
@@ -30590,6 +30604,212 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   function driveFilePath(file, query = { fields: driveFields }) {
     return drivePath('files/' + encodeURIComponent(file.id), query);
   }
+
+  const presenceLifetime = 45000;
+  const presenceHeartbeat = 15000;
+  const presenceRequest = { presence: true };
+  const presenceDeviceKey = 'mindnote-presence-device';
+  const presenceNameKey = 'mindnote-presence-name';
+  const presenceBadges = new Map();
+  let presenceMaps = new Set();
+  let presencePublisher = null;
+  let presenceSnapshot = null;
+  let presenceBusy = false;
+  let presenceRetryAt = 0;
+
+  function rememberPresenceMaps(maps, revisions) {
+    presenceMaps = new Set(maps.filter(entry => entry.store === 'drive' &&
+      entry.drive?.account === driveAccount?.user.permissionId && (!revisions || revisions.has(entry.id))).map(entry => entry.id));
+  }
+
+  function presenceDevice() {
+    let id = mapDocumentId(localStorage.getItem(presenceDeviceKey));
+    if (!id) {
+      id = createJmmId();
+      localStorage.setItem(presenceDeviceKey, id);
+    }
+    const platform = /\bAndroid\b/i.test(navigator.userAgent) ? 'Android' : navigator.userAgentData?.platform || 'Web';
+    const name = localStorage.getItem(presenceNameKey) || platform + ' ' + id.slice(-4).toUpperCase();
+    return { id, name: Array.from(name.trim()).slice(0, 24).join('') };
+  }
+
+  function presenceContext() {
+    if (document.hidden || libraryDialog.open || !navigator.onLine ||
+        activeJmmId !== libraryActive || !driveAccount || !presenceMaps.has(activeJmmId)) return null;
+    return { account: driveAccount.user.permissionId, map: activeJmmId };
+  }
+
+  function presenceVisible(node) {
+    if (!node?.el?.isConnected || !hasVisibleNodeElement(node) || node.el.closest('[hidden], [data-map-minimized]') ||
+        (editorSaved && !editorSaved.element.contains(node.el))) return false;
+    const rect = node.el.getBoundingClientRect();
+    let left = Math.max(0, rect.left), top = Math.max(0, rect.top);
+    let right = Math.min(innerWidth, rect.right), bottom = Math.min(innerHeight, rect.bottom);
+    for (let clip = node.el.parentElement.closest('.body-content'); clip; clip = clip.parentElement.closest('.body-content')) {
+      const bounds = clip.getBoundingClientRect();
+      left = Math.max(left, bounds.left);
+      top = Math.max(top, bounds.top);
+      right = Math.min(right, bounds.right);
+      bottom = Math.min(bottom, bounds.bottom);
+    }
+    return right > left && bottom > top;
+  }
+
+  function presenceNoteId(node) {
+    return node._source && nodes.includes(node._source) ? node._source.id : node.id;
+  }
+
+  function closePresenceDetails(badge) {
+    badge.menu?.remove();
+    badge.menu = null;
+    badge.button.setAttribute('aria-expanded', 'false');
+  }
+
+  function togglePresenceDetails(badge) {
+    if (badge.menu) return closePresenceDetails(badge);
+    const menu = badge.menu = document.createElement('ul');
+    menu.className = 'node-presence-details';
+    for (const label of badge.labels) {
+      const row = document.createElement('li');
+      row.textContent = label;
+      menu.append(row);
+    }
+    document.body.append(menu);
+    registerPopup(menu, badge.button, () => closePresenceDetails(badge));
+    positionPopup(menu, badge.button);
+    badge.button.setAttribute('aria-expanded', 'true');
+  }
+
+  function showDrivePresence(context) {
+    const byNode = new Map();
+    if (context && presenceSnapshot?.map === context.map && presenceSnapshot.account === context.account) {
+      for (const peer of presenceSnapshot.peers) {
+        if (peer.expiresAt <= Date.now()) continue;
+        const node = nodes.find(node => node.id === peer.node && presenceVisible(node)) ||
+          nodes.find(node => node._source?.id === peer.node && presenceVisible(node));
+        if (!node) continue;
+        if (!byNode.has(node)) byNode.set(node, []);
+        byNode.get(node).push(peer);
+      }
+    }
+    for (const [node, badge] of presenceBadges) {
+      if (byNode.has(node)) continue;
+      closePresenceDetails(badge);
+      badge.button.remove();
+      presenceBadges.delete(node);
+    }
+    for (const [node, peers] of byNode) {
+      const labels = peers.map(peer => peer.name + ' · ' + (peer.editing ? 'Editing' : 'Viewing'));
+      const text = labels.join('\n');
+      let badge = presenceBadges.get(node);
+      if (!badge) {
+        const button = document.createElement('button');
+        badge = { button, labels };
+        button.type = 'button';
+        button.className = 'node-presence';
+        button.setAttribute('aria-expanded', 'false');
+        button.addEventListener('pointerdown', event => event.stopPropagation());
+        wireToolbarButton(button, () => togglePresenceDetails(badge));
+        node.el.append(button);
+        presenceBadges.set(node, badge);
+      }
+      if (badge.button.title !== text) {
+        if (badge.menu) closePresenceDetails(badge);
+        badge.labels = labels;
+        badge.button.title = text;
+        badge.button.setAttribute('aria-label', labels.join(', '));
+        badge.button.toggleAttribute('data-editing', peers.some(peer => peer.editing));
+        badge.button.textContent = peers.length > 1 ? String(peers.length) : '';
+      }
+    }
+  }
+
+  const presenceProperty = (key, value) => "appProperties has { key=" + driveQuote(key) +
+    " and value=" + driveQuote(value) + " }";
+
+  async function publishDrivePresence(context, device) {
+    if (!driveNative && !document.hasFocus()) return;
+    const node = editingNode || selected || editorSaved?.node;
+    const visible = presenceVisible(node);
+    const editing = visible && !isReadingNote(node) &&
+      (node === editingNode && (tiptapEditor || editorAnnotating) || document.getElementById('canvasModeler')?.open);
+    if (presencePublisher?.account !== context.account) presencePublisher = { account: context.account };
+    const publisher = presencePublisher;
+    if (!visible && !publisher.focus) return;
+    const noteId = visible ? presenceNoteId(node) : null;
+    const focus = visible ? context.map + '/' + noteId : '';
+    const state = visible ? (editing ? 'edit' : 'view') : '';
+    const previous = publisher.focus === focus && publisher.state === state && publisher.name === device.name;
+    if (previous && (!visible || Date.now() - publisher.sentAt < presenceHeartbeat)) return;
+
+    if (!publisher.file) {
+      const files = await driveList(presenceProperty('mindNotePresenceDevice', device.id), presenceRequest);
+      publisher.file = files.sort((a, b) => a.id.localeCompare(b.id))[0];
+    }
+    let folder;
+    if (!publisher.file) {
+      const folders = await driveList("mimeType = 'application/vnd.google-apps.folder' and " +
+        presenceProperty('mindNoteStore', 'presence'), presenceRequest);
+      folder = folders.sort((a, b) => a.id.localeCompare(b.id))[0] ||
+        await driveJson(drivePath('files', { fields: driveFields }), 'POST', {
+          name: 'MindNote Presence', mimeType: 'application/vnd.google-apps.folder',
+          appProperties: { mindNoteStore: 'presence' }
+        }, presenceRequest);
+    }
+    if (presenceContext()?.map !== context.map || presenceContext()?.account !== context.account) return;
+    const modifiedTime = new Date().toISOString();
+    const metadata = { modifiedTime, appProperties: {
+      mindNotePresenceDevice: device.id, presenceMap: visible ? context.map : null,
+      presenceNode: visible ? String(noteId) : null, presenceState: state || null, presenceName: device.name
+    } };
+    try {
+      publisher.file = publisher.file ? await driveJson(driveFilePath(publisher.file), 'PATCH', metadata, presenceRequest) :
+        await driveJson(drivePath('files', { fields: driveFields }), 'POST', {
+          name: 'MindNote device ' + device.id.slice(-4), mimeType: 'application/json', parents: [folder.id], ...metadata
+        }, presenceRequest);
+      Object.assign(publisher, { focus, state, name: device.name, sentAt: Date.parse(modifiedTime) });
+    } catch (error) {
+      if (error.status === 404) publisher.file = null;
+      throw error;
+    }
+  }
+
+  async function pollDrivePresence(context) {
+    const device = presenceDevice();
+    await publishDrivePresence(context, device);
+    const cutoff = new Date(Date.now() - presenceLifetime).toISOString();
+    const files = await driveList(presenceProperty('presenceMap', context.map) +
+      ' and modifiedTime > ' + driveQuote(cutoff), presenceRequest);
+    const peers = new Map();
+    const now = Date.now();
+    for (const file of files) {
+      const { mindNotePresenceDevice, presenceNode, presenceName, presenceState, presenceMap } = file.appProperties || {};
+      const id = mapDocumentId(mindNotePresenceDevice);
+      const node = Number(presenceNode);
+      const expiresAt = Date.parse(file.modifiedTime) + presenceLifetime;
+      if (!id || id === device.id || presenceMap !== context.map ||
+          !/^\d+$/.test(presenceNode) || !Number.isSafeInteger(node) || !['view', 'edit'].includes(presenceState) ||
+          !(expiresAt > now && expiresAt <= now + 2 * presenceLifetime) || peers.get(id)?.expiresAt >= expiresAt) continue;
+      const name = Array.from(presenceName || '').slice(0, 24).join('').trim() || 'Device ' + id.slice(-4);
+      peers.set(id, { name, node, expiresAt, editing: presenceState === 'edit' });
+    }
+    presenceSnapshot = { ...context, peers: [...peers.values()].sort((a, b) => a.name.localeCompare(b.name)) };
+  }
+
+  function scheduleDrivePresence() {
+    const context = presenceContext();
+    showDrivePresence(context);
+    if (!context || driveConnecting || presenceBusy || Date.now() < presenceRetryAt) return;
+    presenceBusy = true;
+    pollDrivePresence(context).catch(error => {
+      handleDriveSessionError(error);
+      presenceRetryAt = Date.now() + presenceHeartbeat;
+    }).finally(() => {
+      presenceBusy = false;
+      showDrivePresence(presenceContext());
+    });
+  }
+
   function sameDriveVersion(left, right) {
     return !!left && !!right && left.id === right.id && String(left.version) === String(right.version);
   }
@@ -30947,6 +31167,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     const { folder, revisions, graphs } = await driveIndex();
     await saveCurrentLibraryMap();
     const { maps } = await mapLibraryStorage('list');
+    rememberPresenceMaps(maps, revisions);
     driveStatus = '';
     const historyFolders = new Map();
     const conflicts = new Map();
@@ -31358,6 +31579,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   window.addEventListener('focus', scheduleDriveSync);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleDriveSync(); });
   setInterval(scheduleDriveSync, 5000);
+  document.addEventListener('visibilitychange', scheduleDrivePresence);
+  setInterval(scheduleDrivePresence, 5000);
 
   function mapLibraryThumbnail() {
     if (editorMaximized) return undefined;
@@ -31634,6 +31857,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   }
   async function refreshLibrary() {
     libraryCatalog = await mapLibraryStorage('list');
+    rememberPresenceMaps(libraryCatalog.maps);
     const folder = libraryFolder.options.length ? libraryFolder.value : '*';
     fillLibrarySelect(libraryFolder, libraryFolderOptions(true), folder);
     const tags = [...new Set(libraryCatalog.maps.flatMap(entry => entry.tags || []))].sort((a, b) => a.localeCompare(b));
@@ -31670,9 +31894,12 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       libraryForm.appendChild(wrapper);
     }
     const name = document.createElement('input');
-    name.maxLength = 120;
+    name.maxLength = type === 'device' ? 24 : 120;
     name.required = true;
-    if (type !== 'details') field(type === 'folder' ? 'Folder name' : 'Map name', name);
+    if (type === 'device') {
+      name.value = presenceDevice().name;
+      field('Device name', name);
+    } else if (type !== 'details') field(type === 'folder' ? 'Folder name' : 'Map name', name);
     const folder = document.createElement('select');
     if (entry) {
       fillLibrarySelect(folder, libraryFolderOptions(false), entry.folderId || '');
@@ -31687,7 +31914,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     const save = document.createElement('button');
     save.type = 'submit';
     save.className = 'library-primary';
-    save.textContent = entry ? 'Save details' : 'Create';
+    save.textContent = type === 'device' ? 'Save name' : entry ? 'Save details' : 'Create';
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.textContent = 'Cancel';
@@ -31697,6 +31924,13 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     libraryForm.onsubmit = event => {
       event.preventDefault();
       if (libraryBusy) return;
+      if (type === 'device') {
+        const label = name.value.trim();
+        if (!label) return;
+        localStorage.setItem(presenceNameKey, label);
+        libraryForm.hidden = true;
+        return;
+      }
       runLibraryTask(async () => {
         const label = name.value.trim();
         if (!entry && !label) throw new Error('Enter a name.');
@@ -31767,6 +32001,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     driveStatus ||= 'Google Drive is up to date.';
     await refreshLibrary();
   });
+  driveDeviceName.onclick = () => showLibraryForm('device');
   refreshDriveControls();
   libraryKeep.onclick = () => runLibraryTask(async () => {
     await keepCurrentLibraryMap();
