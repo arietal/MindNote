@@ -17,7 +17,9 @@ function openBranch(scroll = false) {
   const active = target?.closest('.level') || levels[0];
   for (const level of levels) {
     level.hidden = level !== active;
-    if (level.hidden) level.querySelectorAll('video').forEach(video => video.pause());
+    for (const video of level.querySelectorAll('video')) {
+      if (level.hidden || target?.matches('.walkthrough') && !target.contains(video)) video.pause();
+    }
   }
   for (const branch of branches) {
     if (branch.hash === '#' + active.id) branch.setAttribute('aria-current', 'true');

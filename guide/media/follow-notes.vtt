@@ -1,13 +1,13 @@
 WEBVTT
 
-00:00:01.000 --> 00:00:12.000
-Start in the studio notebook with the Field notes branch selected. Add a child named Prototype review. The title only needs to tell you what the note is about.
+00:00:00.800 --> 00:00:15.200
+Our first stand catches when we close it. Let’s record that test in the notebook we just made. Select Field notes, use the plus to add a child, and call it Prototype review.
 
-00:00:16.000 --> 00:00:29.000
-Open the note’s body. Write down what you observed, then add a separate line for what to try next. I’m recording that the hinge catches when the cover closes.
+00:00:18.100 --> 00:00:34.600
+Double tap or double click the note body to open it for editing. Write what you saw: the hinge catches when the cover closes. On the next line, add the action: test a new spacer.
 
-00:00:34.000 --> 00:00:45.000
-Finish the edit. Then open the notebook’s three-dot menu and choose Search. Type hinge, a word from the body you just wrote.
+00:00:38.000 --> 00:00:53.000
+Choose Done. Open the notebook root’s three-dot menu and choose Search. Type hinge. We deliberately left hinge out of the title, so this checks that search can find the detail in the body.
 
-00:00:50.000 --> 00:01:02.000
-Choose Prototype review in the results. MindNote takes you straight back to the source note. You can find a detail even when it isn’t in the title.
+00:00:57.500 --> 00:01:11.500
+Choose Prototype review in the results to jump straight back to the note. We now have a small issue we can act on. Next, we’ll make field notes easier to pick out as the notebook grows.

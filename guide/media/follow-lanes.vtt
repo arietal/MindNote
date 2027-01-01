@@ -1,0 +1,13 @@
+WEBVTT
+
+00:00:00.800 --> 00:00:19.000
+Our display stand has a board. Let’s make the status easy to read. Open the three-dot menu on Doing, then Node properties. In Appearance, change Pill color to blue. That color sets the lane’s tint and the outlines of cards that use Auto.
+
+00:00:24.000 --> 00:00:41.000
+Give Inbox an orange pill color and Done a green one. Watch Review hinge as we drag it to Inbox and back to Doing. It picks up each lane’s color. A card with a custom color can keep that color instead.
+
+00:00:47.000 --> 00:01:06.300
+We’ve already picked a hinge, so add Pick a hinge to Done. Use the fold control on Done to hide its cards. Now suppose the spacers have arrived. Drag Order spacers onto the folded Done heading. The lane stays folded.
+
+00:01:13.000 --> 00:01:34.700
+Open Done to see both completed jobs. Fold it again when you want a cleaner view of active work. Review hinge stays in Doing, because we still have to try the change. In the next lesson, we’ll schedule that review in the notebook’s calendar.

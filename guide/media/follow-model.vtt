@@ -1,0 +1,13 @@
+WEBVTT
+
+00:00:00.800 --> 00:00:18.400
+We’ve scheduled the hinge review. Let’s give it a drawing everyone can inspect. Start with the studio notebook selected. Open the plus menu by holding it, or by right clicking, and choose Three D Model. Open the new model’s editor.
+
+00:00:23.000 --> 00:00:42.000
+The editor starts empty. Choose Top view from the model tools so you’re looking at the base straight on. Open Sketch options and choose Corner rectangle. Place the first corner, then draw out the rectangle. This flat outline is the footprint.
+
+00:00:47.000 --> 00:01:06.000
+Tap the width and height labels if you want exact dimensions. We’ll use one hundred twenty by seventy millimeters. Give each value time to update. These two dimensions describe the outline. The thickness comes next.
+
+00:01:12.000 --> 00:01:33.700
+Choose Extrude profile and open its options. Enter six millimeters for depth and choose Extrude. The editor pulls the flat shape into a solid. Choose Done to return to the notebook. In the next lesson, we’ll set the viewing angle for the review.

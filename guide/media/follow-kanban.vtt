@@ -1,13 +1,13 @@
 WEBVTT
 
-00:00:01.000 --> 00:00:13.000
-Start a blank map called Studio jobs. Open Node properties on its root, go to Layout, and set Branch layout to Matrix. Then apply it.
+00:00:00.800 --> 00:00:17.100
+We’ve marked up the hinge problem. Now we’ll track the work to fix it. In Studio notebook, give Next actions a Matrix layout. Open its three-dot menu, choose Node properties, then Layout. Set Branch layout to Matrix and apply it.
 
-00:00:18.000 --> 00:00:32.000
-A board’s child notes become its columns. Create Inbox, Doing, and Done. Keep Inbox first so that new jobs always have an obvious place to land.
+00:00:21.000 --> 00:00:38.200
+The board’s children are its columns. Select Next actions and use the plus to add Inbox. With Inbox selected, use the asterisk to add Doing, then use it again to add Done.
 
-00:00:38.000 --> 00:00:51.000
-Select Inbox. The plus below the heading adds a card. Give it a clear action, like Review hinge. Add another card so you can see how the rows line up.
+00:00:42.300 --> 00:01:00.200
+Select Inbox and use the plus below it to add a card called Review hinge. Put Order spacers below it. The first card comes from the problem we found, and the second gives us something to try.
 
-00:00:58.000 --> 00:01:12.000
-Select Review hinge and press Shift and Right together. It moves into Doing. If you move it too far, use Undo to put it back one column.
+00:01:05.500 --> 00:01:29.700
+To start the review, hold the Review hinge pill, then drag it onto Doing. On a computer use the same drag with the mouse, or use Shift and the right arrow. Choose Undo if you need to put it back. Next we’ll give each lane a color and keep a history of finished work.

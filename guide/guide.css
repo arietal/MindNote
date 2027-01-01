@@ -95,6 +95,12 @@ h1 { font-size: clamp(3rem, 6vw, 5.15rem); line-height: .98; letter-spacing: -.0
 .walkthrough-steps ol { padding-left: 1.35em; }
 .walkthrough-steps li + li { margin-top: .5em; }
 .walkthrough-steps strong { display: block; }
+.walkthrough-steps .practice { margin-top: 13px; }
+.video-links { display: flex; flex-wrap: wrap; gap: 5px 13px; margin-top: 8px; font-size: .82rem; }
+.lesson-sequence { display: flex; flex-wrap: wrap; gap: 8px 15px; margin-top: 14px; }
+.lesson-sequence:empty { display: none; }
+.lesson-sequence a { flex: 1 1 160px; padding: 8px 10px; background: var(--tint); border-radius: 6px; font-size: .88rem; }
+.lesson-sequence small { display: block; color: var(--muted); text-decoration: none; }
 .level-checkpoint { margin-top: 19px; padding: 12px 16px; background: var(--tint); border-radius: 9px; }
 .quick-demo { max-width: 650px; padding: 0 19px 18px; }
 .quick-demo h4 { margin: 0 0 8px; }
