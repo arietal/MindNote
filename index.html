@@ -3331,7 +3331,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #nodeSettings [role="tabpanel"][hidden] { display: block; visibility: hidden; }
   :is(#nodeSettings, #matrixEntryForm) label { display: grid; gap: 5px; margin-bottom: 12px; font-size: 14px; }
   #nodeSettings label.property-check { display: flex; align-items: center; gap: 9px; min-height: 34px; margin-bottom: 2px; }
-  :is(#nodeSettings, #matrixEntryForm) :is(input:not([type="checkbox"]), select, textarea) { width: 100%; min-height: 38px; box-sizing: border-box; padding: 6px 8px; border: 1px solid #b8c6d4; border-radius: 5px; background: #fff; color: #202a34; font: inherit; font-size: 16px; }
+  :is(#nodeSettings, #matrixEntryForm, .entry-form-dialog) :is(input:not([type="checkbox"]), select, textarea) { width: 100%; min-height: 38px; box-sizing: border-box; padding: 6px 8px; border: 1px solid #b8c6d4; border-radius: 5px; background: #fff; color: #202a34; font: inherit; font-size: 16px; }
   #nodeSettings input[type="checkbox"] { width: 18px; height: 18px; margin: 0; accent-color: #1c65a1; }
   #nodeSettings fieldset { padding: 8px 10px 0; margin: 10px 0 0; border: 1px solid #d6dee6; border-radius: 6px; }
   #nodeSettings legend { padding: 0 4px; font-size: 14px; }
@@ -3344,8 +3344,8 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #nodeSettings .pill-color-row .color-trigger { padding-inline: 7px; }
   #nodeSettings .property-preview { height: 32px; margin-bottom: 10px; border: 1px solid #d6dee6; border-radius: 4px; }
   :is(#nodeSettings, #matrixEntryForm) footer { display: flex; justify-content: end; gap: 8px; padding: 10px 16px; border-top: 1px solid #d6dee6; }
-  :is(#nodeSettings, #matrixEntryForm) .property-button, .calendar-jump .property-button { min-height: 38px; padding: 6px 11px; border: 1px solid #b8c6d4; border-radius: 5px; background: #f4f8fc; color: #20405c; font: inherit; font-size: 14px; cursor: pointer; }
-  :is(#nodeSettings, #matrixEntryForm) .property-primary { border-color: #1c65a1; background: #1c65a1; color: #fff; }
+  :is(#nodeSettings, #matrixEntryForm, .entry-form-dialog) .property-button, .calendar-jump .property-button { min-height: 38px; padding: 6px 11px; border: 1px solid #b8c6d4; border-radius: 5px; background: #f4f8fc; color: #20405c; font: inherit; font-size: 14px; cursor: pointer; }
+  :is(#nodeSettings, #matrixEntryForm, .entry-form-dialog) .property-primary { border-color: #1c65a1; background: #1c65a1; color: #fff; }
   #matrixEntryForm .entry-fields { padding: 0 16px; min-height: 0; overflow: auto; }
   #matrixEntryForm textarea { resize: vertical; min-height: 100px; }
   #matrixEntryForm [role="status"] { display: block; margin: 0 0 12px; font-size: 13px; }
@@ -3409,6 +3409,13 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .jmm-export-dialog li { display: grid; gap: 5px; padding: 10px 0; border-bottom: 1px solid #d6dee6; overflow-wrap: anywhere; }
   .jmm-export-dialog footer { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
   .jmm-export-dialog button, .jmm-export-dialog select { min-height: 38px; padding: 5px 10px; font: inherit; }
+  .entry-form-fields { display: grid; gap: 12px; }
+  .entry-form-fields label { display: grid; gap: 4px; font-size: 14px; }
+  .entry-form-fields [role="alert"] { margin: 0; color: #a12c28; }
+  .entry-form-fields [role="alert"]:empty, .entry-form-fields output:empty { display: none; }
+  .entry-form-fields output { display: block; margin-top: 6px; font-size: 14px; overflow-wrap: anywhere; }
+  body.editing-entry-draft :is(#mapTaskbar, #breadcrumbBar, #tbMinimap, #tbCanvasBg),
+  body.editing-entry-draft .entry-draft > .titlebar :is(.dots, .rollup) { display: none !important; }
   #audioInputPicker { width: min(380px, calc(100vw - 24px)); }
   #audioInputPicker select { display: block; width: 100%; margin-top: 6px; }
   #audioInputPicker p:empty { display: none; }
@@ -7523,7 +7530,7 @@ function updateNodeButtons() {
   plus.title = addingEvent ? 'Add event' : category ? 'Add card' : 'Add child';
   plus.setAttribute('aria-label', plus.title);
   star.title = category ? 'Add category' : 'Add sibling';
-  if (selectingNodes || multi.size !== 1 || !hasNodeBox(n)) {
+  if (n?._entryDraft || selectingNodes || multi.size !== 1 || !hasNodeBox(n)) {
     plus.style.display = 'none';
     star.style.display = 'none';
     return;
@@ -9795,6 +9802,34 @@ function promoteToSubnode(n) {
   closeTiptapEditor();
   scheduleLayout();
 }
+let entryDraftSession = null;
+
+function entryDraftNode(node) {
+  for (let item = node; item; item = item.parent) {
+    if (item._entryDraft) return true;
+  }
+  return false;
+}
+
+function optimizationEntryForm(table = '$results', parent = '', columns = ['1', '2', '3', '4']) {
+  const values = ['value1', 'value2', 'value3'];
+  return {
+    title: 'Optimization log',
+    fields: [
+      ...values.map((id, index) => ({ id, label: 'Value ' + (index + 1), type: 'text', required: true })),
+      { id: 'title', label: 'Description title', type: 'text', required: true },
+      { id: 'description', label: 'Description', type: 'richtext', required: true }
+    ],
+    actions: [
+      { type: 'createChild', parent, output: 'note' },
+      { type: 'setTitle', target: 'note', field: 'title' },
+      { type: 'setContent', target: 'note', field: 'description' },
+      { type: 'appendRow', table, columns: columns.map((column, index) =>
+        index === 3 ? { column, node: 'note' } : { column, field: values[index] }) }
+    ]
+  };
+}
+
 function showMatrixEntryForm(board) {
   if (!isMatrixRoot(board) || isReadingNote(board) || document.getElementById('matrixEntryForm')) return;
   const dialog = document.createElement('dialog');
@@ -10050,6 +10085,16 @@ function showNodeMenu(n, anchor) {
     const entry = menuAction('Entry Form', MENU_ICONS.block);
     entry.onclick = () => { hideMenu(); showMatrixEntryForm(n); };
     menu.appendChild(entry);
+  }
+  if (!n._isShadow && !entryDraftNode(n) && !isReadingNote(n)) {
+    if (n.entryForm) {
+      const open = menuAction('Open entry form', MENU_ICONS.block);
+      open.onclick = () => { hideMenu(); MindMap.showEntryForm(n); };
+      menu.append(open);
+    }
+    const configure = menuAction(n.entryForm ? 'Configure entry form' : 'Add entry form', MENU_ICONS.settings);
+    configure.onclick = () => { hideMenu(); MindMap.configureEntryForm(n); };
+    menu.append(configure);
   }
   if ((isTitleHidden(n) || CHOICE_FORMULA.test(pillFormulaSource(n) || '')) && !isReadingNote(n)) {
     const rename = menuAction('Edit title', MENU_ICONS.title);
@@ -12480,7 +12525,7 @@ function markMapDirty() {
 function rememberJmmLayout() {
   clearTimeout(jmmLayoutTimer);
   if (!activeJmmId) return null;
-  const nodeLayouts = Object.fromEntries(nodes.map(node => {
+  const nodeLayouts = Object.fromEntries(nodes.filter(node => !entryDraftNode(node)).map(node => {
     const entry = { parentId: node.parent?.id ?? null, inBody: !!node._inBody };
     for (const key of JMM_LAYOUT_KEYS) {
       if (node[key] != null) entry[key] = node[key];
@@ -16067,12 +16112,17 @@ function layoutEditedTitle(node) {
   layoutAffectedBranches([node, ...projections]);
 }
 function finishTiptapEditor() {
+  if (entryDraftSession && (!editingNode || editingNode === entryDraftSession.root)) {
+    MindMap.finishEntryDraft();
+    return;
+  }
   const annotation = pausedAttachmentAnnotation;
   closeTiptapEditor();
   if (annotation) resumeAttachmentAnnotation(annotation);
 }
 
 function closeTiptapEditor({ reflow = true, keepFullScreen = false } = {}) {
+  if (entryDraftNode(editingNode)) keepFullScreen = true;
   pausedAttachmentAnnotation = null;
   clearKeyboardBodyFit();
   document.getElementById('scrollSpacer').style.minHeight = '';
@@ -16268,7 +16318,7 @@ function closeTiptapEditor({ reflow = true, keepFullScreen = false } = {}) {
         layoutEditedTitle(node);
       } else layoutHierarchical(nodes[0]);
     };
-    const recorded = field === 'title' && !node._isShadow && MindMap.recordMapChange?.({
+    const recorded = field === 'title' && !node._isShadow && !entryDraftNode(node) && MindMap.recordMapChange?.({
       type: 'title', nodeId: node.id,
       before: { html: prev.titleHtml, placeholder: !!prev.titlePlaceholder },
       after: { html: next.titleHtml, placeholder: !!next.titlePlaceholder }
@@ -16422,7 +16472,7 @@ function setMaximized(on, target = editingNode || selected) {
     overlay.classList.add('open');
     el.classList.add('maximized');
     if (body) body.classList.add('open');
-    pushWorld(target);
+    if (!entryDraftNode(target)) pushWorld(target);
     select(target, { part: target === editingNode && tiptapEditor ? editingField : 'body' });
     fitMaximized();
     if (calendarMonth) {
@@ -22902,6 +22952,7 @@ function evaluateTableMethod(node, scope, owner, readNode, evaluate) {
 function namedFormulaNodes(nodeList, editedOwner, editedSource, liveBody, chartDraft) {
   let bindings, tables;
   const owner = editedOwner?._source || editedOwner;
+  if (entryDraftSession && !entryDraftNode(owner)) nodeList = nodeList.filter(node => !entryDraftNode(node));
   const source = editedSource?.trim().replace(/^=/, '').trim();
   const readBody = node => owner === node && liveBody ? liveBody : storedFormulaBody(node);
   return { nodeList, globals: nodeList.filter(node => !node._isShadow && node.name?.startsWith('@')),
@@ -23826,6 +23877,18 @@ try {
   kanban.el.classList.add('folded');
   collectSubtree(kanban).slice(1).forEach(node => node.el.remove());
 
+  const optimization = createNode('Optimization log', 650, 1150, root);
+  optimization.entryForm = optimizationEntryForm('$results', '$descriptions', ['Stage', 'Result', 'Duration', 'Description']);
+  optimization.bodyW = 440;
+  optimization.bodyH = 160;
+  optimization.bodyHtml = '<p>Choose <b>Open entry form</b> from this node’s menu to record an optimization result.</p>'
+    + '<table data-table-variable="results"><thead><tr><th>Stage</th><th>Result</th><th>Duration</th><th>Description</th></tr></thead>'
+    + '<tbody></tbody></table>';
+  const descriptions = createNode('Descriptions', 870, 1190, optimization);
+  descriptions.name = 'descriptions';
+  descriptions.folded = true;
+  descriptions.el.classList.add('folded');
+
   const modelBranch = addDemo3DBranch(root);
   const modelGuide = desc(modelBranch, '<p><b>Explore the 3D workbench</b></p><p>Unfold 3D and open the model body. Drag the preview to rotate it. Toggle Wireframe and Hide hidden lines from the preview controls. Double-tap the body or use 3D modeling to edit.</p>'
     + '<p>This model uses a sketch, extrusion, and linked linear copies. Change W under Data to update the tile width. Copy the 3D branch to try a separate set of values.</p>'
@@ -23873,6 +23936,7 @@ const editBar = document.getElementById('editBar');
 // =============================================================================
 const history = { undo: [], redo: [], limit: 100 };
 function pushHistory(entry, stack = history) {
+  if (stack === history && entryDraftSession) stack = entryDraftSession.history;
   window.MindMap?.markRecoveryChanged?.();
   if (stack === history && !entry.command && stack.redo.some(item => item.command)) MindMap.clearJournalRedo?.();
   stack.undo.push(entry);
@@ -23881,7 +23945,7 @@ function pushHistory(entry, stack = history) {
 }
 function doUndo() {
   if (tiptapEditor && !editorAnnotating && tiptapEditor.runCommand('undo')) { updateToolbarState(tiptapEditor); return; }
-  const stack = inkOverlay?.history || history;
+  const stack = inkOverlay?.history || entryDraftSession?.history || history;
   const e = stack.undo.pop();
   if (!e) return;
   if (e.undo() === false) { stack.undo.push(e); return; }
@@ -23889,7 +23953,7 @@ function doUndo() {
 }
 function doRedo() {
   if (tiptapEditor && !editorAnnotating && tiptapEditor.runCommand('redo')) { updateToolbarState(tiptapEditor); return; }
-  const stack = inkOverlay?.history || history;
+  const stack = inkOverlay?.history || entryDraftSession?.history || history;
   const e = stack.redo.pop();
   if (!e) return;
   if (e.redo() === false) { stack.redo.push(e); return; }
@@ -26012,15 +26076,15 @@ function guardedObserver(name, callback, maxCalls = 50) {
       capturedAt: Date.now(),
       ...(mapJournal?.id === snapshot.map.documentId ? { journalCheckpoint: captureJournalCheckpoint(mapJournal) } : {}),
       layout: getJmmLayout(snapshot.map.documentId),
-      selected: [...multi].filter(node => nodes.includes(node)).map(node => node.id),
+      selected: [...multi].filter(node => nodes.includes(node) && !entryDraftNode(node)).map(node => node.id),
       selectingNodes,
       fullScreen: []
     };
     for (let frame = editorSaved; frame; frame = frame.previous) {
-      recovery.fullScreen.unshift(frame.node.id);
+      if (!entryDraftNode(frame.node)) recovery.fullScreen.unshift(frame.node.id);
       if (frame.viewport) recovery.layout.viewport = frame.viewport;
     }
-    if (editingNode && (tiptapEditor || bodyAnnotationNode) && !MindMap.isAttachmentInkNode(bodyAnnotationNode)) {
+    if (editingNode && !entryDraftNode(editingNode) && (tiptapEditor || bodyAnnotationNode) && !MindMap.isAttachmentInkNode(bodyAnnotationNode)) {
       const host = inkHost();
       const draft = recovery.draft = {
         nodeId: editingNode.id,
@@ -26159,8 +26223,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
-  const SCHEMA_VERSION = 16;
-  const MINDNOTE_VERSION = '1.0.190';
+  const SCHEMA_VERSION = 17;
+  const MINDNOTE_VERSION = '1.0.191';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -26227,6 +26291,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
 
   function jmmSchemaVersion(records) {
+    if (records.some(node => node.entryForm)) return 17;
     if (records.some(node => node.bodyType === 'audio')) return 16;
     if (records.some(node => node.bodyType === 'chart' && (node.chart?.series || node.chart?.seriesDefaults))) return 15;
     if (records.some(node => node.bodyType === 'chart')) return 14;
@@ -26488,6 +26553,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   }
 
   MindMap.recordMapChange = change => {
+    if (entryDraftSession && entryDraftNode(nodes.find(node => node.id === change.nodeId))) return false;
     if (!activeJmmId) activeJmmId = createJmmId();
     if (change.type === 'title') {
       change.before.html = sanitizeNoteHtml(change.before.html);
@@ -26663,7 +26729,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       records.push(record);
       for (let i = node.children.length - 1; i >= 0; i--) pending.push(node.children[i]);
     }
-    if (records.length !== nodes.length) throw new Error('Invalid node hierarchy');
+    if (records.length !== nodes.filter(node => !entryDraftNode(node)).length) throw new Error('Invalid node hierarchy');
     activeJmmId ??= createJmmId();
     rememberJmmLayout();
     const name = currentMapName;
@@ -26816,6 +26882,10 @@ function guardedObserver(name, callback, maxCalls = 50) {
         } catch { /* Unresolved formulas have no export target. */ }
       }
     };
+    for (const action of record.entryForm?.actions || []) {
+      const reference = action.table || action.parent;
+      if (reference) addFormula('=' + reference);
+    }
     const scan = (html, title) => {
       if (!html) return html;
       const template = document.createElement('template');
@@ -27068,6 +27138,421 @@ function guardedObserver(name, callback, maxCalls = 50) {
     parent.appendChild(button);
     return button;
   }
+
+  function sanitizeEntryForm(raw) {
+    if (!isMapRecord(raw) || !Array.isArray(raw.fields) || !Array.isArray(raw.actions) ||
+        !raw.fields.length || raw.fields.length > 32 || !raw.actions.length || raw.actions.length > 64) return null;
+    const name = value => typeof value === 'string' && /^[a-z][a-z\d_]{0,63}$/i.test(value);
+    const text = (value, max = 160) => mapString(value).trim().slice(0, max);
+    const validRef = value => /^\$@?[a-z]\w*(?:\.{1,2}\$@?[a-z]\w*)*$/i.test(value);
+    const fields = [];
+    const fieldIds = new Set();
+    for (const field of raw.fields) {
+      if (!name(field?.id) || fieldIds.has(field.id) || !['text', 'richtext'].includes(field.type)) return null;
+      fieldIds.add(field.id);
+      fields.push({ id: field.id, type: field.type, label: text(field.label) || field.id, required: field.required === true });
+    }
+    const actions = [];
+    const outputs = new Set();
+    for (const action of raw.actions) {
+      switch (action?.type) {
+        case 'createChild': {
+          const parent = text(action.parent, 512);
+          if ((parent && !validRef(parent)) || !name(action.output) || outputs.has(action.output)) return null;
+          outputs.add(action.output);
+          actions.push({ type: action.type, parent, output: action.output });
+          break;
+        }
+        case 'setTitle':
+        case 'setContent': {
+          if (!outputs.has(action.target) || !fieldIds.has(action.field)) return null;
+          actions.push({ type: action.type, target: action.target, field: action.field });
+          break;
+        }
+        case 'appendRow': {
+          const table = text(action.table, 512);
+          if (!validRef(table) || !Array.isArray(action.columns) || !action.columns.length || action.columns.length > 64) return null;
+          const columns = [];
+          for (const binding of action.columns) {
+            const column = text(binding?.column);
+            if (!column) return null;
+            if (outputs.has(binding.node)) columns.push({ column, node: binding.node });
+            else if (fieldIds.has(binding.field)) columns.push({ column, field: binding.field });
+            else return null;
+          }
+          actions.push({ type: action.type, table, columns });
+          break;
+        }
+        default: return null;
+      }
+    }
+    return { title: text(raw.title) || 'Entry form', fields, actions };
+  }
+
+  function writableFormNode(node) {
+    return nodes.includes(node) && !node._isShadow && !entryDraftNode(node) && !isReadingNote(node);
+  }
+
+  function formReference(reference, owner, scope) {
+    return resolveFormulaPath(parsedFormula(reference).path, scope, owner);
+  }
+
+  function formTable(reference, owner, scope) {
+    const entry = formReference(reference, owner, scope);
+    if (!entry.table || !writableFormNode(entry.owner) || entry.table.closest('[data-formula]')) {
+      throw new Error(reference + ' must refer to an editable named table.');
+    }
+    return entry;
+  }
+
+  function formColumns(table, bindings) {
+    const { columns, grid } = formulaTableShape(table);
+    const header = table.rows[0] && isTableHeading(table.rows[0]);
+    const labels = columns.map((_, i) => header ? grid[0]?.[i]?.cell.textContent.trim() : '');
+    const indexes = bindings.map(({ column }) =>
+      formulaJoinColumn(/^\d+$/.test(column) ? Number(column) : column, { names: columns, labels }));
+    if (new Set(indexes).size !== indexes.length) throw new Error('Choose a different table column for each form value.');
+    return { indexes, columns, labels };
+  }
+
+  function formDraftEditor(owner, draft, returnToForm) {
+    if (editingNode) closeTiptapEditor();
+    while (editorSaved) setMaximized(false);
+    const root = draft ?? createNode('Description', 0, 0);
+    root._entryDraft = true;
+    root.parent = owner;
+    root.bodyType = 'document';
+    root.el.classList.add('entry-draft');
+    root.el.style.opacity = '1';
+    entryDraftSession = { owner, root, returnToForm, history: { undo: [], redo: [], limit: 100 } };
+    if (draft) {
+      for (const node of collectSubtree(root)) {
+        nodes.push(node);
+        if (node === root) content.append(root.el);
+        else mountBranchNode(node);
+      }
+    }
+    root.setRolled(false, { animate: false, reflow: false });
+    document.body.classList.add('editing-entry-draft');
+    setMaximized(true, root);
+    openTiptapEditor(root, 'body');
+  }
+
+  MindMap.finishEntryDraft = ({ discard = false } = {}) => {
+    const draft = entryDraftSession;
+    if (!draft) return;
+    if (entryDraftNode(editingNode)) closeTiptapEditor({ reflow: false, keepFullScreen: true });
+    while (editorSaved && entryDraftNode(editorSaved.node)) setMaximized(false);
+    const branch = new Set(collectSubtree(draft.root));
+    for (const node of branch) {
+      node.el.remove();
+      node.boardHandle?.remove();
+      MindMap.closeVideoNote?.(node);
+    }
+    nodes = nodes.filter(node => !branch.has(node));
+    entryDraftSession = null;
+    document.body.classList.remove('editing-entry-draft');
+    if (writableFormNode(draft.owner)) select(draft.owner);
+    if (!discard) draft.returnToForm(draft.root);
+  };
+
+  function addEntryRow(change, entry, bindings, values, outputs) {
+    const index = [...storedFormulaBody(entry.owner).querySelectorAll('table[data-table-variable]')].indexOf(entry.table);
+    const table = change.markup.content.querySelectorAll('table[data-table-variable]')[index];
+    if (!table) throw new Error('The destination table changed. Reopen the form and try again.');
+    const { indexes, columns } = formColumns(table, bindings);
+    const oldGroup = table.tBodies[table.tBodies.length - 1];
+    // Use a new row group if extending the old one would extend a merged cell into the new row.
+    const spanExtends = oldGroup && [...oldGroup.rows].some((row, i) =>
+      [...row.cells].some(cell => cell.rowSpan === 0 || cell.rowSpan > oldGroup.rows.length - i));
+    const row = (oldGroup && !spanExtends ? oldGroup : table.createTBody()).insertRow();
+    const cells = columns.map(() => insertEmptyTableCell(row, null, false));
+    for (const [i, binding] of bindings.entries()) {
+      const cell = cells[indexes[i]];
+      if (binding.node) {
+        const child = outputs.get(binding.node);
+        if (!child?.title) throw new Error('Set the description title before writing its link.');
+        const link = document.createElement('a');
+        link.href = '#node-' + child.id;
+        link.dataset.nodeId = String(child.id);
+        link.textContent = child.title;
+        cell.replaceChildren(link);
+      } else {
+        const value = values.get(binding.field);
+        if (typeof value !== 'string') throw new Error('Use a text field as the value of a table cell.');
+        cell.textContent = value;
+        if (value.startsWith('=')) cell.dataset.tableLiteral = value;
+      }
+    }
+    if (entry.owner.tableSchema?.length && table === change.markup.content.querySelector('table')) {
+      if (cells.length !== entry.owner.tableSchema.length) throw new Error('The table columns no longer match its schema.');
+      const result = Object.fromEntries(entry.owner.tableSchema.map((column, i) => {
+        const value = cells[i].textContent;
+        if (column.type !== 'number' || !value) return [column.name, value];
+        if (cells[i].querySelector('a') || !Number.isFinite(Number(value))) {
+          throw new Error('Column “' + column.name + '” requires a number.');
+        }
+        return [column.name, Number(value)];
+      }));
+      change.rowsAfter = [...(change.rowsAfter ?? []), result];
+    }
+    if (table.dataset.tableSizing === 'content') applyContentTableWidths(table);
+  }
+
+  function submitEntryForm(owner, definition, values) {
+    if (!writableFormNode(owner) || owner.entryForm !== definition) throw new Error('The form changed. Reopen it and try again.');
+    const scope = namedFormulaNodes(nodes);
+    const outputs = new Map();
+    const changes = new Map();
+    let newId = nextId;
+    for (const action of definition.actions) {
+      if (action.type === 'createChild') {
+        const parent = action.parent ? formReference(action.parent, owner, scope) : owner;
+        if (!writableFormNode(parent)) throw new Error('Choose a writable node as the parent of the description.');
+        outputs.set(action.output, { id: newId++, parent, title: '', draft: null, projections: [] });
+      } else if (action.type === 'setTitle') {
+        const value = values.get(action.field);
+        if (typeof value !== 'string' || !value.trim()) throw new Error('Enter a title for the description.');
+        outputs.get(action.target).title = value.trim();
+      } else if (action.type === 'setContent') {
+        const value = values.get(action.field);
+        if (value && !value._entryDraft) throw new Error('Choose a rich-text field for the description.');
+        outputs.get(action.target).draft = value;
+      } else {
+        const entry = formTable(action.table, owner, scope);
+        if (!changes.has(entry.owner)) {
+          const markup = document.createElement('template');
+          markup.innerHTML = entry.owner.bodyHtml;
+          changes.set(entry.owner, { markup, before: entry.owner.bodyHtml,
+            rowsBefore: entry.owner.tableRows, rowsAfter: entry.owner.tableRows });
+        }
+        addEntryRow(changes.get(entry.owner), entry, action.columns, values, outputs);
+      }
+    }
+    const children = [...outputs.values()];
+    if (children.some(child => !child.title)) throw new Error('Every new child needs a title.');
+    const drafts = children.map(child => child.draft).filter(Boolean);
+    if (new Set(drafts).size !== drafts.length) throw new Error('Each description draft can be used by one child.');
+    for (const change of changes.values()) change.after = change.markup.innerHTML;
+
+    const apply = forward => {
+      for (const [node, change] of changes) {
+        if (!writableFormNode(node) || node.bodyHtml !== (forward ? change.before : change.after)) {
+          announceNoteAction('The results table changed. This form edit could not be ' + (forward ? 'applied.' : 'undone.'));
+          return false;
+        }
+      }
+      if (children.some(child => !writableFormNode(child.parent) || (forward && nodes.some(node => node.id === child.id)))) {
+        announceNoteAction('The description destination changed. The form edit could not be applied.');
+        return false;
+      }
+      if (forward) {
+        nextId = Math.max(nextId, newId);
+        for (const child of children) {
+          const parent = child.parent;
+          const title = escapeHtml(child.title);
+          if (child.root) {
+            parent.children.push(child.root);
+            for (const node of collectSubtree(child.root)) {
+              nodes.push(node);
+              mountBranchNode(node);
+            }
+          } else {
+            const draft = child.draft;
+            const root = child.root = createNode(title, parent.x + 220, newBranchNoteY(parent, parent.y + 40), parent, 'normal', child.id);
+            root.text = child.title;
+            root.side = parent.side || 'right';
+            root._inBody = !!parent._inBody;
+            inheritNodeProperties(root, parent);
+            if (draft) {
+              root.bodyType = 'document';
+              root.bodyHtml = draft.bodyHtml;
+              root.inlineAttachments = draft.inlineAttachments;
+              root.children = draft.children;
+              draft.children = [];
+              child.draft = null;
+              for (const node of root.children) node.parent = root;
+              for (const node of collectSubtree(root).slice(1)) nodes.push(node);
+            }
+            mountBranchNode(root);
+            for (const node of collectSubtree(root).slice(1)) mountBranchNode(node);
+            root.el.style.opacity = '1';
+            root.el.classList.toggle('has-body', bodyHasContent(root));
+          }
+          child.projections = createShadowsForChild(child.root);
+        }
+      } else {
+        for (const child of children) {
+          for (const node of [child.root, ...child.projections]) {
+            if (nodes.includes(node)) removeNode(node, { refreshQueries: false });
+          }
+        }
+      }
+      for (const [node, change] of changes) {
+        node.bodyHtml = forward ? change.after : change.before;
+        node.tableRows = forward ? change.rowsAfter : change.rowsBefore;
+        propagateToShadows(node, 'body', node.bodyHtml);
+        showCachedPreview(node);
+      }
+      updateQueryNodes();
+      layoutAffectedBranches([...changes.keys(), ...children.map(child => child.parent)], true);
+      markMapDirty();
+      MindMap.saveLibraryEdit?.();
+      return true;
+    };
+    if (!apply(true)) return false;
+    pushHistory({ undo: () => apply(false), redo: () => apply(true) });
+    return true;
+  }
+
+  function entryFormInput(container, labelText, value = '', max = 160) {
+    const label = document.createElement('label');
+    label.textContent = labelText;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = value;
+    input.maxLength = max;
+    label.append(input);
+    container.append(label);
+    return input;
+  }
+
+  function entryFormDialog(id, title) {
+    const parts = makeJmmDialog(id, title);
+    const { dialog, section, footer } = parts;
+    dialog.classList.add('entry-form-dialog');
+    const form = document.createElement('form');
+    section.classList.add('entry-form-fields');
+    form.append(section, footer);
+    dialog.append(form);
+    const status = document.createElement('p');
+    status.setAttribute('role', 'alert');
+    jmmDialogButton(footer, 'Cancel', () => dialog.close()).className = 'property-button';
+    return { ...parts, form, status };
+  }
+
+  MindMap.configureEntryForm = owner => {
+    if (!writableFormNode(owner)) return;
+    const previous = owner.entryForm;
+    const configuration = previous || optimizationEntryForm();
+    const append = configuration.actions.find(action => action.type === 'appendRow');
+    const create = configuration.actions.find(action => action.type === 'createChild');
+    if (!append) {
+      announceNoteAction('This form has no table action to configure.');
+      return;
+    }
+    const { dialog, section, form, footer, status } = entryFormDialog('entryFormSetup',
+      previous ? 'Configure entry form' : 'Add optimization log form');
+    const table = entryFormInput(section, 'Table variable', append.table, 512);
+    table.required = true;
+    const parent = entryFormInput(section, 'Description parent variable', create?.parent || '', 512);
+    parent.placeholder = 'Form owner';
+    const columns = append.columns.map(({ column, node }, i) => entryFormInput(section, node ?
+      'Description link column' : 'Value ' + (i + 1) + ' column', column));
+    const submit = jmmDialogButton(footer, 'Save form', null);
+    submit.type = 'submit';
+    submit.className = 'property-button property-primary';
+    section.append(status);
+    form.onsubmit = event => {
+      event.preventDefault();
+      try {
+        if (!writableFormNode(owner) || previous !== owner.entryForm) throw new Error('This node changed. Reopen the settings.');
+        const draft = structuredClone(configuration);
+        const nextAppend = draft.actions.find(action => action.type === 'appendRow');
+        nextAppend.table = table.value.trim();
+        nextAppend.columns.forEach((binding, i) => { binding.column = columns[i].value.trim(); });
+        if (create) draft.actions.find(action => action.type === 'createChild').parent = parent.value.trim();
+        const definition = sanitizeEntryForm(draft);
+        if (!definition) throw new Error('Enter a table variable such as $results and fill in every column.');
+        const scope = namedFormulaNodes(nodes);
+        const destination = formTable(nextAppend.table, owner, scope).table;
+        const { indexes, columns: names } = formColumns(destination, nextAppend.columns);
+        const bindings = definition.actions.find(action => action.type === 'appendRow').columns;
+        bindings.forEach((binding, i) => {
+          const name = names[indexes[i]];
+          if (name && names.filter(candidate => candidate === name).length === 1) binding.column = name;
+        });
+        if (parent.value.trim() && !writableFormNode(formReference(parent.value.trim(), owner, scope))) {
+          throw new Error('Choose a writable node as the parent of the description.');
+        }
+        const set = value => {
+          owner.entryForm = value;
+          MindMap.saveLibraryEdit?.();
+        };
+        set(definition);
+        pushHistory({ undo: () => set(previous), redo: () => set(definition) });
+        dialog.close();
+        announceNoteAction('Entry form saved. Open it from the node menu.');
+      } catch (error) { status.textContent = error.message; }
+    };
+    dialog.showModal();
+  };
+
+  MindMap.showEntryForm = owner => {
+    if (!writableFormNode(owner) || !owner.entryForm) return;
+    const definition = owner.entryForm;
+    const { dialog, section, form, footer, status } = entryFormDialog('nodeEntryForm', definition.title);
+    const fields = new Map();
+    const labels = new Map();
+    let editing = false;
+    for (const action of definition.actions.filter(action => action.type === 'appendRow')) {
+      try {
+        const table = formTable(action.table, owner, namedFormulaNodes(nodes)).table;
+        const { indexes, columns, labels: headers } = formColumns(table, action.columns);
+        action.columns.forEach(({ field }, i) => {
+          if (field) labels.set(field, headers[indexes[i]] || columns[indexes[i]]);
+        });
+      } catch { /* Submit checks current destinations and can report a broken binding. */ }
+    }
+    for (const field of definition.fields) {
+      if (field.type === 'text') {
+        const input = entryFormInput(section, labels.get(field.id) || field.label, '', 1500);
+        input.required = field.required;
+        fields.set(field.id, input);
+      } else {
+        const control = document.createElement('div');
+        const preview = document.createElement('output');
+        const button = jmmDialogButton(control, 'Edit ' + field.label.toLowerCase(), () => {
+          editing = true;
+          dialog.close();
+          formDraftEditor(owner, fields.get(field.id), draft => {
+            fields.set(field.id, draft);
+            preview.textContent = noteText(draft.bodyHtml).trim().slice(0, 200) ||
+              (bodyHasContent(draft) ? 'Description added' : '');
+            if (writableFormNode(owner) && dialog.isConnected) dialog.showModal();
+            editing = false;
+          });
+        });
+        button.className = 'property-button';
+        preview.setAttribute('aria-label', field.label);
+        control.append(button, preview);
+        section.append(control);
+      }
+    }
+    dialog.onclose = () => { if (!editing && !dialog.open) dialog.remove(); };
+    section.append(status);
+    const submit = jmmDialogButton(footer, 'Submit', null);
+    submit.type = 'submit';
+    submit.className = 'property-button property-primary';
+    form.onsubmit = event => {
+      event.preventDefault();
+      try {
+        const values = new Map();
+        for (const field of definition.fields) {
+          const input = fields.get(field.id);
+          const value = field.type === 'text' ? input.value.trim() : input;
+          if (field.required && (field.type === 'text' ? !value : !(value && bodyHasContent(value)))) {
+            throw new Error('Fill in ' + field.label.toLowerCase() + '.');
+          }
+          values.set(field.id, value);
+        }
+        if (!submitEntryForm(owner, definition, values)) return;
+        dialog.close();
+        announceNoteAction('Entry submitted.');
+      } catch (error) { status.textContent = error.message; }
+    };
+    dialog.showModal();
+  };
 
   async function deliverJmmExport(source, share) {
     const file = prepareJmmArchive(source);
@@ -33522,6 +34007,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       type: ['normal', 'board', 'floating'].includes(raw.type) ? raw.type : 'normal',
       pillShape: PILL_SHAPES.includes(raw.pillShape) ? raw.pillShape : 'rectangle'
     };
+    const entryForm = sanitizeEntryForm(raw.entryForm);
+    if (entryForm) node.entryForm = entryForm;
     if (PILL_SHAPES.includes(raw.matrixColumnShape)) node.matrixColumnShape = raw.matrixColumnShape;
     if (raw.bodyType === 'document' && (raw.presentationRole === 'deck' || raw.presentationRole === 'slide')) {
       node.presentationRole = raw.presentationRole;
@@ -33861,6 +34348,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   }
   function loadJsonData(data, { reflowSavedLayout = false, preserveMapHistory = false, sanitizedMap } = {}) {
     const map = sanitizedMap ?? sanitizeMap(data);
+    if (entryDraftSession) MindMap.finishEntryDraft({ discard: true });
+    for (const id of ['nodeEntryForm', 'entryFormSetup']) document.getElementById(id)?.remove();
     if (pointerAnnotation) setPointerAnnotation(null);
     if (editingNode) closeTiptapEditor({ reflow: false });
     while (editorSaved) setMaximized(false);
@@ -35096,7 +35585,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
 
   async function publishDrivePresence(context, device) {
     if (!driveNative && !document.hasFocus()) return;
-    const node = editingNode || selected || editorSaved?.node;
+    const node = entryDraftSession ? null : editingNode || selected || editorSaved?.node;
     const visible = nodeInViewport(node);
     const editing = visible && !isReadingNote(node) &&
       (node === editingNode && (tiptapEditor || editorAnnotating) || document.getElementById('canvasModeler')?.open);
