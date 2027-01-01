@@ -3409,6 +3409,9 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .jmm-export-dialog li { display: grid; gap: 5px; padding: 10px 0; border-bottom: 1px solid #d6dee6; overflow-wrap: anywhere; }
   .jmm-export-dialog footer { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
   .jmm-export-dialog button, .jmm-export-dialog select { min-height: 38px; padding: 5px 10px; font: inherit; }
+  #audioInputPicker { width: min(380px, calc(100vw - 24px)); }
+  #audioInputPicker select { display: block; width: 100%; margin-top: 6px; }
+  #audioInputPicker p:empty { display: none; }
   #fileExportStatus { position: fixed; z-index: 1100; bottom: 12px; inset-inline-end: 12px; margin: 0; padding: 8px 12px; border-radius: 6px; color: #fff; background: #253641; }
   #documentExport { width: min(800px, calc(100vw - 24px)); }
   #documentExport[open] { display: flex; flex-direction: column; }
@@ -26157,7 +26160,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 16;
-  const MINDNOTE_VERSION = '1.0.189';
+  const MINDNOTE_VERSION = '1.0.190';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -27441,9 +27444,19 @@ function guardedObserver(name, callback, maxCalls = 50) {
   const audioMime = /^audio\/(webm|ogg|opus|wav|x-wav|wave|mpeg|mp4|aac|flac|x-flac|m4a|x-m4a)$/;
   const tapeFrameLimit = MAX_MAP_BYTES / 2;
   const audioMeterSamples = 96;
+  const browserMicrophoneKey = 'mindnote-microphone';
   let audioCapture = null;
   let nativeAudioCapture = false;
-  MindMap.enableNativeAudioCapture = () => { nativeAudioCapture = true; };
+  let nativeAudioInputPicker = false;
+  let selectedNativeAudioInput = '';
+  let selectedBrowserAudioInput;
+  let receiveNativeAudioInputs = null;
+  MindMap.enableNativeAudioCapture = (supportsInputPicker = false) => {
+    nativeAudioCapture = true;
+    nativeAudioInputPicker = supportsInputPicker;
+    refreshAllAudioControls();
+  };
+  MindMap.nativeAudioNoteInputs = (requestId, devices) => receiveNativeAudioInputs?.(requestId, devices);
 
   function mediaButton(label, run) {
     const button = document.createElement('button');
@@ -27770,10 +27783,127 @@ function guardedObserver(name, callback, maxCalls = 50) {
     for (const node of nodes) if (node.bodyType === 'audio') MindMap.updateAudioControls(node);
   }
 
+  function canChooseMicrophone() {
+    return nativeAudioCapture ? nativeAudioInputPicker :
+      typeof navigator.mediaDevices?.enumerateDevices === 'function' &&
+      typeof navigator.mediaDevices.getUserMedia === 'function' && !!window.MediaRecorder;
+  }
+
+  function selectedMicrophone() {
+    if (nativeAudioCapture) return selectedNativeAudioInput;
+    if (selectedBrowserAudioInput === undefined) {
+      try { selectedBrowserAudioInput = localStorage.getItem(browserMicrophoneKey) || ''; }
+      catch { selectedBrowserAudioInput = ''; }
+    }
+    return selectedBrowserAudioInput;
+  }
+
+  function chooseMicrophone() {
+    if (audioCapture || !canChooseMicrophone()) return;
+    const current = selectedMicrophone();
+    const { dialog, section, footer } = makeJmmDialog('audioInputPicker', 'Microphone');
+    const label = document.createElement('label');
+    label.textContent = 'Recording input';
+    const select = document.createElement('select');
+    select.disabled = true;
+    select.add(new Option('System default', ''));
+    label.append(select);
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    status.textContent = 'Looking for microphones…';
+    section.append(label, status);
+    jmmDialogButton(footer, 'Cancel', () => dialog.close());
+    const accept = jmmDialogButton(footer, 'Use microphone', () => {
+      if (audioCapture) return;
+      if (nativeAudioCapture) selectedNativeAudioInput = select.value;
+      else {
+        selectedBrowserAudioInput = select.value;
+        try { localStorage.setItem(browserMicrophoneKey, select.value); } catch {}
+      }
+      dialog.close();
+    });
+    accept.disabled = true;
+    const grant = nativeAudioCapture ? null : jmmDialogButton(section, 'Show microphones', async () => {
+      grant.disabled = select.disabled = accept.disabled = true;
+      status.textContent = 'Waiting for microphone access…';
+      let probe;
+      try {
+        probe = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        if (dialog.open) await listBrowserInputs(true);
+      } catch {
+        if (dialog.open) {
+          status.textContent = 'Could not get microphone access. Check your browser permissions.';
+          select.disabled = grant.disabled = false;
+          accept.disabled = !!select.selectedOptions[0]?.disabled;
+        }
+      } finally { stopMediaTracks(probe); }
+    });
+    if (grant) grant.hidden = true;
+    select.onchange = () => { accept.disabled = !!select.selectedOptions[0]?.disabled; };
+    dialog.showModal();
+
+    function showInputs(devices, message = '') {
+      if (!dialog.open) return;
+      select.replaceChildren(new Option('System default', ''));
+      const labels = new Map();
+      for (const { id, label } of devices) {
+        const count = (labels.get(label) || 0) + 1;
+        labels.set(label, count);
+        select.add(new Option(count === 1 ? label : label + ' (' + count + ')', id));
+      }
+      if (current && !devices.some(device => device.id === current)) {
+        const missing = new Option('Previously selected microphone is unavailable', current);
+        missing.disabled = true;
+        select.add(missing);
+      }
+      select.value = current;
+      select.disabled = false;
+      accept.disabled = !!select.selectedOptions[0]?.disabled;
+      status.textContent = message;
+    }
+
+    async function listBrowserInputs(accessGranted = false) {
+      try {
+        const inputs = (await navigator.mediaDevices.enumerateDevices())
+          .filter(device => device.kind === 'audioinput' && !['default', 'communications'].includes(device.deviceId));
+        const devices = inputs.filter(device => device.deviceId && device.label)
+          .map(device => ({ id: device.deviceId, label: device.label }));
+        if (!dialog.open) return;
+        const canRevealInputs = !accessGranted && (!devices.length || devices.length < inputs.length);
+        grant.hidden = !canRevealInputs;
+        grant.disabled = false;
+        const message = canRevealInputs ? 'Allow microphone access to show available inputs.' :
+          devices.length ? '' : 'No selectable microphones were found.';
+        showInputs(devices, message);
+      } catch {
+        showInputs([], 'Could not list microphones. You can still use the system default.');
+      }
+    }
+
+    if (nativeAudioCapture) {
+      const id = createJmmId();
+      const receive = receiveNativeAudioInputs = (requestId, devices) => {
+        if (requestId !== id) return;
+        clearTimeout(timeout);
+        receiveNativeAudioInputs = null;
+        const message = !devices ? 'Android could not list microphones.' :
+          devices.length ? '' : 'No selectable microphones were found.';
+        showInputs(devices || [], message);
+      };
+      const timeout = setTimeout(() => receive(id, null), 3000);
+      dialog.addEventListener('close', () => {
+        clearTimeout(timeout);
+        if (receiveNativeAudioInputs === receive) receiveNativeAudioInputs = null;
+      });
+      location.href = 'mindnote:audio-note/inputs/' + id;
+    } else listBrowserInputs();
+  }
+
   function requestNativeAudio(capture, action) {
     capture.pending = action;
     refreshAllAudioControls();
-    location.href = 'mindnote:audio-note/' + action + '/' + capture.id;
+    const input = action === 'start' && capture.input ? '/' + encodeURIComponent(capture.input) : '';
+    location.href = 'mindnote:audio-note/' + action + '/' + capture.id + input;
   }
 
   function startAudioClock(capture, resumed = false) {
@@ -27885,7 +28015,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     activeJmmId ??= createJmmId();
     const root = node.parent || node;
     const capture = audioCapture = {
-      id: createJmmId(), native: nativeAudioCapture,
+      id: createJmmId(), native: nativeAudioCapture, input: selectedMicrophone(),
       noteId: node.id, rootId: root.id, documentId: activeJmmId, frames: [], chunks: [], bytes: 0, frameBytes: 0,
       assets: [], assetBytes: 0, assetIndexes: new Map(), previews: new WeakMap(), markup: new WeakMap(),
       notes: new Map(), elapsed: 0, levels: [], levelRevision: 0
@@ -27893,7 +28023,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (capture.native) { requestNativeAudio(capture, 'start'); return; }
     refreshAllAudioControls();
     try {
-      const stream = capture.stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      const audio = capture.input ? { deviceId: { exact: capture.input } } : true;
+      const stream = capture.stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
       if (audioCapture !== capture || !activeAudioNote()) { stopMediaTracks(stream); return; }
       const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(type => MediaRecorder.isTypeSupported(type));
       const recorder = capture.recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 48000 });
@@ -27924,7 +28055,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
         NotReadableError: 'Could not open the microphone. Check microphone access and other apps using it.',
         NotSupportedError: 'This browser does not support the recording format.'
       };
-      announceNoteAction(messages[error.name] || (useNativeJmmSave
+      const unavailableInput = capture.input && ['NotFoundError', 'OverconstrainedError'].includes(error.name);
+      announceNoteAction((unavailableInput ? 'The selected microphone is unavailable. Choose another from Microphone.' : messages[error.name]) || (useNativeJmmSave
         ? 'Update MindNote to use the Android microphone recorder.'
         : 'Could not start recording: ' + (error.message || error.name)));
     } finally {
@@ -27977,7 +28109,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const tape = tapeOwner(node).audioTape || [];
     const capture = activeAudioNote() === tapeOwner(node) ? audioCapture : null;
     const editable = !node._isShadow && !isReadingNote(node);
-    const key = [editable, tape.length, capture?.recorder?.state, capture?.pending, capture?.ending, !!capture, !!audioCapture, expanded].join('/');
+    const inputPicker = canChooseMicrophone();
+    const key = [editable, tape.length, capture?.recorder?.state, capture?.pending, capture?.ending, !!capture, !!audioCapture, expanded, inputPicker].join('/');
     if (controls.dataset.audioState === key) return;
     controls.dataset.audioState = key;
     if (capture) {
@@ -28009,6 +28142,12 @@ function guardedObserver(name, callback, maxCalls = 50) {
         const record = mediaButton('Record', () => recordAudio(node));
         record.disabled = !!audioCapture;
         controls.append(record);
+        if (inputPicker) {
+          const microphone = mediaButton('Microphone', chooseMicrophone);
+          microphone.setAttribute('aria-haspopup', 'dialog');
+          microphone.disabled = !!audioCapture;
+          controls.append(microphone);
+        }
       }
       if (tape.length) controls.append(mediaButton('Play', () => openTapePlayback(node, 0, true)));
     }
