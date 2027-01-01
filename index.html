@@ -3577,6 +3577,12 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   }
   .calendar-toolbar > div { display: flex; align-items: center; gap: 4px; max-width: 100%; overflow-x: auto; }
   .calendar-toolbar button { white-space: nowrap; }
+  .calendar-toolbar .calendar-view-header { gap: 8px; justify-content: center; }
+  .calendar-view-header :is(select, input) {
+    min-width: 0; min-height: 30px; padding: 2px 5px; border: 1px solid #9aafc2; border-radius: 6px;
+    background: #fff; color: #233952; font: 600 13px system-ui, sans-serif;
+  }
+  .calendar-toolbar [hidden], .calendar-period [hidden], .calendar-period[hidden] { display: none !important; }
   .calendar-toolbar .calendar-month-picker {
     display: inline-flex; align-items: center; gap: 8px; min-height: 28px;
     padding: 2px 8px; font-size: 15px;
@@ -3594,6 +3600,40 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     min-height: 0; padding: 0;
   }
   .calendar-month-body > .body-canvas > svg.body-ink { z-index: 12; }
+  .calendar-month-body.calendar-period-open > :is(.body-content, .body-canvas) { visibility: hidden; }
+  .calendar-period {
+    position: absolute; inset: var(--calendar-toolbar-height) 0 0; overflow: auto; overscroll-behavior: contain;
+    touch-action: pan-y; z-index: 5; padding: 14px; background: #f5f8fb; color: #233952;
+    font: 14px/1.45 system-ui, sans-serif;
+  }
+  .calendar-period :is(h2,h3) { margin: 0; font-size: 1rem; }
+  .calendar-period > header { display: grid; gap: 8px; margin-bottom: 12px; }
+  .calendar-period-actions, .calendar-agenda-filter { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  .calendar-agenda-filter label { display: inline-flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .calendar-agenda-filter input[type=search] {
+    width: min(290px, 78vw); min-height: 34px; padding: 5px 8px; box-sizing: border-box;
+    border: 1px solid #9aafc2; border-radius: 6px; font: inherit;
+  }
+  .calendar-period-list { display: grid; gap: 8px; }
+  .calendar-period-list > section { min-width: 0; padding: 8px; border: 1px solid #d2e0eb; border-radius: 8px; background: #fff; }
+  .calendar-period :is(.calendar-period-actions, h3) button {
+    min-height: 30px; padding: 4px 8px; border: 1px solid #9aafc2; border-radius: 6px;
+    color: #15496b; background: #f5f8fb; font: inherit; cursor: pointer;
+  }
+  .calendar-period-entry { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: 0 8px; padding: 6px 0; border-top: 1px solid #e4ebf1; }
+  .calendar-period-entry:first-of-type { margin-top: 6px; }
+  .calendar-period-entry small { grid-column: 2; color: #4a6175; }
+  .calendar-period button.calendar-event-title {
+    border: 0; padding: 0; background: none; color: #164e7a; text-align: left;
+    font: inherit; font-weight: 600; cursor: pointer; overflow-wrap: anywhere;
+  }
+  .calendar-period [aria-current=date] button { background: #dceeff; color: #134380; }
+  .calendar-no-entries { margin: 7px 0 0; color: #53697d; }
+  @media (min-width: 880px) {
+    .calendar-period[data-view=week] .calendar-period-list { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+    .calendar-period[data-view=week] .calendar-period-entry { grid-template-columns: minmax(0, 1fr); }
+    .calendar-period[data-view=week] .calendar-period-entry small { grid-column: auto; }
+  }
   .calendar-weekdays {
     position: absolute; top: 4px; left: 8px; display: grid; gap: 6px; pointer-events: none;
     color: #374e65; font: 600 var(--calendar-date-size, 16px)/26px system-ui, sans-serif; text-align: center;
@@ -3617,7 +3657,12 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node.calendar-day > .body.open { display: flex; flex-direction: column; }
   .node.calendar-day > .body.open > .body-content { flex: 1 1 auto; min-height: 0; box-sizing: border-box; }
   .calendar-day-events { flex: none; max-height: 55%; overflow: auto; position: relative; z-index: 3; background: #f5f8fc; }
-  .calendar-day-events[hidden], .calendar-day:not(.maximized) .calendar-day-events .calendar-full-day { display: none; }
+  .calendar-day:not(.maximized, .editing, [data-annotating], [data-calendar-notes]) .calendar-day-events {
+    max-height: calc(100% - 12px);
+  }
+  .calendar-day-events[hidden],
+  .calendar-day:not(.maximized) .calendar-day-events[data-empty],
+  .calendar-day:not(.maximized) .calendar-day-events .calendar-full-day { display: none; }
   .calendar-day-events table { width: 100%; border-collapse: collapse; font: 13px/1.3 system-ui, sans-serif; text-align: left; }
   .calendar-day-events :is(th, td) { padding: 3px 5px; border-bottom: 1px solid #d2e0eb; vertical-align: top; }
   .calendar-day-events th { background: #e7eff7; color: #233952; position: sticky; top: 0; z-index: 1; }
@@ -6680,6 +6725,7 @@ const annLayer = document.getElementById('annLayer');
 let nodes = [];
 let shadowsBySource = new WeakMap();
 let calendarEventIndexes = new WeakMap();
+let scheduledTasksByDate = null;
 
 function invalidateCalendarEvents(container) {
   if (container) calendarEventIndexes.delete(container);
@@ -6710,6 +6756,7 @@ function addLiveNode(node) {
   nodes.push(node);
   registerShadow(node);
   if (node.calendar || node.calendarEvent) invalidateCalendarEvents();
+  if (node.taskSchedule) scheduledTasksByDate = null;
 }
 
 function removeLiveNodes(removed) {
@@ -6717,6 +6764,7 @@ function removeLiveNodes(removed) {
   for (const node of removed) {
     shadowsBySource.get(node._source)?.delete(node);
     calendarChanged ||= !!(node.calendar || node.calendarEvent);
+    if (node.taskSchedule) scheduledTasksByDate = null;
   }
   if (calendarChanged) invalidateCalendarEvents();
   nodes = nodes.filter(node => !removed.has(node));
@@ -6726,6 +6774,7 @@ function clearLiveNodes() {
   nodes.length = 0;
   shadowsBySource = new WeakMap();
   invalidateCalendarEvents();
+  scheduledTasksByDate = null;
 }
 let selected = null;
 let linkedNodeReveal = null;
@@ -7753,7 +7802,7 @@ function clearAllFocus() {
     }
   });
 }
-const NOTE_GESTURE_CONTROLS = 'button, a, input, select, textarea, .rollup, .dots, .chk, .fold, .resize, .note-attachment-chip, .pdf-view-tools, .image-view-tools, .content-element, .canvas-model-handle, [data-edge-key]';
+const NOTE_GESTURE_CONTROLS = 'button, a, input, select, textarea, .rollup, .dots, .chk, .fold, .resize, .note-attachment-chip, .pdf-view-tools, .image-view-tools, .content-element, .canvas-model-handle, .calendar-toolbar, .calendar-period, [data-edge-key]';
 let lastNoteTouchTap = null;
 let selectedCanvasModel = null;
 const CANVAS_MODEL_MIN_SCALE = 0.125;
@@ -10232,6 +10281,11 @@ function showNodeMenu(n, anchor) {
     open.onclick = () => { hideMenu(); n.calendar === 'index' ? openCalendar(n) : setMaximized(true, n); };
     menu.appendChild(open);
   }
+  if (!n._isShadow && !isReadingNote(n) && (n.checkEnabled || isMatrixRow(n))) {
+    const schedule = menuAction(n.taskSchedule ? 'Edit task schedule' : 'Schedule task', MENU_ICONS.calendar);
+    schedule.onclick = () => { hideMenu(); showNodeSettings(n, { schedule: true }); };
+    menu.append(schedule);
+  }
   const presentationRole = (n._source || n).presentationRole;
   if (presentationRole === 'deck' || presentationRole === 'slide') {
     const open = menuAction(presentationRole === 'deck' ? 'Present' : 'View slide', MENU_ICONS.document);
@@ -10522,7 +10576,7 @@ const BODY_BACKGROUND_PATTERNS = {
 };
 const DEFAULT_CLOUD_STYLE = { shape: 'convex', border: '#90CAF9', fill: 'rgba(144,202,249,0.15)' };
 const CLOUD_FILL_OPACITY = 0.18;
-function showNodeSettings(n) {
+function showNodeSettings(n, { schedule = false } = {}) {
   const appearance = n._source || n;
   const previous = document.getElementById('nodeSettings');
   previous?.close();
@@ -10641,6 +10695,15 @@ function showNodeSettings(n) {
           <label class="property-check"><input name="progress" type="checkbox"> Show as progress bar</label>
           <label class="property-check"><input name="summary" type="checkbox"> Summarize children</label>
           <label>Due date <input name="due" type="date"></label>
+          ${n._isShadow || isReadingNote(n) ? '' : `<fieldset name="taskSchedule">
+            <legend>Schedule</legend>
+            <label>Scheduled date <input name="scheduledDate" type="date" min="0001-01-01" max="9999-12-31"></label>
+            <label>Start time <input name="scheduledTime" type="time"></label>
+            <label>Duration in minutes <input name="scheduledDuration" type="number" min="1" max="10080" placeholder="Optional"></label>
+            <label>Calendar <select name="scheduledCalendar" aria-label="Calendar"><option value="">No calendar</option></select></label>
+            <small>Choose a Calendar by its variable, such as $project_calendar. A date with no start time shows as all day.</small>
+            <button type="button" name="clearSchedule" class="property-button">Clear schedule</button>
+          </fieldset>`}
           <label>Context <input name="context" type="text" placeholder="e.g. work, home, waiting"></label>
           <label>Tags (comma-separated) <input name="tags" type="text" placeholder="e.g. urgent, review"></label>
         </section>
@@ -10781,13 +10844,17 @@ function showNodeSettings(n) {
   attachFormulaInputAssist(dlg, formulaContext, () => n);
   fields.query.value = n.query || '';
   fields.shadowView.checked = !!n.shadowView;
-  fields.checkbox.checked = !!n.checkEnabled;
+  fields.checkbox.checked = !!n.checkEnabled || (schedule && isMatrixRow(n));
   fields.progress.checked = fields.checkbox.checked && !!n.checkProgress;
   fields.summary.checked = fields.checkbox.checked && !!n.checkSummary;
   fields.due.value = n.dueDate || '';
   fields.context.value = n.context || '';
   fields.tags.value = (n.tags || []).join(', ');
-  const enableTaskOptions = () => { fields.progress.disabled = fields.summary.disabled = !fields.checkbox.checked; };
+  if (fields.taskSchedule) fillTaskScheduleFields(fields, n.taskSchedule);
+  const enableTaskOptions = () => {
+    fields.progress.disabled = fields.summary.disabled = !fields.checkbox.checked;
+    if (fields.taskSchedule) fields.taskSchedule.disabled = !fields.checkbox.checked;
+  };
   let checkboxEdited = false;
   fields.checkbox.onchange = () => {
     checkboxEdited = true;
@@ -10822,6 +10889,15 @@ function showNodeSettings(n) {
   dlg.onclose = () => dlg.remove();
   fields.cancel.onclick = () => dlg.close();
   const applyProperties = action => {
+    let nextSchedule = n.taskSchedule;
+    if (fields.taskSchedule && !fields.taskSchedule.disabled) {
+      nextSchedule = readTaskScheduleFields(fields);
+      if (nextSchedule === null) {
+        selectTab(3);
+        fields.scheduledDate.reportValidity();
+        return;
+      }
+    }
     if (!form.reportValidity()) return;
     const choices = fields.choiceOptions.value.trim() || undefined;
     if (choices && choices !== n.choiceOptionsFormula) {
@@ -10877,6 +10953,11 @@ function showNodeSettings(n) {
     n.shadowView = fields.shadowView.checked;
     n.context = fields.context.value.trim() || null;
     n.tags = fields.tags.value.split(',').map(tag => tag.trim()).filter(Boolean);
+    if ((n.taskSchedule || nextSchedule) && (n.checkEnabled !== fields.checkbox.checked ||
+        JSON.stringify(n.taskSchedule) !== JSON.stringify(nextSchedule))) {
+      scheduledTasksByDate = null;
+      n.taskSchedule = nextSchedule;
+    }
     n.checkEnabled = fields.checkbox.checked;
     // Preserve older progress-only nodes when applying unrelated properties.
     if (n.checkEnabled || checkboxEdited) {
@@ -10909,7 +10990,8 @@ function showNodeSettings(n) {
   form.onsubmit = event => { event.preventDefault(); applyProperties(); };
   document.body.appendChild(dlg);
   dlg.showModal();
-  selectTab(0);
+  selectTab(schedule ? 3 : 0);
+  if (schedule && fields.scheduledDate) fields.scheduledDate.focus();
 }
 function showCloudMenu(n, anchor) {
   const cloud = cloudFor(n);
@@ -13805,6 +13887,7 @@ function copyDroppedBranch(root) {
   const remap = id => idMap.get(Number(id)) ?? id;
   for (const [source, copy] of copies) {
     if (copy.nodeLinkId != null) copy.nodeLinkId = remap(copy.nodeLinkId);
+    if (copy.taskSchedule?.calendarId != null) copy.taskSchedule.calendarId = remap(copy.taskSchedule.calendarId);
     for (const edge of copy.crossEdges || []) edge.to = remap(edge.to);
     for (const edge of copy.softLinks || []) edge.target = remap(edge.target);
     if (copy.referenceEdges) copy.referenceEdges = Object.fromEntries(
@@ -13820,6 +13903,8 @@ function copyDroppedBranch(root) {
     copy.updateFoldBtn();
     fadeIn(copy);
   }
+  if (originals.some(node => node.taskSchedule)) scheduledTasksByDate = null;
+  if (originals.some(node => node.calendar || node.calendarEvent)) invalidateCalendarEvents();
   return copies.get(root);
 }
 function makeDropLink(source) {
@@ -16890,6 +16975,7 @@ function setMaximized(on, target = editingNode || selected) {
     el.classList.toggle('rolled', node.rolledUp);
     el.querySelector(':scope > .body')?.classList.toggle('open', !node.rolledUp);
     const archive = isCalendarMonth(node) ? calendarArchiveFor(node) : null;
+    if (archive) calendarMonthViews.get(node)?.show('month', calendarDate(node.calendar));
     if (collapseCalendar) node.setRolled(true, { animate: false, reflow: false });
     if (archive && (!archive.el.isConnected || (archive.folded && linkedBranchChild(archive) !== node))) el.remove();
     if (previous) {
@@ -20017,6 +20103,86 @@ function calendarToday() {
   return utcCalendarDate(today.getFullYear(), today.getMonth() + 1, today.getDate());
 }
 
+function calendarDayKey(date) {
+  return date.toISOString().slice(0, 10);
+}
+
+function offsetCalendarDay(date, days) {
+  return new Date(date.getTime() + days * 86400000);
+}
+
+function sanitizeTaskSchedule(raw) {
+  if (typeof raw?.date !== 'string' || raw.date.length !== 10 || !calendarDate(raw.date)) return undefined;
+  const schedule = { date: raw.date };
+  if (typeof raw.time === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(raw.time)) {
+    schedule.time = raw.time;
+    if (Number.isInteger(raw.duration) && raw.duration >= 1 && raw.duration <= 10080) {
+      schedule.duration = raw.duration;
+    }
+  }
+  if (Number.isSafeInteger(raw.calendarId) && raw.calendarId >= 0) schedule.calendarId = raw.calendarId;
+  return schedule;
+}
+
+function fillTaskScheduleFields(fields, schedule) {
+  const { scheduledDate: date, scheduledTime: time, scheduledDuration: duration, scheduledCalendar: calendar } = fields;
+  for (const node of nodes) {
+    if (node.calendar !== 'index' || node._isShadow) continue;
+    const title = noteText(node.titleHtml).trim() || 'Calendar';
+    const root = getMapRoot(node);
+    const scope = root === node ? '' : ' (' + (noteText(root.titleHtml).trim() || 'Untitled map') + ')';
+    calendar.add(new Option((node.name ? '$' + node.name + ' · ' : '') + title + scope, node.id));
+  }
+  if (schedule?.calendarId != null && ![...calendar.options].some(option => option.value === String(schedule.calendarId))) {
+    calendar.add(new Option('Calendar unavailable', schedule.calendarId));
+  }
+  date.value = schedule?.date || '';
+  time.value = schedule?.time || '';
+  duration.value = schedule?.duration ?? '';
+  duration.disabled = !time.value;
+  calendar.value = schedule?.calendarId ?? '';
+  for (const field of [date, time, calendar]) {
+    field.addEventListener('input', () => date.setCustomValidity(''));
+  }
+  time.oninput = () => { duration.disabled = !time.value; };
+  fields.clearSchedule.onclick = () => {
+    date.value = time.value = duration.value = calendar.value = '';
+    date.setCustomValidity('');
+    duration.disabled = true;
+    date.focus();
+  };
+}
+
+function readTaskScheduleFields(fields) {
+  const { scheduledDate: date, scheduledTime: time, scheduledDuration: duration, scheduledCalendar: calendar } = fields;
+  const incomplete = !date.value && (time.value || calendar.value);
+  date.setCustomValidity(incomplete ? 'Choose a scheduled date, or clear the schedule.' : '');
+  if (incomplete) return null;
+  return sanitizeTaskSchedule({ date: date.value, time: time.value, duration: duration.valueAsNumber,
+    calendarId: calendar.value === '' ? undefined : Number(calendar.value) });
+}
+
+function scheduledCalendarTasks(date, calendar, includeUnlinked) {
+  if (!scheduledTasksByDate) {
+    scheduledTasksByDate = new Map();
+    for (const task of nodes) {
+      if (!task.checkEnabled || !task.taskSchedule || task._isShadow || entryDraftNode(task)) continue;
+      const key = task.taskSchedule.date;
+      if (!scheduledTasksByDate.has(key)) scheduledTasksByDate.set(key, []);
+      scheduledTasksByDate.get(key).push(task);
+    }
+  }
+  return (scheduledTasksByDate.get(date) || []).filter(task => {
+    const id = task.taskSchedule.calendarId;
+    return (calendar && id === calendar.id) || (includeUnlinked && id == null);
+  }).map(task => {
+    const { time, duration } = task.taskSchedule;
+    const title = (task._formulaValue ?? noteText(task.titleHtml)).trim() || 'Untitled task';
+    return { taskId: task.id, title, checked: !!task.checked,
+      time: time || 'All day', allDay: !time, start: new Date(date + 'T' + (time || '00:00')).getTime(), duration };
+  });
+}
+
 function isCalendarMonth(node) {
   return node?.bodyType === 'canvas' && /^\d{4}-\d{2}$/.test(node.calendar);
 }
@@ -20031,10 +20197,12 @@ function updateCalendarDay(day) {
   day.el.classList.toggle('calendar-day', inGrid);
   const rows = inGrid ? MindMap.calendarRows?.(day) || [] : [];
   if (inGrid) renderCalendarDayEvents(day, rows);
-  const hasContent = inGrid && (rows.length || bodyHasContent(day) || day.contentElements?.length || day.bodyInkLayers?.some(layer => layer.pages?.[0]));
+  const hasNotes = inGrid && (bodyHasContent(day) || day.contentElements?.length || day.bodyInkLayers?.some(layer => layer.pages?.[0]));
+  const hasContent = inGrid && (rows.length || hasNotes);
+  day.el.toggleAttribute('data-calendar-notes', !!hasNotes);
   day.el.toggleAttribute('data-calendar-content', !!hasContent);
   const title = day.el.querySelector(':scope > .titlebar > .title');
-  if (hasContent) title.title = 'This day contains events or notes';
+  if (hasContent) title.title = 'This day contains tasks, events, or notes';
   else if (inGrid) title.removeAttribute('title');
   if (inGrid && day.calendar === calendarToday().toISOString().slice(0, 10)) day.el.setAttribute('aria-current', 'date');
   else day.el.removeAttribute('aria-current');
@@ -20082,7 +20250,7 @@ function calendarRepeatOrdinal(first, date, rule) {
 function calendarEventIndex(container) {
   let index = calendarEventIndexes.get(container);
   if (index) return index;
-  index = { byId: new Map(), singles: new Map(), repeating: [], months: new WeakMap() };
+  index = { byId: new Map(), singles: new Map(), repeating: [], days: new Map() };
   const months = isCalendarMonth(container) ? [container] : container.children.filter(isCalendarMonth);
   for (const month of months) {
     for (const owner of month.children.filter(day => calendarMonthForDay(day) === month)) {
@@ -20106,27 +20274,31 @@ function calendarEventIndex(container) {
 
 function calendarLocalEvents(day) {
   const month = calendarMonthForDay(day);
-  if (!month) return { entries: [], byId: new Map() };
-  const index = calendarEventIndex(calendarArchiveFor(month) || month);
-  let byDay = index.months.get(month);
-  if (!byDay) {
-    byDay = new Map();
-    for (const item of month.children) {
-      if (calendarMonthForDay(item) !== month) continue;
-      const key = item.calendar;
-      const date = calendarDate(key);
-      const entries = [...(index.singles.get(key) || [])];
-      for (const series of index.repeating) {
-        const { repeat } = series.event;
-        if (key < series.owner.calendar || (repeat.until && key > repeat.until) || series.exceptions.has(key)) continue;
-        const ordinal = calendarRepeatOrdinal(series.first, date, repeat);
-        if (ordinal >= 0 && (repeat.count === null || ordinal < repeat.count)) entries.push(series);
-      }
-      byDay.set(key, entries);
+  return calendarLocalEventsFor(month && (calendarArchiveFor(month) || month), day.calendar);
+}
+
+function calendarLocalEventsFor(container, key) {
+  if (!container) return { entries: [], byId: new Map() };
+  const index = calendarEventIndex(container);
+  let entries = index.days.get(key);
+  if (!entries) {
+    const date = calendarDate(key);
+    entries = [...(index.singles.get(key) || [])];
+    for (const series of index.repeating) {
+      const { repeat } = series.event;
+      if (key < series.owner.calendar || (repeat.until && key > repeat.until) || series.exceptions.has(key)) continue;
+      const ordinal = calendarRepeatOrdinal(series.first, date, repeat);
+      if (ordinal >= 0 && (repeat.count === null || ordinal < repeat.count)) entries.push(series);
     }
-    index.months.set(month, byDay);
+    if (index.days.size >= 366) index.days.delete(index.days.keys().next().value);
+    index.days.set(key, entries);
   }
-  return { entries: byDay.get(day.calendar) || [], byId: index.byId };
+  return { entries, byId: index.byId };
+}
+
+function openScheduledTask(id) {
+  const task = nodes.find(node => node.id === id);
+  if (task) goToShadowSource(task, { temporary: true });
 }
 
 function renderCalendarDayEvents(day, rows) {
@@ -20136,11 +20308,12 @@ function renderCalendarDayEvents(day, rows) {
   if (old && old._rows === signature) return;
   const panel = document.createElement('section');
   panel.className = 'calendar-day-events';
+  panel.toggleAttribute('data-empty', !rows.length);
   panel._rows = signature;
   const table = document.createElement('table');
-  table.setAttribute('aria-label', 'Events for ' + day.calendar);
+  table.setAttribute('aria-label', 'Tasks and events for ' + day.calendar);
   const header = table.createTHead().insertRow();
-  for (const [i, label] of ['Time', 'Event', 'Duration', 'Location'].entries()) {
+  for (const [i, label] of ['Time', 'Task or event', 'Duration', 'Location'].entries()) {
     const cell = document.createElement('th');
     cell.scope = 'col';
     cell.textContent = label;
@@ -20153,7 +20326,8 @@ function renderCalendarDayEvents(day, rows) {
     row.insertCell().textContent = entry.time;
     const eventCell = row.insertCell();
     const title = calendarButton(entry.title, () => {
-      if (entry.localId && !isReadingNote(day)) showCalendarEventForm(day, entry);
+      if (entry.taskId != null) openScheduledTask(entry.taskId);
+      else if (entry.localId && !isReadingNote(day)) showCalendarEventForm(day, entry);
       else showCalendarEventDetails(entry);
     });
     title.className = 'calendar-event-title';
@@ -20165,9 +20339,9 @@ function renderCalendarDayEvents(day, rows) {
       marker.title = entry.occurrence ? 'Linked occurrence' : 'Repeating event';
       eventCell.append(marker);
     }
-    if (entry.source) {
+    if (entry.taskId != null || entry.source) {
       const source = document.createElement('small');
-      source.textContent = entry.source;
+      source.textContent = entry.taskId != null ? (entry.checked ? 'Task · Completed' : 'Task') : entry.source;
       eventCell.append(source);
     }
     const duration = row.insertCell();
@@ -20494,7 +20668,7 @@ function openCalendar(node) {
   openCalendarMonth(archive, calendarToday());
 }
 
-function openCalendarMonth(archive, date) {
+function ensureCalendarMonth(archive, date) {
   const year = date.getUTCFullYear();
   if (!nodes.includes(archive) || year < 1 || year > 9999) return;
   const key = date.toISOString().slice(0, 7);
@@ -20528,6 +20702,14 @@ function openCalendarMonth(archive, date) {
     }
     MindMap.saveLibraryEdit?.();
   }
+  return month;
+}
+
+function openCalendarMonth(archive, date) {
+  const month = ensureCalendarMonth(archive, date);
+  if (!month) return;
+  renderCalendarMonth(month);
+  calendarMonthViews.get(month)?.show('month', date);
   if (editorSaved?.node === month) {
     layoutCalendarGrid(month);
     fitCalendarMonth(month);
@@ -20581,7 +20763,7 @@ function showCalendarMonthPicker(archive, date) {
       if (!year.reportValidity()) return;
       dialog.close();
       openCalendarMonth(archive, utcCalendarDate(year.valueAsNumber, month + 1, 1));
-      editorSaved?.element.querySelector(':scope > .body > .calendar-toolbar > .calendar-month-picker')?.focus({ preventScroll: true });
+      editorSaved?.element.querySelector(':scope > .body > .calendar-toolbar .calendar-month-picker')?.focus({ preventScroll: true });
     });
     choice.setAttribute('aria-label', longMonth.format(sample));
     choice.autofocus = month === currentMonth;
@@ -20598,6 +20780,223 @@ function showCalendarMonthPicker(archive, date) {
   updateYear();
   dialog.querySelector('footer').append(makeButton('Cancel', () => dialog.close()));
   dialog.showModal();
+}
+
+const calendarMonthViews = new WeakMap();
+const calendarDateFormat = new Intl.DateTimeFormat(undefined, {
+  weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC'
+});
+const calendarViewNames = { month: 'Month', week: 'Week', day: 'Day', agenda: 'Agenda' };
+const calendarAgendaDays = 30;
+
+function calendarViewDates(mode, date) {
+  if (mode === 'month') return [date];
+  const first = mode === 'week' ? offsetCalendarDay(date, -date.getUTCDay()) : date;
+  const count = { week: 7, day: 1, agenda: calendarAgendaDays }[mode];
+  return Array.from({ length: count }, (_, index) => offsetCalendarDay(first, index))
+    .filter(day => day.getUTCFullYear() >= 1 && day.getUTCFullYear() <= 9999);
+}
+
+function calendarViewMonths(month) {
+  return calendarMonthViews.get(month)?.months() || [month.calendar];
+}
+
+function calendarDayForDate(archive, date) {
+  const key = calendarDayKey(date);
+  return ensureCalendarMonth(archive, date)?.children.find(child => child.calendar === key);
+}
+
+function filterCalendarAgenda(rows, text) {
+  const tasks = new Map(nodes.filter(node => node.taskSchedule && !node._isShadow).map(node => [node.id, node]));
+  const candidates = rows.map((entry, id) => {
+    const task = tasks.get(entry.taskId);
+    return { id, ...(task && { taskSchedule: task.taskSchedule, checkEnabled: task.checkEnabled,
+      context: task.context, tags: task.tags, checked: task.checked, name: task.name, _taskStatus: task._taskStatus }),
+      type: task ? 'task' : 'event', titleHtml: entry.title, bodyHtml: task?.bodyHtml || entry.notes || '' };
+  });
+  const matches = new Set(pureMatchQuery(candidates, text));
+  return rows.filter((_, index) => matches.has(index));
+}
+
+function renderCalendarPeriod(list, archive, mode, days, showDate) {
+  for (const { date, rows } of days) {
+    const group = document.createElement('section');
+    const heading = document.createElement('h3');
+    const label = calendarDateFormat.format(date);
+    if (mode === 'day') heading.textContent = label;
+    else heading.append(calendarButton(label, () => showDate(date)));
+    if (calendarDayKey(date) === calendarDayKey(calendarToday())) heading.setAttribute('aria-current', 'date');
+    group.append(heading);
+    if (!rows.length) {
+      const empty = document.createElement('p');
+      empty.className = 'calendar-no-entries';
+      empty.textContent = 'No scheduled items';
+      group.append(empty);
+    }
+    for (const entry of rows) {
+      const row = document.createElement('div');
+      row.className = 'calendar-period-entry';
+      const time = document.createElement('span');
+      time.textContent = entry.time;
+      const title = calendarButton(entry.title, () => {
+        if (entry.taskId != null) return openScheduledTask(entry.taskId);
+        if (entry.localId && !isReadingNote(archive)) {
+          const day = calendarDayForDate(archive, date);
+          if (day && !isReadingNote(day)) return showCalendarEventForm(day, entry);
+        }
+        showCalendarEventDetails(entry);
+      });
+      title.className = 'calendar-event-title';
+      const info = document.createElement('small');
+      const type = entry.taskId != null ? (entry.checked ? 'Task · Completed' : 'Task') : entry.source || 'Event';
+      info.textContent = [type, entry.repeat && 'Repeats', entry.duration && entry.duration + ' min', entry.location]
+        .filter(Boolean).join(' · ');
+      row.append(time, title, info);
+      group.append(row);
+    }
+    list.append(group);
+  }
+  if (!days.length) {
+    const empty = document.createElement('p');
+    empty.className = 'calendar-no-entries';
+    empty.textContent = 'No tasks or events match this date range and filter.';
+    list.append(empty);
+  }
+}
+
+function setupCalendarViews(month, archive, body, nav, label, controls) {
+  const picker = document.createElement('select');
+  picker.setAttribute('aria-label', 'Calendar view');
+  for (const [value, name] of Object.entries(calendarViewNames)) picker.add(new Option(name, value));
+  const header = document.createElement('div');
+  header.className = 'calendar-view-header';
+  const dateInput = document.createElement('input');
+  dateInput.type = 'date';
+  dateInput.min = '0001-01-01';
+  dateInput.max = '9999-12-31';
+  dateInput.setAttribute('aria-label', 'Go to date');
+  header.append(label, dateInput, picker);
+  nav.append(header, controls);
+
+  const period = document.createElement('section');
+  period.className = 'calendar-period';
+  period.innerHTML = `<header>
+    <h2></h2>
+    <div class="calendar-period-actions"></div>
+    <div class="calendar-agenda-filter">
+      <label>Filter agenda <input type="search" placeholder="e.g. type:task AND context:work"></label>
+      <label><input type="checkbox" checked> Include tasks without a calendar</label>
+    </div>
+  </header><div class="calendar-period-list"></div>`;
+  const heading = period.querySelector('h2');
+  const actions = period.querySelector('.calendar-period-actions');
+  const filters = period.querySelector('.calendar-agenda-filter');
+  const query = filters.querySelector('input[type=search]');
+  const include = filters.querySelector('input[type=checkbox]');
+  const list = period.querySelector('.calendar-period-list');
+  for (const input of [picker, dateInput, query, include]) {
+    for (const type of ['pointerdown', 'keydown', 'dblclick']) input.addEventListener(type, event => event.stopPropagation());
+  }
+  body.append(period);
+
+  let mode = 'month';
+  let date = calendarDate(month.calendar);
+  let signature;
+  const days = () => calendarViewDates(mode, date);
+  const months = () => [...new Set(days().map(day => calendarDayKey(day).slice(0, 7)))];
+  const moveDate = delta => mode === 'month' ?
+    utcCalendarDate(date.getUTCFullYear(), date.getUTCMonth() + 1 + delta, 1) :
+    offsetCalendarDay(date, delta * { week: 7, day: 1, agenda: calendarAgendaDays }[mode]);
+  const move = delta => go(moveDate(delta));
+  const prev = calendarButton('Previous', () => move(-1));
+  const today = calendarButton('Today', () => go(calendarToday()));
+  const next = calendarButton('Next', () => move(1));
+  const archiveButton = calendarButton('All months', () => showCalendarArchive(month, archive));
+  const available = value => value.getUTCFullYear() >= 1 && value.getUTCFullYear() <= 9999;
+
+  function go(target) {
+    if (!available(target)) return;
+    if (mode === 'month') openCalendarMonth(archive, target);
+    else show(mode, target);
+  }
+
+  function refresh() {
+    if (mode === 'month') return;
+    const entries = days().map(day => {
+      const rows = MindMap.calendarRowsFor(archive, calendarDayKey(day), mode === 'agenda' && include.checked);
+      return { date: day, rows };
+    });
+    if (mode === 'agenda' && query.value.trim()) {
+      const matches = new Set(filterCalendarAgenda(entries.flatMap(group => group.rows), query.value));
+      for (const group of entries) group.rows = group.rows.filter(row => matches.has(row));
+    }
+    const displayed = mode === 'agenda' ? entries.filter(group => group.rows.length) : entries;
+    const current = JSON.stringify([mode, displayed]);
+    if (current === signature) return;
+    signature = current;
+    const scrollTop = period.scrollTop;
+    list.replaceChildren();
+    renderCalendarPeriod(list, archive, mode, displayed, day => show('day', day));
+    period.scrollTop = scrollTop;
+  }
+
+  function show(view, target) {
+    if (view === 'month' && mode !== 'month' && calendarDayKey(target).slice(0, 7) !== month.calendar) {
+      openCalendarMonth(archive, target);
+      return;
+    }
+    const changed = view !== mode || target.getTime() !== date.getTime();
+    mode = view;
+    date = target;
+    nav.setAttribute('aria-label', mode === 'month' ? 'Calendar month' : 'Calendar navigation');
+    picker.value = mode;
+    dateInput.value = calendarDayKey(date);
+    label.hidden = mode !== 'month';
+    dateInput.hidden = mode === 'month';
+    period.hidden = mode === 'month';
+    filters.hidden = mode !== 'agenda';
+    period.dataset.view = mode;
+    body.classList.toggle('calendar-period-open', mode !== 'month');
+    prev.disabled = !available(moveDate(-1));
+    next.disabled = !available(moveDate(1));
+    archiveButton.hidden = mode !== 'month';
+    controls.querySelector('.calendar-ink-button').hidden = mode !== 'month';
+    if (mode === 'month') {
+      fitCalendarMonth(month);
+      return;
+    }
+    const visible = days();
+    heading.textContent = mode === 'day' ? 'Day schedule' : calendarDateFormat.formatRange(visible[0], visible.at(-1));
+    actions.replaceChildren();
+    if (mode === 'day') {
+      actions.append(calendarButton('Open day notes', () => {
+        openCalendarMonth(archive, date);
+        const day = calendarDayForDate(archive, date);
+        if (day) setMaximized(true, day);
+      }));
+      if (!isReadingNote(month) && !isReadingNote(archive)) actions.append(calendarButton('Add event', () => {
+        const day = calendarDayForDate(archive, date);
+        if (day) showCalendarEventForm(day);
+      }));
+    }
+    refresh();
+    if (changed) period.scrollTop = 0;
+    for (const key of months()) MindMap.loadCalendarSources(key);
+  }
+
+  picker.onchange = () => {
+    if (editingNode) closeTiptapEditor({ reflow: false, keepFullScreen: true });
+    if (pointerAnnotation) setPointerAnnotation(null);
+    show(picker.value, calendarMonthForDay(selected) === month ? calendarDate(selected.calendar) : date);
+  };
+  dateInput.onchange = () => {
+    const target = calendarDate(dateInput.value);
+    if (target && dateInput.checkValidity()) go(target);
+  };
+  query.oninput = include.onchange = refresh;
+  controls.prepend(prev, today, next, archiveButton);
+  calendarMonthViews.set(month, { show, refresh, months });
+  show('month', month.calendar === calendarDayKey(calendarToday()).slice(0, 7) ? calendarToday() : date);
 }
 
 function renderCalendarMonth(month) {
@@ -20617,25 +21016,18 @@ function renderCalendarMonth(month) {
       label.setAttribute('aria-label', `${title}, jump to month`);
       label.setAttribute('aria-haspopup', 'dialog');
     } else label.textContent = title;
-    if (archive) {
-      const move = delta => openCalendarMonth(archive, utcCalendarDate(date.getUTCFullYear(), date.getUTCMonth() + 1 + delta, 1));
-      const prev = calendarButton('Previous', () => move(-1));
-      const next = calendarButton('Next', () => move(1));
-      prev.disabled = month.calendar === '0001-01';
-      next.disabled = month.calendar === '9999-12';
-      controls.append(prev, calendarButton('Today', () => openCalendarMonth(archive, calendarToday())), next,
-        calendarButton('All months', () => showCalendarArchive(month, archive)));
-    }
-    controls.append(calendarButton('Month ink', () => {
+    const ink = calendarButton('Month ink', () => {
       if (isReadingNote(month)) return;
       if (editingNode && editingNode !== month) closeTiptapEditor({ reflow: false, keepFullScreen: true });
       select(month, { part: 'body' });
       if (!editorAnnotating) setPointerAnnotation({ owner: month, body: true });
       MindMap.selectDrawingTool(month.bodyTool || 'pen');
-    }));
-    controls.append(calendarButton('Calendars', () => MindMap.showCalendarSources(month)));
-    nav.append(label, controls);
+    });
+    ink.className = 'calendar-ink-button';
+    controls.append(ink, calendarButton('Calendars', () => MindMap.showCalendarSources(month)));
     body.append(nav);
+    if (archive) setupCalendarViews(month, archive, body, nav, label, controls);
+    else nav.append(label, controls);
   }
   layoutCalendarGrid(month);
   MindMap.loadCalendarSources?.(month.calendar);
@@ -24221,11 +24613,18 @@ function pureMatchQuery(nodeList, query) {
     return nodeList.filter(n => !exclude.has(n.id)).map(n => n.id);
   }
   const q = raw.toLowerCase();
+  const scheduleFilter = q === 'scheduled' ? 'any' : q.startsWith('scheduled:') ? q.slice(10) : null;
+  const today = scheduleFilter === 'today' || scheduleFilter === 'upcoming' ? calendarDayKey(calendarToday()) : null;
   return nodeList.filter(x => {
     if (x._isShadow) return false;
     const title = (x.titleHtml || x.text || '').toLowerCase();
     const body = (x.bodyHtml || '').toLowerCase();
     if (q.startsWith('tag:')) return (x.tags || []).includes(q.slice(4));
+    if (scheduleFilter != null) {
+      const date = x.checkEnabled && x.taskSchedule?.date;
+      return !!date && (scheduleFilter === 'any' || (scheduleFilter === 'today' && date === today) ||
+        (scheduleFilter === 'upcoming' && date >= today && !x.checked) || scheduleFilter === date);
+    }
     if (q.startsWith('checked')) return !!x.checked;
     if (q.startsWith('unchecked')) return !x.checked;
     if (q.startsWith('overdue')) return x._taskStatus === 'overdue';
@@ -26875,8 +27274,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
-  const SCHEMA_VERSION = 19;
-  const MINDNOTE_VERSION = '1.0.199';
+  const SCHEMA_VERSION = 20;
+  const MINDNOTE_VERSION = '1.0.200';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -26943,6 +27342,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
 
   function jmmSchemaVersion(records) {
+    if (records.some(node => node.taskSchedule)) return 20;
     if (records.some(node => node.calendarEvent || node.calendarEvents?.some(event => event.repeat))) return 19;
     if (records.some(node => node.entryForm?.version === 2)) return 18;
     if (records.some(node => node.entryForm)) return 17;
@@ -35674,6 +36074,8 @@ ${document.getElementById('tablePresets').textContent}</style>
     };
     const entryForm = sanitizeEntryForm(raw.entryForm);
     if (entryForm) node.entryForm = entryForm;
+    const taskSchedule = raw.shadowSourceId == null && sanitizeTaskSchedule(raw.taskSchedule);
+    if (taskSchedule) node.taskSchedule = taskSchedule;
     if (PILL_SHAPES.includes(raw.matrixColumnShape)) node.matrixColumnShape = raw.matrixColumnShape;
     if (raw.bodyType === 'document' && (raw.presentationRole === 'deck' || raw.presentationRole === 'slide')) {
       node.presentationRole = raw.presentationRole;
@@ -36904,6 +37306,10 @@ ${document.getElementById('tablePresets').textContent}</style>
       const month = day.el.isConnected && calendarMonthForDay(day);
       if (month && (!container || (calendarArchiveFor(month) || month) === container)) updateCalendarDay(day);
     }
+    const month = editorSaved?.node;
+    if (isCalendarMonth(month) && (!container || (calendarArchiveFor(month) || month) === container)) {
+      calendarMonthViews.get(month)?.refresh();
+    }
   }
 
   function loadCalendarSources(month, force = false) {
@@ -36974,13 +37380,13 @@ ${document.getElementById('tablePresets').textContent}</style>
       recordId: record?.id, repeat: !!event.repeat, occurrence: !!event.repeat && day !== owner.calendar };
   }
 
-  MindMap.calendarRows = day => {
-    const key = day.calendar;
+  MindMap.calendarRowsFor = (container, key, includeUnlinked = false) => {
     const month = key.slice(0, 7);
     const system = calendarMonths.get(calendarCacheKey('system', month));
     const linked = system?.links;
-    const local = calendarLocalEvents(day);
-    const entries = [];
+    const local = calendarLocalEventsFor(container, key);
+    const calendar = container?.calendar === 'archive' && container.parent?.calendar === 'index' ? container.parent : null;
+    const entries = scheduledCalendarTasks(key, calendar, includeUnlinked);
     for (const entry of local.entries) {
       const live = !entry.event.repeat && linked?.get(calendarEventKey(entry.event.id));
       if (live && localDateKey(new Date(live.start)) !== key) continue;
@@ -37004,6 +37410,10 @@ ${document.getElementById('tablePresets').textContent}</style>
       }
     }
     return entries.sort((a, b) => Number(!!b.allDay) - Number(!!a.allDay) || Number(a.start) - Number(b.start));
+  };
+  MindMap.calendarRows = day => {
+    const month = calendarMonthForDay(day);
+    return month ? MindMap.calendarRowsFor(calendarArchiveFor(month) || month, day.calendar) : [];
   };
 
   MindMap.loadCalendarSources = loadCalendarSources;
@@ -37029,7 +37439,7 @@ ${document.getElementById('tablePresets').textContent}</style>
   };
   MindMap.enableNativeCalendars = () => {
     calendarNative = true;
-    if (isCalendarMonth(editorSaved?.node)) loadCalendarSources(editorSaved.node.calendar);
+    if (isCalendarMonth(editorSaved?.node)) calendarViewMonths(editorSaved.node).forEach(key => loadCalendarSources(key));
   };
 
   MindMap.showCalendarSources = month => {
@@ -37037,7 +37447,8 @@ ${document.getElementById('tablePresets').textContent}</style>
     const host = dialog.querySelector('div');
     const status = dialog.querySelector('[role="status"]');
     const footer = dialog.querySelector('footer');
-    const sync = calendarButton('Sync now', () => run(() => loadCalendarSources(month.calendar, true)));
+    const syncView = () => Promise.all(calendarViewMonths(month).map(key => loadCalendarSources(key, true)));
+    const sync = calendarButton('Sync now', () => run(syncView));
     footer.append(sync, calendarButton('Done', () => dialog.close()));
     async function run(action) {
       if (host.inert) return;
@@ -37057,7 +37468,7 @@ ${document.getElementById('tablePresets').textContent}</style>
         const name = document.createElement('legend');
         name.textContent = label;
         const connect = calendarButton((prefs ? 'Reconnect ' : 'Connect ') + label, () => run(async () => {
-          if (await connectCalendarProvider(provider)) await loadCalendarSources(month.calendar, true);
+          if (await connectCalendarProvider(provider)) await syncView();
         }));
         group.append(name, connect);
         for (const source of prefs?.sources || []) {
@@ -37070,14 +37481,14 @@ ${document.getElementById('tablePresets').textContent}</style>
               : prefs.selected.filter(id => id !== source.id) };
             rememberCalendarPreferences();
             refreshCalendarDays();
-            await loadCalendarSources(month.calendar, true);
+            await syncView();
           });
           row.append(check, ' ' + source.label);
           group.append(row);
         }
         host.append(group);
       }
-      const keys = calendarProviders.map(provider => calendarCacheKey(provider, month.calendar));
+      const keys = calendarViewMonths(month).flatMap(key => calendarProviders.map(provider => calendarCacheKey(provider, key)));
       const last = Math.max(0, ...keys.map(key => calendarMonths.get(key)?.at || 0));
       status.textContent = keys.map(key => calendarStatus.get(key)).filter(Boolean).join(' ') ||
         (last ? 'Last synced ' + new Date(last).toLocaleString() : '');
@@ -37086,7 +37497,7 @@ ${document.getElementById('tablePresets').textContent}</style>
     dialog.showModal();
   };
   for (const event of ['online', 'focus']) window.addEventListener(event, () => {
-    if (isCalendarMonth(editorSaved?.node)) loadCalendarSources(editorSaved.node.calendar);
+    if (isCalendarMonth(editorSaved?.node)) calendarViewMonths(editorSaved.node).forEach(key => loadCalendarSources(key));
   });
 
   function driveResponseError(status, error) {
@@ -37690,7 +38101,7 @@ ${document.getElementById('tablePresets').textContent}</style>
     }
   }
 
-  const driveTaskFields = ['checkEnabled', 'checked', 'checkProgress', 'checkSummary', 'progress', 'dueDate', 'context'];
+  const driveTaskFields = ['checkEnabled', 'checked', 'checkProgress', 'checkSummary', 'progress', 'dueDate', 'context', 'taskSchedule'];
   const driveNoteFields = new Set(['parentId', 'titleHtml', 'html', 'text', 'titlePlaceholder',
     'bodyHtml', 'name', 'tags', ...driveTaskFields]);
 
@@ -37815,6 +38226,7 @@ ${document.getElementById('tablePresets').textContent}</style>
       const y = parent ? newBranchNoteY(parent, parent.y + 40) : 0;
       const node = createNode(record.titleHtml, x, y, null, record.type, record.id);
       Object.assign(node, fields);
+      if (node.taskSchedule) scheduledTasksByDate = null;
       if (progress != null) node._progress = progress;
       node.el.style.opacity = '1';
       live.set(node.id, node);
@@ -37825,6 +38237,7 @@ ${document.getElementById('tablePresets').textContent}</style>
     }
 
     for (const { node, record, keys } of changes) {
+      if (keys.includes('taskSchedule') || (node.taskSchedule && keys.includes('checkEnabled'))) scheduledTasksByDate = null;
       if (keys.includes('bodyHtml') && bodyHasContent(node) !== bodyHasContent({ ...node, bodyHtml: record.bodyHtml })) {
         bodyPresenceChanged.add(node);
       }
@@ -37907,6 +38320,7 @@ ${document.getElementById('tablePresets').textContent}</style>
     if (changes.some(({ node, keys }) => !node.parent && keys.includes('titleHtml'))) renderMapTaskbar();
     if (mounts.size || removed.length) refreshNodeSelection(selectionParent);
     else if (needsLayout) updateNodeButtons();
+    if (document.querySelector('.calendar-month-body.open')) refreshCalendarDays();
     markMapDirty();
     if ((needsLayout || visible) && typeof drawMinimap === 'function') drawMinimap();
     return visible || changedSizes.some(([node]) => nodeInViewport(node));
@@ -38540,6 +38954,7 @@ ${document.getElementById('tablePresets').textContent}</style>
     librarySaveTimer = setTimeout(MindMap.saveLibraryEdit, 450);
   }
   window.MindMap.saveLibraryEdit = () => {
+    if (document.querySelector('.calendar-month-body.open')) refreshCalendarDays();
     if (!libraryActive || activeJmmId !== libraryActive) return;
     clearTimeout(librarySaveTimer);
     queueLibraryOperation(async () => {
