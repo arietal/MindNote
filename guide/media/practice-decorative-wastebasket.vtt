@@ -1,100 +1,118 @@
 WEBVTT
 
-00:00:00.500 --> 00:00:06.350
-Build a hollow bin with four linked decorative bands.
+00:00:00.400 --> 00:00:05.320
+For the studio open house, let’s make a decorative wastebasket with four raised bands.
 
-00:00:07.000 --> 00:00:12.500
-Open Decorative wastebasket and tap the body of the 3D note.
+00:00:21.400 --> 00:00:25.370
+Open the Decorative wastebasket note and choose 3D modeling.
 
-00:00:12.600 --> 00:00:18.700
-Choose 3D modeling to open the workbench.
+00:00:28.200 --> 00:00:31.450
+Under Model tools, open Solids and coordinates.
 
-00:00:19.250 --> 00:00:27.600
-Choose Sketch options → Circle → Extrude profile. Use the XY plane.
+00:00:34.750 --> 00:00:37.500
+Start with the first band. Add a cylinder
 
-00:00:27.800 --> 00:00:34.900
-Keep X and Y at 0. Set Diameter to 160 mm.
+00:00:45.850 --> 00:00:47.450
+with radius 83,
 
-00:00:35.100 --> 00:00:40.000
-Set Depth to 180 mm.
+00:00:51.350 --> 00:00:52.260
+height 4,
 
-00:00:40.150 --> 00:00:42.800
-Choose Extrude.
+00:00:58.050 --> 00:01:00.490
+and Z position minus 60.
 
-00:00:43.000 --> 00:00:49.250
-Open Model tools → Solids and coordinates. Name it Bin body.
+00:01:03.600 --> 00:01:05.840
+Give it an amber shading color.
 
-00:00:49.400 --> 00:00:53.750
-Set Shading color to #386D75, then choose Apply changes.
+00:01:11.050 --> 00:01:12.380
+Add an inner cylinder
 
-00:00:54.400 --> 00:01:03.700
-Start another circle on the same plane. Open Extrude profile.
+00:01:18.250 --> 00:01:19.710
+with radius 79
 
-00:01:03.850 --> 00:01:09.550
-Keep X and Y at 0. Set Diameter to 150 mm.
+00:01:21.900 --> 00:01:22.970
+and height 8.
 
-00:01:09.700 --> 00:01:17.150
-Choose Cut intersecting solids. Set Anchor to solid to Bin body.
+00:01:26.700 --> 00:01:28.410
+Give it the same Z position
 
-00:01:17.300 --> 00:01:22.600
-Set Start offset to 6 mm. This leaves the floor intact.
+00:01:31.900 --> 00:01:34.330
+so it cuts all the way through the band.
 
-00:01:22.700 --> 00:01:27.200
-Use Fixed depth and set Depth to 180 mm.
+00:01:37.100 --> 00:01:39.460
+Select the band in the solids list.
 
-00:01:27.300 --> 00:01:34.500
-Choose Extrude. The red volume is the cutter. The wall is 5 mm thick.
+00:01:42.800 --> 00:01:45.370
+Choose the inner cylinder as the second solid,
 
-00:01:35.300 --> 00:01:44.400
-Start a third centered circle. Open Extrude profile.
+00:01:48.000 --> 00:01:49.680
+then tap Subtract.
 
-00:01:44.600 --> 00:01:50.700
-Set Diameter to 166 mm. The band will stand proud of the body.
+00:01:53.450 --> 00:01:58.920
+Look through the middle. We have one open ring, and its cutter remains editable.
 
-00:01:50.900 --> 00:01:55.600
-Choose Thin wall for the extrusion operation.
+00:02:05.950 --> 00:02:09.280
+With the band selected, open Linear replication.
 
-00:01:55.750 --> 00:02:00.250
-Set Start offset to 26 mm.
+00:02:10.650 --> 00:02:12.000
+Use World axes.
 
-00:02:00.400 --> 00:02:04.700
-Set Depth to 4 mm.
+00:02:13.650 --> 00:02:16.070
+Set the X and Y counts to 1,
 
-00:02:04.850 --> 00:02:09.550
-Set Wall thickness to 4 mm.
+00:02:17.850 --> 00:02:19.420
+the Z count to 4,
 
-00:02:09.699 --> 00:02:16.250
-Extrude the band. Open Model tools → Solids and coordinates.
+00:02:22.250 --> 00:02:24.750
+and Z spacing to 48.
 
-00:02:16.350 --> 00:02:24.650
-Name it Amber band. Set Shading color to #BF8644 and apply.
+00:02:27.650 --> 00:02:31.920
+Choose Create pattern to stack four copies of the same ring.
 
-00:02:25.300 --> 00:02:31.600
-Keep Amber band selected. Open Linear replication and use World axes.
+00:02:35.600 --> 00:02:37.920
+Now build the bin inside the bands.
 
-00:02:31.800 --> 00:02:35.950
-Set X count and Y count to 1.
+00:02:46.750 --> 00:02:48.690
+Add a cylinder with radius 80
 
-00:02:36.100 --> 00:02:40.900
-Set Z count to 4. This count includes the first band.
+00:02:52.900 --> 00:02:54.550
+and height 180,
 
-00:02:41.100 --> 00:02:46.600
-Set Z spacing to 48 mm.
+00:02:57.750 --> 00:02:58.960
+centered at zero.
 
-00:02:46.750 --> 00:02:51.700
-Choose Create pattern. All four bands use the same source.
+00:03:01.800 --> 00:03:02.990
+Make it teal.
 
-00:02:52.400 --> 00:02:59.100
-Choose Model tools → Fit to frame the whole bin.
+00:03:09.250 --> 00:03:10.610
+Add another cylinder
 
-00:02:59.300 --> 00:03:04.500
-Drag to orbit and look down through the opening.
+00:03:17.020 --> 00:03:18.490
+with radius 75
 
-00:03:04.800 --> 00:03:09.600
-Turn to the side and count the four bands.
+00:03:22.450 --> 00:03:23.590
+and the same height.
 
-00:03:09.800 --> 00:03:15.100
-Choose Done. The note preview shows the final geometry.
+00:03:27.530 --> 00:03:29.700
+Set its Z position to 6.
 
-00:03:15.300 --> 00:03:20.650
-Check the open top, the solid 6 mm floor, and the 5 mm wall.
+00:03:33.600 --> 00:03:35.060
+Select the bin body
+
+00:03:38.500 --> 00:03:40.450
+and subtract the inner cylinder.
+
+00:03:41.120 --> 00:03:46.260
+The raised cutter leaves a 6-millimeter floor and a 5-millimeter wall.
+
+00:03:50.100 --> 00:03:52.620
+Choose Fit and orbit the model.
+
+00:03:54.600 --> 00:03:57.590
+Look down through the open top to check the floor,
+
+00:04:00.850 --> 00:04:03.970
+and turn it sideways to count the four bands.
+
+00:04:07.300 --> 00:04:11.400
+Choose Done to keep the editable model in your notebook.
