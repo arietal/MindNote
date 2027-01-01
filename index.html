@@ -9525,6 +9525,8 @@ document.addEventListener('pointermove', event => {
   const { point } = creationHold;
   if (Math.hypot(event.clientX - point.x, event.clientY - point.y) >= creationHold.threshold) clearCreationHold();
 }, true);
+document.addEventListener('wheel', clearCreationHold, { capture: true, passive: true });
+document.addEventListener('scroll', clearCreationHold, { capture: true, passive: true });
 for (const name of ['pointerup', 'pointercancel']) {
   document.addEventListener(name, event => {
     if (creationHold?.pointer === event.pointerId) clearCreationHold();
@@ -26144,7 +26146,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 16;
-  const MINDNOTE_VERSION = '1.0.186';
+  const MINDNOTE_VERSION = '1.0.187';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
