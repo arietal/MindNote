@@ -3568,6 +3568,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     background: #f5f8fb; color: #15496b; font: 600 13px system-ui, sans-serif; cursor: pointer;
   }
   .calendar-toolbar button:disabled { opacity: .45; cursor: default; }
+  .calendar-toolbar button[data-calendar-attention] { border-color: #ab7437; background: #fff5e6; color: #71460d; }
   .calendar-month-body { --calendar-toolbar-height: 76px; background: #eef4fa; }
   .calendar-toolbar {
     position: absolute; inset: 0 0 auto; z-index: 6; height: var(--calendar-toolbar-height);
@@ -3674,6 +3675,9 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .calendar-dialog::backdrop { background: #182a3d66; }
   .calendar-dialog h2 { margin: 0 0 10px; font-size: 19px; }
   .calendar-dialog fieldset { display: grid; gap: 7px; margin: 10px 0; border: 1px solid #b8c6d4; }
+  .calendar-source-choice { display: grid; gap: 3px; padding: 4px 0; }
+  .calendar-source-choice label { overflow-wrap: anywhere; }
+  .calendar-source-choice label + label { margin-inline-start: 16px; font-size: 13px; }
   .calendar-dialog form > label { display: grid; gap: 3px; margin: 8px 0; font-weight: 600; }
   .calendar-dialog :is(input:not([type="checkbox"]),select,textarea) { width: 100%; min-height: 36px; box-sizing: border-box; border: 1px solid #b8c6d4; border-radius: 5px; padding: 5px 7px; font: inherit; }
   .calendar-dialog footer { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; }
@@ -3685,6 +3689,14 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .calendar-jump-year { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
   .calendar-jump-year > label { display: flex; align-items: center; gap: 6px; }
   .calendar-dialog .calendar-jump-year input { width: 6em; text-align: center; }
+  .calendar-reminders {
+    position: fixed; z-index: 1100; inset: auto 12px max(54px, env(safe-area-inset-bottom)) auto;
+    width: min(340px, calc(100vw - 24px)); max-height: 45dvh; overflow: auto; box-sizing: border-box;
+    padding: 12px; border: 1px solid #94aac1; border-radius: 8px; background: #fff; color: #233952;
+    box-shadow: 0 4px 18px #182a3d33; font: 14px/1.4 system-ui, sans-serif;
+  }
+  .calendar-reminders p { margin: 0 0 8px; overflow-wrap: anywhere; }
+  .calendar-reminders button { float: right; }
   .calendar-jump-year > button:disabled { opacity: .45; cursor: default; }
   .calendar-jump-months { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .calendar-jump-months > .property-button { min-height: 42px; }
@@ -6725,11 +6737,15 @@ const annLayer = document.getElementById('annLayer');
 let nodes = [];
 let shadowsBySource = new WeakMap();
 let calendarEventIndexes = new WeakMap();
+let linkedCalendarViews = new WeakMap();
 let scheduledTasksByDate = null;
 
 function invalidateCalendarEvents(container) {
   if (container) calendarEventIndexes.delete(container);
-  else calendarEventIndexes = new WeakMap();
+  else {
+    calendarEventIndexes = new WeakMap();
+    linkedCalendarViews = new WeakMap();
+  }
 }
 
 function nodeShadows(source) {
@@ -6771,6 +6787,7 @@ function removeLiveNodes(removed) {
 }
 
 function clearLiveNodes() {
+  document.querySelector('.calendar-reminders')?.remove();
   nodes.length = 0;
   shadowsBySource = new WeakMap();
   invalidateCalendarEvents();
@@ -6787,7 +6804,7 @@ const JMM_LAYOUT_PREFIX = 'mindnote-layout-v1:';
 const jmmLayoutCache = new Map();
 const JMM_LAYOUT_KEYS = ['x', 'y', 'side', 'folded', 'rolledUp', 'boardW', 'boardH', 'bodyW',
   'bodyH', 'pillW', 'layoutMode', 'currentPage', '_manualSize', 'innerPanX', 'innerPanY', 'innerZoom', 'pdfPreview', 'imageScroll',
-  'noteScroll', 'bodyMode', 'bodyTool', 'modelNodeView', 'modelPreviewLocked', 'modelNodeCanvasOffset', 'minimized'];
+  'noteScroll', 'bodyMode', 'bodyTool', 'modelNodeView', 'modelPreviewLocked', 'modelNodeCanvasOffset', 'minimized', 'calendarView'];
 const NOTE_DRAWING_TOOLS = ['pen', 'highlighter', 'eraser', 'select', 'lasso', 'brush-select', 'fill',
   'rect', 'circle', 'ellipse', 'triangle', 'diamond', 'line', 'arrow'];
 let multi = new Set();
@@ -7741,7 +7758,8 @@ function updateNodeButtons() {
   plus.title = addingEvent ? 'Add event' : category ? 'Add card' : 'Add child';
   plus.setAttribute('aria-label', plus.title);
   star.title = category ? 'Add category' : 'Add sibling';
-  if (n?._entryDraft || selectingNodes || multi.size !== 1 || !hasNodeBox(n)) {
+  if (n?._entryDraft || selectingNodes || multi.size !== 1 ||
+      editorSaved?.node.el.querySelector(':scope > .calendar-period-open') || !hasNodeBox(n)) {
     plus.style.display = 'none';
     star.style.display = 'none';
     return;
@@ -7981,6 +7999,8 @@ function select(n, { cloud = null, part = null } = {}) {
     setFocus(prev, false);
   }
   selected = n;
+  const calendarMonth = calendarMonthForDay(n);
+  if (calendarMonth && editorSaved?.node === calendarMonth) calendarMonthViews.get(calendarMonth)?.selectDay(n.calendar);
   updateMapTaskbarSelection();
   if (n) {
     n.el.dataset.focusPart = part || n.el.dataset.focusPart || (isTitleHidden(n) && !n.rolledUp ? 'body' : 'title');
@@ -10701,6 +10721,8 @@ function showNodeSettings(n, { schedule = false } = {}) {
             <label>Start time <input name="scheduledTime" type="time"></label>
             <label>Duration in minutes <input name="scheduledDuration" type="number" min="1" max="10080" placeholder="Optional"></label>
             <label>Calendar <select name="scheduledCalendar" aria-label="Calendar"><option value="">No calendar</option></select></label>
+            <label>Reminder <select name="scheduledReminder" aria-label="Reminder">${calendarReminderOptions()}</select></label>
+            <small>Reminders appear in MindNote while this map is open.</small>
             <small>Choose a Calendar by its variable, such as $project_calendar. A date with no start time shows as all day.</small>
             <button type="button" name="clearSchedule" class="property-button">Clear schedule</button>
           </fieldset>`}
@@ -13888,6 +13910,7 @@ function copyDroppedBranch(root) {
   for (const [source, copy] of copies) {
     if (copy.nodeLinkId != null) copy.nodeLinkId = remap(copy.nodeLinkId);
     if (copy.taskSchedule?.calendarId != null) copy.taskSchedule.calendarId = remap(copy.taskSchedule.calendarId);
+    if (copy.calendarSources) copy.calendarSources = copy.calendarSources.map(link => ({ ...link, id: remap(link.id) }));
     for (const edge of copy.crossEdges || []) edge.to = remap(edge.to);
     for (const edge of copy.softLinks || []) edge.target = remap(edge.target);
     if (copy.referenceEdges) copy.referenceEdges = Object.fromEntries(
@@ -16975,7 +16998,7 @@ function setMaximized(on, target = editingNode || selected) {
     el.classList.toggle('rolled', node.rolledUp);
     el.querySelector(':scope > .body')?.classList.toggle('open', !node.rolledUp);
     const archive = isCalendarMonth(node) ? calendarArchiveFor(node) : null;
-    if (archive) calendarMonthViews.get(node)?.show('month', calendarDate(node.calendar));
+    if (archive) calendarMonthViews.get(node)?.show('month', calendarDate(node.calendar), { remember: false });
     if (collapseCalendar) node.setRolled(true, { animate: false, reflow: false });
     if (archive && (!archive.el.isConnected || (archive.folded && linkedBranchChild(archive) !== node))) el.remove();
     if (previous) {
@@ -20111,6 +20134,28 @@ function offsetCalendarDay(date, days) {
   return new Date(date.getTime() + days * 86400000);
 }
 
+function calendarReminderOptions() {
+  return '<option value="">None</option><option value="0">At start time</option>' +
+    [5, 10, 15, 30].map(minutes => `<option value="${minutes}">${minutes} minutes before</option>`).join('') +
+    '<option value="60">1 hour before</option><option value="1440">1 day before</option>';
+}
+
+function sanitizeCalendarReminder(value) {
+  return Number.isInteger(value) && value >= 0 && value <= 10080 ? value : null;
+}
+
+function calendarReminderValue(field) {
+  return field.value === '' ? null : sanitizeCalendarReminder(Number(field.value));
+}
+
+function fillCalendarReminder(field, minutes) {
+  if (minutes == null) return;
+  if (![...field.options].some(option => option.value === String(minutes))) {
+    field.add(new Option(minutes + ' minutes before', String(minutes)));
+  }
+  field.value = String(minutes);
+}
+
 function sanitizeTaskSchedule(raw) {
   if (typeof raw?.date !== 'string' || raw.date.length !== 10 || !calendarDate(raw.date)) return undefined;
   const schedule = { date: raw.date };
@@ -20119,13 +20164,16 @@ function sanitizeTaskSchedule(raw) {
     if (Number.isInteger(raw.duration) && raw.duration >= 1 && raw.duration <= 10080) {
       schedule.duration = raw.duration;
     }
+    const reminder = sanitizeCalendarReminder(raw.reminder);
+    if (reminder !== null) schedule.reminder = reminder;
   }
   if (Number.isSafeInteger(raw.calendarId) && raw.calendarId >= 0) schedule.calendarId = raw.calendarId;
   return schedule;
 }
 
 function fillTaskScheduleFields(fields, schedule) {
-  const { scheduledDate: date, scheduledTime: time, scheduledDuration: duration, scheduledCalendar: calendar } = fields;
+  const { scheduledDate: date, scheduledTime: time, scheduledDuration: duration, scheduledCalendar: calendar,
+    scheduledReminder: reminder } = fields;
   for (const node of nodes) {
     if (node.calendar !== 'index' || node._isShadow) continue;
     const title = noteText(node.titleHtml).trim() || 'Calendar';
@@ -20139,16 +20187,18 @@ function fillTaskScheduleFields(fields, schedule) {
   date.value = schedule?.date || '';
   time.value = schedule?.time || '';
   duration.value = schedule?.duration ?? '';
-  duration.disabled = !time.value;
+  fillCalendarReminder(reminder, schedule?.reminder);
+  const updateTimedFields = () => { duration.disabled = reminder.disabled = !time.value; };
+  updateTimedFields();
   calendar.value = schedule?.calendarId ?? '';
   for (const field of [date, time, calendar]) {
     field.addEventListener('input', () => date.setCustomValidity(''));
   }
-  time.oninput = () => { duration.disabled = !time.value; };
+  time.oninput = updateTimedFields;
   fields.clearSchedule.onclick = () => {
-    date.value = time.value = duration.value = calendar.value = '';
+    date.value = time.value = duration.value = calendar.value = reminder.value = '';
     date.setCustomValidity('');
-    duration.disabled = true;
+    updateTimedFields();
     date.focus();
   };
 }
@@ -20159,10 +20209,11 @@ function readTaskScheduleFields(fields) {
   date.setCustomValidity(incomplete ? 'Choose a scheduled date, or clear the schedule.' : '');
   if (incomplete) return null;
   return sanitizeTaskSchedule({ date: date.value, time: time.value, duration: duration.valueAsNumber,
-    calendarId: calendar.value === '' ? undefined : Number(calendar.value) });
+    calendarId: calendar.value === '' ? undefined : Number(calendar.value),
+    reminder: calendarReminderValue(fields.scheduledReminder) });
 }
 
-function scheduledCalendarTasks(date, calendar, includeUnlinked) {
+function scheduledTasksOn(date) {
   if (!scheduledTasksByDate) {
     scheduledTasksByDate = new Map();
     for (const task of nodes) {
@@ -20172,13 +20223,17 @@ function scheduledCalendarTasks(date, calendar, includeUnlinked) {
       scheduledTasksByDate.get(key).push(task);
     }
   }
-  return (scheduledTasksByDate.get(date) || []).filter(task => {
+  return scheduledTasksByDate.get(date) || [];
+}
+
+function scheduledCalendarTasks(date, calendars, includeUnlinked) {
+  return scheduledTasksOn(date).filter(task => {
     const id = task.taskSchedule.calendarId;
-    return (calendar && id === calendar.id) || (includeUnlinked && id == null);
+    return calendars.has(id) || (includeUnlinked && id == null);
   }).map(task => {
     const { time, duration } = task.taskSchedule;
     const title = (task._formulaValue ?? noteText(task.titleHtml)).trim() || 'Untitled task';
-    return { taskId: task.id, title, checked: !!task.checked,
+    return { taskId: task.id, mindNoteCalendarId: task.taskSchedule.calendarId, title, checked: !!task.checked,
       time: time || 'All day', allDay: !time, start: new Date(date + 'T' + (time || '00:00')).getTime(), duration };
   });
 }
@@ -20190,6 +20245,58 @@ function isCalendarMonth(node) {
 function calendarMonthForDay(node) {
   const month = node?.parent;
   return node?.calendar?.length === 10 && isCalendarMonth(month) && node.calendar.startsWith(month.calendar + '-') ? month : null;
+}
+
+function sanitizeCalendarSources(value, calendarId) {
+  if (!Array.isArray(value)) return [];
+  const sources = new Map();
+  for (const item of value) {
+    const id = item?.id;
+    if (Number.isSafeInteger(id) && id >= 0 && id !== calendarId && !sources.has(id)) {
+      sources.set(id, item.agenda === true ? { id, agenda: true } : { id });
+    }
+  }
+  return [...sources.values()];
+}
+
+function calendarSourceTitle(calendar) {
+  return noteText(calendar?.titleHtml || '').trim() || 'Calendar';
+}
+
+function calendarsInView(calendar, agenda = false) {
+  if (calendar?.calendar !== 'index') return new Map();
+  let views = linkedCalendarViews.get(calendar);
+  if (!views) linkedCalendarViews.set(calendar, views = new Map());
+  if (views.has(agenda)) return views.get(agenda);
+  const result = new Map([[calendar.id, calendar]]);
+  if (calendar.calendarSources?.length) {
+    const available = new Map(nodes.filter(node => node.calendar === 'index' && !node._isShadow)
+      .map(node => [node.id, node]));
+    for (const source of result.values()) {
+      for (const link of source.calendarSources || []) {
+        if ((!agenda || link.agenda) && available.has(link.id) && !result.has(link.id)) {
+          result.set(link.id, available.get(link.id));
+        }
+      }
+    }
+  }
+  views.set(agenda, result);
+  return result;
+}
+
+function changeCalendarSources(calendar, source, selected, agenda) {
+  const before = calendar.calendarSources || [];
+  const after = before.filter(link => link.id !== source.id);
+  if (selected) after.push(agenda ? { id: source.id, agenda: true } : { id: source.id });
+  const apply = links => {
+    if (!nodes.includes(calendar)) return;
+    calendar.calendarSources = links;
+    invalidateCalendarEvents();
+    MindMap.refreshCalendarDays();
+    MindMap.saveLibraryEdit?.();
+  };
+  apply(after);
+  pushHistory({ undo: () => apply(before), redo: () => apply(after) });
 }
 
 function updateCalendarDay(day) {
@@ -20216,7 +20323,8 @@ function sanitizeCalendarEvent(raw) {
   const event = { id: raw.id, title: raw.title.trim().slice(0, 200), time: raw.time, duration: raw.duration,
     location: typeof raw.location === 'string' ? raw.location.trim().slice(0, 250) : '',
     notes: typeof raw.notes === 'string' ? raw.notes.slice(0, 4000) : '',
-    reminder: Number.isInteger(raw.reminder) && raw.reminder >= 0 && raw.reminder <= 10080 ? raw.reminder : null };
+    reminder: sanitizeCalendarReminder(raw.reminder) };
+  if (event.reminder !== null && raw.remindInApp === true) event.remindInApp = true;
   const repeat = sanitizeCalendarRepeat(raw.repeat);
   if (repeat) event.repeat = repeat;
   return event;
@@ -20250,13 +20358,14 @@ function calendarRepeatOrdinal(first, date, rule) {
 function calendarEventIndex(container) {
   let index = calendarEventIndexes.get(container);
   if (index) return index;
-  index = { byId: new Map(), singles: new Map(), repeating: [], days: new Map() };
+  index = { byId: new Map(), singles: new Map(), repeating: [], days: new Map(), hasAppReminders: false };
   const months = isCalendarMonth(container) ? [container] : container.children.filter(isCalendarMonth);
   for (const month of months) {
     for (const owner of month.children.filter(day => calendarMonthForDay(day) === month)) {
       const add = (event, record = null) => {
         const entry = { owner, event, record };
         index.byId.set(event.id, entry);
+        if (event.remindInApp) index.hasAppReminders = true;
         if (event.repeat) {
           index.repeating.push({ ...entry, first: calendarDate(owner.calendar), exceptions: new Set(event.repeat.exceptions) });
         } else {
@@ -20301,6 +20410,88 @@ function openScheduledTask(id) {
   if (task) goToShadowSource(task, { temporary: true });
 }
 
+const calendarReminderInterval = 15_000;
+const calendarReminderGrace = 5 * 60_000;
+let firedCalendarReminders = new Map();
+let calendarReminderDocument;
+
+function checkCalendarReminders() {
+  if (!initComplete || !nodes.length) return;
+  const now = Date.now();
+  const documentKey = activeJmmId || nodes[0];
+  const storageKey = activeJmmId ? 'mindnote-calendar-reminders:' + activeJmmId : null;
+  if (calendarReminderDocument !== documentKey) {
+    calendarReminderDocument = documentKey;
+    try { firedCalendarReminders = new Map(storageKey && JSON.parse(sessionStorage.getItem(storageKey)) || []); }
+    catch { firedCalendarReminders = new Map(); }
+  }
+  for (const [id, at] of firedCalendarReminders) if (at < now - calendarReminderGrace) firedCalendarReminders.delete(id);
+  const due = [];
+  const add = (id, day, time, lead, title, kind) => {
+    if (lead == null || !time) return;
+    const at = new Date(day + 'T' + time).getTime() - lead * 60_000;
+    const key = id + '/' + at;
+    if (!(at <= now && at > now - calendarReminderGrace) || firedCalendarReminders.has(key)) return;
+    firedCalendarReminders.set(key, at);
+    due.push(kind + ' reminder: ' + title);
+  };
+  const today = calendarToday();
+  const dates = Array.from({ length: 9 }, (_, offset) => offsetCalendarDay(today, offset - 1))
+    .filter(day => day.getUTCFullYear() >= 1 && day.getUTCFullYear() <= 9999).map(calendarDayKey);
+  for (const day of dates) {
+    for (const task of scheduledTasksOn(day)) {
+      if (!task.checked) add('task/' + task.id, day, task.taskSchedule.time, task.taskSchedule.reminder,
+        (task._formulaValue ?? noteText(task.titleHtml)).trim() || 'Untitled task', 'Task');
+    }
+  }
+  for (const container of nodes) {
+    if (container.calendar !== 'archive' && (!isCalendarMonth(container) || calendarArchiveFor(container))) continue;
+    if (!calendarEventIndex(container).hasAppReminders) continue;
+    for (const day of dates) {
+      for (const { event } of calendarLocalEventsFor(container, day).entries) {
+        if (event.remindInApp) add('event/' + event.id, day, event.time, event.reminder, event.title, 'Event');
+      }
+    }
+  }
+  if (!due.length) return;
+  try { if (storageKey) sessionStorage.setItem(storageKey, JSON.stringify([...firedCalendarReminders])); }
+  catch { /* Keep reminders deduplicated for the open tab. */ }
+  const panel = document.querySelector('.calendar-reminders') || document.createElement('section');
+  if (!panel.isConnected) {
+    panel.className = 'calendar-reminders';
+    panel.setAttribute('aria-label', 'Scheduled reminders');
+    const messages = document.createElement('div');
+    messages.setAttribute('role', 'status');
+    panel.append(calendarButton('Dismiss', () => panel.remove()), messages);
+    document.body.append(panel);
+  }
+  const messages = panel.querySelector('[role="status"]');
+  for (const message of due) {
+    const paragraph = document.createElement('p');
+    paragraph.textContent = message;
+    messages.append(paragraph);
+  }
+  while (messages.children.length > 10) messages.firstElementChild.remove();
+}
+
+setInterval(checkCalendarReminders, calendarReminderInterval);
+window.addEventListener('focus', checkCalendarReminders);
+
+function openCalendarEntry(container, date, entry, currentDay) {
+  if (entry.taskId != null) return openScheduledTask(entry.taskId);
+  if (entry.localId) {
+    const current = container?.calendar === 'archive' ? container.parent : null;
+    const source = entry.mindNoteCalendarId != null && entry.mindNoteCalendarId !== current?.id
+      ? calendarsInView(current).get(entry.mindNoteCalendarId) : current;
+    const archive = source && source !== current ? source.children.find(child => child.calendar === 'archive') : container;
+    if (!isReadingNote(archive) && !isReadingNote(source)) {
+      const day = source === current && currentDay ? currentDay : archive?.calendar === 'archive' ? calendarDayForDate(archive, date) : null;
+      if (day && !isReadingNote(day)) return showCalendarEventForm(day, entry);
+    }
+  }
+  showCalendarEventDetails(entry);
+}
+
 function renderCalendarDayEvents(day, rows) {
   const body = day.el.querySelector(':scope > .body');
   const old = body.querySelector(':scope > .calendar-day-events');
@@ -20325,11 +20516,8 @@ function renderCalendarDayEvents(day, rows) {
     const row = tbody.insertRow();
     row.insertCell().textContent = entry.time;
     const eventCell = row.insertCell();
-    const title = calendarButton(entry.title, () => {
-      if (entry.taskId != null) openScheduledTask(entry.taskId);
-      else if (entry.localId && !isReadingNote(day)) showCalendarEventForm(day, entry);
-      else showCalendarEventDetails(entry);
-    });
+    const title = calendarButton(entry.title, () => openCalendarEntry(calendarArchiveFor(day.parent) || day.parent,
+      calendarDate(day.calendar), entry, day));
     title.className = 'calendar-event-title';
     eventCell.append(title);
     if (entry.repeat) {
@@ -20339,9 +20527,10 @@ function renderCalendarDayEvents(day, rows) {
       marker.title = entry.occurrence ? 'Linked occurrence' : 'Repeating event';
       eventCell.append(marker);
     }
-    if (entry.taskId != null || entry.source) {
+    if (entry.taskId != null || entry.source || entry.calendarTitle) {
       const source = document.createElement('small');
-      source.textContent = entry.taskId != null ? (entry.checked ? 'Task · Completed' : 'Task') : entry.source;
+      const kind = entry.taskId != null ? (entry.checked ? 'Task · Completed' : 'Task') : entry.source;
+      source.textContent = [kind, entry.calendarTitle].filter(Boolean).join(' · ');
       eventCell.append(source);
     }
     const duration = row.insertCell();
@@ -20503,10 +20692,8 @@ function showCalendarEventForm(day, entry = null) {
       <p data-repeat-native hidden>Series repeat in MindNote. Android calendar reminders can be set on standalone events.</p>
     </fieldset>
     <label data-system hidden>Calendar for reminders <select name="destination"></select></label>
-    <label data-reminder hidden>Reminder <select name="reminder"><option value="">None</option>
-      <option value="0">At start time</option><option value="5">5 minutes before</option><option value="10">10 minutes before</option>
-      <option value="15">15 minutes before</option><option value="30">30 minutes before</option>
-      <option value="60">1 hour before</option><option value="1440">1 day before</option></select></label>
+    <label>Reminder <select name="reminder" aria-label="Reminder">${calendarReminderOptions()}</select></label>
+    <small data-reminder-help></small>
     <p role="status"></p><footer><button type="button" name="deleteEvent" class="property-button" hidden>Delete event</button>
     <button type="button" name="cancel" class="property-button">Cancel</button>
     <button type="submit" class="property-button property-primary">Save event</button></footer>
@@ -20529,12 +20716,7 @@ function showCalendarEventForm(day, entry = null) {
     fields.repeatEnd.value = prior.repeat?.until ? 'date' : prior.repeat?.count != null ? 'count' : '';
     fields.repeatUntil.value = prior.repeat?.until || '';
     fields.repeatCount.value = prior.repeat?.count ?? 10;
-    if (entry.reminder != null) {
-      if (![...fields.reminder.options].some(option => Number(option.value) === entry.reminder && option.value !== '')) {
-        fields.reminder.add(new Option(entry.reminder + ' minutes before', String(entry.reminder)));
-      }
-      fields.reminder.value = String(entry.reminder);
-    }
+    fillCalendarReminder(fields.reminder, prior.reminder);
   }
   const destinations = MindMap.calendarWritableSources?.() || [];
   const linked = prior && MindMap.calendarSystemLink?.(prior.id);
@@ -20544,7 +20726,9 @@ function showCalendarEventForm(day, entry = null) {
   if (linked) fields.destination.value = linked;
   form.querySelector('[data-system]').hidden = !destinations.length && !linked;
   function updateReminder() {
-    form.querySelector('[data-reminder]').hidden = fields.destination.disabled || !fields.destination.value;
+    form.querySelector('[data-reminder-help]').textContent = !fields.destination.disabled && fields.destination.value
+      ? 'The Android calendar delivers this reminder.'
+      : 'MindNote shows this reminder while this map is open.';
   }
   function updateRepeat() {
     const unit = fields.repeatUnit.value;
@@ -20609,7 +20793,7 @@ function showCalendarEventForm(day, entry = null) {
     if (fields.repeatUnit.value && !repeat) { status.textContent = 'Choose a valid repeat interval and ending.'; return; }
     const next = sanitizeCalendarEvent({ id: prior?.id || MindMap.newCalendarEventId(), title: fields.eventTitle.value,
       time: fields.eventTime.value, duration: fields.duration.valueAsNumber, location: fields.eventLocation.value,
-      notes: fields.notes.value, repeat, reminder: destination && fields.reminder.value !== '' ? Number(fields.reminder.value) : null });
+      notes: fields.notes.value, repeat, reminder: calendarReminderValue(fields.reminder), remindInApp: !destination });
     if (!next) return;
     if (linked && !destination && !confirm('Remove this event and its reminder from the linked Android calendar?')) return;
     const save = separate => run(async () => {
@@ -20656,6 +20840,39 @@ function calendarButton(label, action) {
   return button;
 }
 
+function createCalendarSourceGroup(label) {
+  const group = document.createElement('fieldset');
+  const legend = document.createElement('legend');
+  legend.textContent = label;
+  group.append(legend);
+  return group;
+}
+
+function calendarSourceChoice(label, selected, inAgenda, change, readOnly = false) {
+  const row = document.createElement('div');
+  row.className = 'calendar-source-choice';
+  const addCheck = (text, checked) => {
+    const item = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = checked;
+    item.append(input, ' ' + text);
+    row.append(item);
+    return input;
+  };
+  const display = addCheck(label, selected);
+  const agenda = addCheck('Include in Agenda view', selected && inAgenda);
+  agenda.setAttribute('aria-label', 'Include ' + label + ' in Agenda view');
+  display.disabled = readOnly;
+  agenda.disabled = readOnly || !selected;
+  display.onchange = agenda.onchange = () => {
+    if (!display.checked) agenda.checked = false;
+    agenda.disabled = !display.checked;
+    change(display.checked, agenda.checked);
+  };
+  return row;
+}
+
 function renderCalendarLauncher(node, host) {
   const button = calendarButton('Open calendar', () => openCalendar(node));
   button.className = 'calendar-launch';
@@ -20665,7 +20882,8 @@ function renderCalendarLauncher(node, host) {
 function openCalendar(node) {
   if (!nodes.includes(node)) return;
   const archive = node.children.find(child => child.calendar === 'archive') || makeCalendarArchive(node);
-  openCalendarMonth(archive, calendarToday());
+  const remembered = node.calendarView;
+  openCalendarMonth(archive, calendarDate(remembered?.date) || calendarToday(), { view: remembered?.mode || 'month' });
 }
 
 function ensureCalendarMonth(archive, date) {
@@ -20705,12 +20923,12 @@ function ensureCalendarMonth(archive, date) {
   return month;
 }
 
-function openCalendarMonth(archive, date) {
+function openCalendarMonth(archive, date, { view = 'month', remember = true } = {}) {
   const month = ensureCalendarMonth(archive, date);
   if (!month) return;
   renderCalendarMonth(month);
-  calendarMonthViews.get(month)?.show('month', date);
   if (editorSaved?.node === month) {
+    calendarMonthViews.get(month)?.show(view, date, { remember });
     layoutCalendarGrid(month);
     fitCalendarMonth(month);
     return;
@@ -20719,6 +20937,7 @@ function openCalendarMonth(archive, date) {
   if (pointerAnnotation) setPointerAnnotation(null);
   if (editorSaved?.node.parent === archive) setMaximized(false);
   setMaximized(true, month);
+  calendarMonthViews.get(month)?.show(view, date, { remember });
 }
 
 function showCalendarArchive(month, archive) {
@@ -20789,6 +21008,14 @@ const calendarDateFormat = new Intl.DateTimeFormat(undefined, {
 const calendarViewNames = { month: 'Month', week: 'Week', day: 'Day', agenda: 'Agenda' };
 const calendarAgendaDays = 30;
 
+function rememberCalendarView(calendar, mode, date) {
+  if (calendar?.calendar !== 'index') return;
+  const key = calendarDayKey(date);
+  if (calendar.calendarView?.mode === mode && calendar.calendarView?.date === key) return;
+  calendar.calendarView = { mode, date: key };
+  queueJmmLayoutSave();
+}
+
 function calendarViewDates(mode, date) {
   if (mode === 'month') return [date];
   const first = mode === 'week' ? offsetCalendarDay(date, -date.getUTCDay()) : date;
@@ -20838,18 +21065,11 @@ function renderCalendarPeriod(list, archive, mode, days, showDate) {
       row.className = 'calendar-period-entry';
       const time = document.createElement('span');
       time.textContent = entry.time;
-      const title = calendarButton(entry.title, () => {
-        if (entry.taskId != null) return openScheduledTask(entry.taskId);
-        if (entry.localId && !isReadingNote(archive)) {
-          const day = calendarDayForDate(archive, date);
-          if (day && !isReadingNote(day)) return showCalendarEventForm(day, entry);
-        }
-        showCalendarEventDetails(entry);
-      });
+      const title = calendarButton(entry.title, () => openCalendarEntry(archive, date, entry));
       title.className = 'calendar-event-title';
       const info = document.createElement('small');
       const type = entry.taskId != null ? (entry.checked ? 'Task · Completed' : 'Task') : entry.source || 'Event';
-      info.textContent = [type, entry.repeat && 'Repeats', entry.duration && entry.duration + ' min', entry.location]
+      info.textContent = [type, entry.calendarTitle, entry.repeat && 'Repeats', entry.duration && entry.duration + ' min', entry.location]
         .filter(Boolean).join(' · ');
       row.append(time, title, info);
       group.append(row);
@@ -20901,6 +21121,7 @@ function setupCalendarViews(month, archive, body, nav, label, controls) {
 
   let mode = 'month';
   let date = calendarDate(month.calendar);
+  let rememberSelection = false;
   let signature;
   const days = () => calendarViewDates(mode, date);
   const months = () => [...new Set(days().map(day => calendarDayKey(day).slice(0, 7)))];
@@ -20923,7 +21144,7 @@ function setupCalendarViews(month, archive, body, nav, label, controls) {
   function refresh() {
     if (mode === 'month') return;
     const entries = days().map(day => {
-      const rows = MindMap.calendarRowsFor(archive, calendarDayKey(day), mode === 'agenda' && include.checked);
+      const rows = MindMap.calendarRowsFor(archive, calendarDayKey(day), { agenda: mode === 'agenda', includeUnlinked: mode === 'agenda' && include.checked });
       return { date: day, rows };
     });
     if (mode === 'agenda' && query.value.trim()) {
@@ -20940,7 +21161,7 @@ function setupCalendarViews(month, archive, body, nav, label, controls) {
     period.scrollTop = scrollTop;
   }
 
-  function show(view, target) {
+  function show(view, target, { remember = true } = {}) {
     if (view === 'month' && mode !== 'month' && calendarDayKey(target).slice(0, 7) !== month.calendar) {
       openCalendarMonth(archive, target);
       return;
@@ -20948,6 +21169,8 @@ function setupCalendarViews(month, archive, body, nav, label, controls) {
     const changed = view !== mode || target.getTime() !== date.getTime();
     mode = view;
     date = target;
+    rememberSelection = remember;
+    if (remember) rememberCalendarView(archive.parent, mode, date);
     nav.setAttribute('aria-label', mode === 'month' ? 'Calendar month' : 'Calendar navigation');
     picker.value = mode;
     dateInput.value = calendarDayKey(date);
@@ -20957,12 +21180,14 @@ function setupCalendarViews(month, archive, body, nav, label, controls) {
     filters.hidden = mode !== 'agenda';
     period.dataset.view = mode;
     body.classList.toggle('calendar-period-open', mode !== 'month');
+    if (editorSaved?.node === month) updateNodeButtons();
     prev.disabled = !available(moveDate(-1));
     next.disabled = !available(moveDate(1));
     archiveButton.hidden = mode !== 'month';
     controls.querySelector('.calendar-ink-button').hidden = mode !== 'month';
     if (mode === 'month') {
       fitCalendarMonth(month);
+      MindMap.updateCalendarSourceButton?.(month);
       return;
     }
     const visible = days();
@@ -20970,8 +21195,8 @@ function setupCalendarViews(month, archive, body, nav, label, controls) {
     actions.replaceChildren();
     if (mode === 'day') {
       actions.append(calendarButton('Open day notes', () => {
-        openCalendarMonth(archive, date);
         const day = calendarDayForDate(archive, date);
+        openCalendarMonth(archive, date, { remember: false });
         if (day) setMaximized(true, day);
       }));
       if (!isReadingNote(month) && !isReadingNote(archive)) actions.append(calendarButton('Add event', () => {
@@ -20995,8 +21220,13 @@ function setupCalendarViews(month, archive, body, nav, label, controls) {
   };
   query.oninput = include.onchange = refresh;
   controls.prepend(prev, today, next, archiveButton);
-  calendarMonthViews.set(month, { show, refresh, months });
-  show('month', month.calendar === calendarDayKey(calendarToday()).slice(0, 7) ? calendarToday() : date);
+  const selectDay = key => {
+    if (mode !== 'month') return;
+    date = calendarDate(key);
+    if (rememberSelection) rememberCalendarView(archive.parent, mode, date);
+  };
+  calendarMonthViews.set(month, { show, refresh, months, selectDay, isAgenda: () => mode === 'agenda' });
+  show('month', month.calendar === calendarDayKey(calendarToday()).slice(0, 7) ? calendarToday() : date, { remember: false });
 }
 
 function renderCalendarMonth(month) {
@@ -21024,12 +21254,15 @@ function renderCalendarMonth(month) {
       MindMap.selectDrawingTool(month.bodyTool || 'pen');
     });
     ink.className = 'calendar-ink-button';
-    controls.append(ink, calendarButton('Calendars', () => MindMap.showCalendarSources(month)));
+    const sources = calendarButton('Calendars', () => MindMap.showCalendarSources(month));
+    sources.dataset.calendarSources = '';
+    controls.append(ink, sources);
     body.append(nav);
     if (archive) setupCalendarViews(month, archive, body, nav, label, controls);
     else nav.append(label, controls);
   }
   layoutCalendarGrid(month);
+  MindMap.updateCalendarSourceButton?.(month);
   MindMap.loadCalendarSources?.(month.calendar);
 }
 
@@ -27274,8 +27507,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
-  const SCHEMA_VERSION = 20;
-  const MINDNOTE_VERSION = '1.0.200';
+  const SCHEMA_VERSION = 21;
+  const MINDNOTE_VERSION = '1.0.202';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -27342,6 +27575,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
 
   function jmmSchemaVersion(records) {
+    if (records.some(node => node.calendarSources?.length || node.taskSchedule?.reminder != null ||
+        node.calendarEvent?.remindInApp || node.calendarEvents?.some(event => event.remindInApp))) return 21;
     if (records.some(node => node.taskSchedule)) return 20;
     if (records.some(node => node.calendarEvent || node.calendarEvents?.some(event => event.repeat))) return 19;
     if (records.some(node => node.entryForm?.version === 2)) return 18;
@@ -27658,6 +27893,10 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (Array.isArray(raw.noteScroll) && raw.noteScroll.length === 2
         && raw.noteScroll.every(value => Number.isFinite(value) && value >= 0)) layout.noteScroll = raw.noteScroll;
     if (['view', 'pointer', 'draw'].includes(raw.bodyMode)) layout.bodyMode = raw.bodyMode;
+    if (hasOwn(calendarViewNames, raw.calendarView?.mode) && raw.calendarView?.date?.length === 10 &&
+        calendarDate(raw.calendarView.date)) {
+      layout.calendarView = { mode: raw.calendarView.mode, date: raw.calendarView.date };
+    }
     if (NOTE_DRAWING_TOOLS.includes(raw.bodyTool)) layout.bodyTool = raw.bodyTool;
     const modelView = sanitizeModelNodeView(raw.modelNodeView);
     if (modelView) layout.modelNodeView = modelView;
@@ -36086,6 +36325,10 @@ ${document.getElementById('tablePresets').textContent}</style>
     }
     if (raw.slideHidden === true) node.slideHidden = true;
     if (raw.calendar === 'index' || raw.calendar === 'archive' || calendarDate(raw.calendar)) node.calendar = raw.calendar;
+    if (node.calendar === 'index') {
+      const sources = sanitizeCalendarSources(raw.calendarSources, node.id);
+      if (sources.length) node.calendarSources = sources;
+    }
     if (node.calendar?.length === 10 && Array.isArray(raw.calendarEvents)) {
       const events = new Map();
       for (const item of raw.calendarEvents.slice(0, 256)) {
@@ -37119,17 +37362,40 @@ ${document.getElementById('tablePresets').textContent}</style>
   // Calendar settings and external event caches belong to this installation and stay outside JMM files.
   const calendarScope = 'https://www.googleapis.com/auth/calendar.readonly';
   const calendarPreferencesKey = 'mindnote-calendar-sources';
+  const webCalendarSessionKey = 'mindnote-calendar-session:' + location.pathname;
   const calendarProviders = ['google', 'system'];
   const calendarMonths = new Map();
   const calendarRequests = new Map();
   const calendarConsent = new Map();
   const calendarStatus = new Map();
   let calendarNative = false;
-  let calendarToken = '';
-  let calendarTokenExpires = 0;
+  let calendarSourcesDialog = null;
   const calendarPreferences = (() => {
     try { return JSON.parse(localStorage.getItem(calendarPreferencesKey)) || {}; } catch { return {}; }
   })();
+  let webCalendarSession = restoreWebCalendarSession();
+
+  function hasWebCalendarAccess(session = webCalendarSession) {
+    return typeof session?.accessToken === 'string' && !!session.accessToken &&
+      Number.isFinite(session.expiresAt) && session.expiresAt > Date.now();
+  }
+
+  function restoreWebCalendarSession() {
+    if (!hostedDriveAvailable || !calendarPreferences.google?.account) return null;
+    try {
+      const session = JSON.parse(sessionStorage.getItem(webCalendarSessionKey));
+      return hasWebCalendarAccess(session) && session.account === calendarPreferences.google.account &&
+        session.clientId === googleWebClientId(false, false) ? session : null;
+    } catch { return null; }
+  }
+
+  function saveWebCalendarSession(session) {
+    webCalendarSession = session;
+    try {
+      if (session) sessionStorage.setItem(webCalendarSessionKey, JSON.stringify(session));
+      else sessionStorage.removeItem(webCalendarSessionKey);
+    } catch { /* The current page can still sync. */ }
+  }
 
   function rememberCalendarPreferences() {
     try { localStorage.setItem(calendarPreferencesKey, JSON.stringify(calendarPreferences)); } catch {}
@@ -37214,37 +37480,50 @@ ${document.getElementById('tablePresets').textContent}</style>
     else pending?.resolve(authorized);
   };
 
-  async function googleCalendarHttp(path, params) {
+  async function googleCalendarHttp(path, params, session = webCalendarSession) {
     const fullPath = '/calendar/v3/' + path + '?' + new URLSearchParams(params);
     if (calendarNative) {
       const result = await nativeCalendar('calendar-google-http', { path: fullPath });
       if (result.status) throw calendarHttpError(result.status, result.googleError);
       return result.data;
     }
-    if (!calendarToken || Date.now() >= calendarTokenExpires) throw new Error('Reconnect Google Calendar to refresh events.');
+    if (!hasWebCalendarAccess(session)) throw new Error('Reconnect Google Calendar to refresh events.');
     const reply = await fetch('https://www.googleapis.com' + fullPath, {
-      headers: { Authorization: 'Bearer ' + calendarToken }, redirect: 'error', signal: AbortSignal.timeout(20000)
+      headers: { Authorization: 'Bearer ' + session.accessToken }, redirect: 'error', signal: AbortSignal.timeout(20000)
     });
-    const json = await reply.json();
-    if (!reply.ok) throw calendarHttpError(reply.status, json.error);
+    const json = await reply.json().catch(() => null);
+    if (!reply.ok) {
+      if (session === webCalendarSession && calendarAuthorizationFailed(reply.status, json?.error)) saveWebCalendarSession(null);
+      throw calendarHttpError(reply.status, json?.error);
+    }
+    if (!json) throw new Error('Google Calendar returned an unreadable response. Try again.');
     return json;
   }
 
+  function calendarErrorReasons(error) {
+    return [error?.errors, error?.details].filter(Array.isArray).flatMap(items => items.map(item => item?.reason));
+  }
+
+  function calendarAuthorizationFailed(status, error) {
+    return status === 401 || calendarErrorReasons(error).some(reason =>
+      reason === 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' || reason === 'insufficientPermissions');
+  }
+
   function calendarHttpError(status, error) {
-    const reasons = [...(error?.errors || []), ...(error?.details || [])].map(item => item.reason);
+    const reasons = calendarErrorReasons(error);
     if (reasons.includes('accessNotConfigured') || reasons.includes('SERVICE_DISABLED')) {
       return new Error('Enable Google Calendar API in the MindNote Google Cloud project, then reconnect.');
     }
-    if (status === 401 || reasons.includes('ACCESS_TOKEN_SCOPE_INSUFFICIENT')) return new Error('Reconnect Google Calendar to refresh events.');
+    if (calendarAuthorizationFailed(status, error)) return new Error('Reconnect Google Calendar to refresh events.');
     return new Error('Google Calendar could not sync (HTTP ' + status + ').');
   }
 
-  async function googleCalendarList(path, params) {
+  async function googleCalendarList(path, params, session) {
     const items = [];
     let pageToken;
     const visited = new Set();
     do {
-      const page = await googleCalendarHttp(path, { ...params, ...(pageToken ? { pageToken } : {}) });
+      const page = await googleCalendarHttp(path, { ...params, ...(pageToken ? { pageToken } : {}) }, session);
       items.push(...(page.items || []));
       pageToken = page.nextPageToken;
       if (pageToken && visited.has(pageToken)) throw new Error('Google Calendar returned an incomplete list. Try again.');
@@ -37254,6 +37533,7 @@ ${document.getElementById('tablePresets').textContent}</style>
   }
 
   async function connectCalendarProvider(provider) {
+    let session;
     if (calendarNative) {
       if (!await requestCalendarConsent(provider)) return false;
     } else {
@@ -37262,19 +37542,19 @@ ${document.getElementById('tablePresets').textContent}</style>
       const clientId = googleWebClientId();
       if (!clientId) return false;
       await loadGoogleSignIn();
-      await new Promise((resolve, reject) => google.accounts.oauth2.initTokenClient({
+      session = await new Promise((resolve, reject) => google.accounts.oauth2.initTokenClient({
         client_id: clientId, scope: calendarScope, include_granted_scopes: false,
         callback(result) {
           if (result.error || !result.access_token) return reject(new Error('Google Calendar access was not granted.'));
-          calendarToken = result.access_token;
-          calendarTokenExpires = Date.now() + Number(result.expires_in) * 1000;
-          resolve();
+          resolve({ clientId, accessToken: result.access_token, expiresAt: Date.now() + Number(result.expires_in) * 1000 });
         }, error_callback: () => reject(new Error('Google Calendar sign-in did not complete.'))
       }).requestAccessToken({ prompt: 'select_account' }));
     }
     let sources, account;
     if (provider === 'google') {
-      const list = await googleCalendarList('users/me/calendarList', { fields: 'items(id,primary,summary,summaryOverride),nextPageToken' });
+      const list = await googleCalendarList('users/me/calendarList', {
+        fields: 'items(id,primary,summary,summaryOverride),nextPageToken'
+      }, session);
       sources = list.filter(item => typeof item.id === 'string').map(item => ({ id: item.id, primary: !!item.primary,
         label: item.summaryOverride || item.summary || item.id }));
       account = sources.find(item => item.primary)?.id || createJmmId();
@@ -37285,8 +37565,10 @@ ${document.getElementById('tablePresets').textContent}</style>
     const previous = calendarPreferences[provider];
     const selected = previous?.account === account ? previous.selected.filter(id => sources.some(item => item.id === id))
       : sources.filter(item => item.primary).map(item => item.id);
-    calendarPreferences[provider] = { account, sources, selected };
+    const agenda = previous?.account === account ? (previous.agenda || []).filter(id => selected.includes(id)) : [];
+    calendarPreferences[provider] = { account, sources, selected, agenda };
     rememberCalendarPreferences();
+    if (session) saveWebCalendarSession({ ...session, account });
     return true;
   }
 
@@ -37302,18 +37584,76 @@ ${document.getElementById('tablePresets').textContent}</style>
   }
 
   function refreshCalendarDays(container) {
+    const includesContainer = month => {
+      if (!container) return true;
+      const archive = calendarArchiveFor(month);
+      return (archive || month) === container ||
+        (archive && calendarsInView(archive.parent).has(container.parent?.id));
+    };
     for (const day of nodes) {
       const month = day.el.isConnected && calendarMonthForDay(day);
-      if (month && (!container || (calendarArchiveFor(month) || month) === container)) updateCalendarDay(day);
+      if (month && includesContainer(month)) updateCalendarDay(day);
     }
     const month = editorSaved?.node;
-    if (isCalendarMonth(month) && (!container || (calendarArchiveFor(month) || month) === container)) {
+    if (isCalendarMonth(month) && includesContainer(month)) {
       calendarMonthViews.get(month)?.refresh();
     }
   }
 
-  function loadCalendarSources(month, force = false) {
-    return Promise.all(calendarProviders.map(async provider => {
+  function calendarSyncReport(month) {
+    const months = calendarViewMonths(month);
+    const agendaView = calendarMonthViews.get(month)?.isAgenda();
+    const sources = calendarProviders.flatMap(provider => {
+      const prefs = calendarPreferences[provider];
+      if (provider === 'system' && !calendarNative) return [];
+      if (agendaView && !prefs?.agenda?.some(id => prefs.selected.includes(id))) return [];
+      if (!prefs || (!prefs.selected?.length &&
+          !(provider === 'system' && Object.keys(calendarPreferences.links || {}).length))) return [];
+      return months.map(month => {
+        const key = calendarCacheKey(provider, month);
+        const snapshot = calendarMonths.get(key);
+        return { provider, key, snapshot: snapshot?.selection === prefs.selected.join('\n') ? snapshot : null };
+      });
+    });
+    const cached = sources.some(({ snapshot }) => snapshot);
+    if (sources.length && !navigator.onLine) {
+      return { label: 'Calendars · Offline', message: cached ?
+        'Offline. Showing previously synced events where available.' : 'Offline. Calendar events for this view haven’t been synced yet.' };
+    }
+    const google = sources.filter(({ provider }) => provider === 'google');
+    if (google.length && !calendarNative && !hasWebCalendarAccess()) {
+      const allCached = google.every(({ snapshot }) => snapshot);
+      return { label: allCached ? 'Calendar sync needed' : 'Reconnect Google Calendar',
+        message: allCached ? 'Showing cached Google events. Reconnect Google Calendar to refresh them.' :
+          'Reconnect Google Calendar to load events for this view.' };
+    }
+    const issues = [...new Set(sources.map(({ key }) => calendarStatus.get(key)).filter(Boolean))];
+    if (issues.length) return { label: 'Calendars · Sync issue', message: issues.join(' ') };
+    if (sources.some(({ key }) => calendarRequests.has(key))) return { message: 'Loading calendar events…' };
+    if (sources.length && sources.every(({ snapshot }) => snapshot)) {
+      const last = Math.min(...sources.map(({ snapshot }) => snapshot.at));
+      return { message: 'Last synced ' + new Date(last).toLocaleString() };
+    }
+    return { message: sources.length ? 'Calendar events for this view haven’t been synced yet.' : '' };
+  }
+
+  MindMap.updateCalendarSourceButton = month => {
+    const button = month.el.querySelector(':scope > .body > .calendar-toolbar [data-calendar-sources]');
+    if (!button) return;
+    const { label, message } = calendarSyncReport(month);
+    button.textContent = label || 'Calendars';
+    button.toggleAttribute('data-calendar-attention', !!label);
+    button.title = message;
+  };
+
+  function updateCalendarSyncIndicators() {
+    const month = editorSaved?.node;
+    if (isCalendarMonth(month)) MindMap.updateCalendarSourceButton(month);
+    calendarSourcesDialog?.refreshStatus();
+  }
+
+  async function loadCalendarSources(month, force = false) {
+    await Promise.all(calendarProviders.map(async provider => {
       const prefs = calendarPreferences[provider];
       if (!prefs) return;
       const key = calendarCacheKey(provider, month);
@@ -37330,7 +37670,7 @@ ${document.getElementById('tablePresets').textContent}</style>
         if (!calendarMonths.has(key)) remember(await readCalendarCache(key));
         const saved = calendarMonths.get(key);
         if (!force && saved?.selection === prefs.selected.join('\n') && Date.now() - saved.at < 60000) return;
-        if (provider === 'google' && (!navigator.onLine || (!calendarNative && (!calendarToken || Date.now() >= calendarTokenExpires)))) return;
+        if (provider === 'google' && (!navigator.onLine || (!calendarNative && !hasWebCalendarAccess()))) return;
         if (provider === 'system' && !calendarNative) return;
         const { start, end } = monthWindow(month);
         let events = [];
@@ -37354,11 +37694,15 @@ ${document.getElementById('tablePresets').textContent}</style>
         remember(snapshot);
         await writeCalendarCache(key, snapshot);
         calendarStatus.delete(key);
-      })().catch(error => calendarStatus.set(key, error.message));
+      })().catch(error => {
+        if (calendarPreferences[provider] === prefs) calendarStatus.set(key, error.message);
+      });
       calendarRequests.set(key, request);
+      updateCalendarSyncIndicators();
       await request;
       if (calendarRequests.get(key) === request) calendarRequests.delete(key);
     }));
+    updateCalendarSyncIndicators();
   }
 
   const calendarTimeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -37380,32 +37724,44 @@ ${document.getElementById('tablePresets').textContent}</style>
       recordId: record?.id, repeat: !!event.repeat, occurrence: !!event.repeat && day !== owner.calendar };
   }
 
-  MindMap.calendarRowsFor = (container, key, includeUnlinked = false) => {
+  MindMap.calendarRowsFor = (container, key, { agenda = false, includeUnlinked = false } = {}) => {
     const month = key.slice(0, 7);
     const system = calendarMonths.get(calendarCacheKey('system', month));
     const linked = system?.links;
-    const local = calendarLocalEventsFor(container, key);
-    const calendar = container?.calendar === 'archive' && container.parent?.calendar === 'index' ? container.parent : null;
-    const entries = scheduledCalendarTasks(key, calendar, includeUnlinked);
-    for (const entry of local.entries) {
-      const live = !entry.event.repeat && linked?.get(calendarEventKey(entry.event.id));
-      if (live && localDateKey(new Date(live.start)) !== key) continue;
-      entries.push(localCalendarRow(entry, live, key));
+    const calendar = container?.calendar === 'archive' ? container.parent : null;
+    const calendars = calendarsInView(calendar, agenda);
+    const locals = calendars.size ? [...calendars.values()].map(source => ({
+      source, ...calendarLocalEventsFor(
+        source === calendar ? container : source.children.find(child => child.calendar === 'archive'), key)
+    })) : [{ source: null, ...calendarLocalEventsFor(container, key) }];
+    const sourceFields = source => ({
+      mindNoteCalendarId: source?.id,
+      calendarTitle: source && source !== calendar ? calendarSourceTitle(source) : undefined
+    });
+    const entries = scheduledCalendarTasks(key, calendars, includeUnlinked)
+      .map(entry => ({ ...entry, ...sourceFields(calendars.get(entry.mindNoteCalendarId)) }));
+    for (const local of locals) {
+      for (const entry of local.entries) {
+        const live = !entry.event.repeat && linked?.get(calendarEventKey(entry.event.id));
+        if (live && localDateKey(new Date(live.start)) !== key) continue;
+        entries.push({ ...localCalendarRow(entry, live, key), ...sourceFields(local.source) });
+      }
     }
     for (const provider of calendarProviders) {
       const prefs = calendarPreferences[provider];
       const events = calendarMonths.get(calendarCacheKey(provider, month))?.byDay.get(key) || [];
       for (const event of events) {
-        if (!prefs?.selected.includes(event.calendarId)) continue;
         if (event.link?.startsWith(activeJmmId + '/')) {
           const id = event.link.split('/')[1];
           if (entries.some(entry => entry.localId === id)) continue;
-          const entry = local.byId.get(id);
+          const local = locals.find(candidate => candidate.byId.has(id));
+          const entry = local?.byId.get(id);
           if (entry && !entry.event.repeat && localDateKey(new Date(event.start)) === key) {
-            entries.push(localCalendarRow(entry, event, key));
+            entries.push({ ...localCalendarRow(entry, event, key), ...sourceFields(local.source) });
             continue;
           }
         }
+        if (!prefs?.selected.includes(event.calendarId) || (agenda && !prefs.agenda?.includes(event.calendarId))) continue;
         entries.push(externalCalendarRow(event, key));
       }
     }
@@ -37450,52 +37806,75 @@ ${document.getElementById('tablePresets').textContent}</style>
     const syncView = () => Promise.all(calendarViewMonths(month).map(key => loadCalendarSources(key, true)));
     const sync = calendarButton('Sync now', () => run(syncView));
     footer.append(sync, calendarButton('Done', () => dialog.close()));
+    const state = { refreshStatus() {
+      if (!host.inert) status.textContent = calendarSyncReport(month).message;
+    } };
+    calendarSourcesDialog = state;
+    dialog.addEventListener('close', () => {
+      if (calendarSourcesDialog === state) calendarSourcesDialog = null;
+    }, { once: true });
     async function run(action) {
       if (host.inert) return;
       host.inert = sync.disabled = true;
       status.textContent = 'Syncing…';
-      try { await action(); render(); }
-      catch (error) { status.textContent = error.message; }
+      try {
+        await action();
+        render();
+        status.textContent = calendarSyncReport(month).message;
+      } catch (error) { status.textContent = error.message; }
       finally { host.inert = sync.disabled = false; }
     }
     function render() {
       host.replaceChildren();
+      const calendar = calendarArchiveFor(month)?.parent;
+      const local = nodes.filter(node => node.calendar === 'index' && node !== calendar && !node._isShadow);
+      if (calendar?.calendar === 'index' && local.length) {
+        const group = createCalendarSourceGroup('MindNote calendars');
+        for (const source of local) {
+          const link = calendar.calendarSources?.find(item => item.id === source.id);
+          const label = [source.name && '$' + source.name, calendarSourceTitle(source)].filter(Boolean).join(' · ');
+          group.append(calendarSourceChoice(label, !!link, !!link?.agenda, (selected, agenda) => {
+            changeCalendarSources(calendar, source, selected, agenda);
+          }, isReadingNote(calendar)));
+        }
+        host.append(group);
+      }
       for (const provider of calendarProviders) {
         if (provider === 'system' && !calendarNative) continue;
         const label = provider === 'google' ? 'Google Calendar' : 'Android calendar';
         const prefs = calendarPreferences[provider];
-        const group = document.createElement('fieldset');
-        const name = document.createElement('legend');
-        name.textContent = label;
+        const group = createCalendarSourceGroup(label);
         const connect = calendarButton((prefs ? 'Reconnect ' : 'Connect ') + label, () => run(async () => {
           if (await connectCalendarProvider(provider)) await syncView();
         }));
-        group.append(name, connect);
+        group.append(connect);
         for (const source of prefs?.sources || []) {
-          const row = document.createElement('label');
-          const check = document.createElement('input');
-          check.type = 'checkbox';
-          check.checked = prefs.selected.includes(source.id);
-          check.onchange = () => run(async () => {
-            calendarPreferences[provider] = { ...prefs, selected: check.checked ? [...prefs.selected, source.id]
-              : prefs.selected.filter(id => id !== source.id) };
-            rememberCalendarPreferences();
-            refreshCalendarDays();
-            await syncView();
-          });
-          row.append(check, ' ' + source.label);
-          group.append(row);
+          group.append(calendarSourceChoice(source.label, prefs.selected.includes(source.id), !!prefs.agenda?.includes(source.id), (show, inAgenda) => {
+            const current = calendarPreferences[provider];
+            const agenda = (current.agenda || []).filter(id => id !== source.id);
+            if (show && inAgenda) agenda.push(source.id);
+            if (current.selected.includes(source.id) === show) {
+              current.agenda = agenda;
+              rememberCalendarPreferences();
+              refreshCalendarDays();
+              updateCalendarSyncIndicators();
+            } else run(async () => {
+              calendarPreferences[provider] = { ...current, agenda, selected: show ? [...current.selected, source.id]
+                : current.selected.filter(id => id !== source.id) };
+              rememberCalendarPreferences();
+              refreshCalendarDays();
+              await syncView();
+            });
+          }));
         }
         host.append(group);
       }
-      const keys = calendarViewMonths(month).flatMap(key => calendarProviders.map(provider => calendarCacheKey(provider, key)));
-      const last = Math.max(0, ...keys.map(key => calendarMonths.get(key)?.at || 0));
-      status.textContent = keys.map(key => calendarStatus.get(key)).filter(Boolean).join(' ') ||
-        (last ? 'Last synced ' + new Date(last).toLocaleString() : '');
     }
     render();
+    state.refreshStatus();
     dialog.showModal();
   };
+  window.addEventListener('offline', updateCalendarSyncIndicators);
   for (const event of ['online', 'focus']) window.addEventListener(event, () => {
     if (isCalendarMonth(editorSaved?.node)) calendarViewMonths(editorSaved.node).forEach(key => loadCalendarSources(key));
   });
