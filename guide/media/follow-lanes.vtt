@@ -1,7 +1,7 @@
 WEBVTT
 
 00:00:00.800 --> 00:00:19.000
-Our display stand has a board. Let’s make the status easy to read. Open the three-dot menu on Doing, then Node properties. In Appearance, change Pill color to blue. That color sets the lane’s tint and the outlines of cards that use Auto.
+The display stand project has a board. Let’s make each lane easy to spot. Open the three-dot menu on Doing and choose Node properties. Under Appearance, set Pill color to blue. This tints the lane and colors the outlines of cards set to Auto.
 
 00:00:24.000 --> 00:00:41.000
 Give Inbox an orange pill color and Done a green one. Watch Review hinge as we drag it to Inbox and back to Doing. It picks up each lane’s color. A card with a custom color can keep that color instead.

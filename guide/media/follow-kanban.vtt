@@ -1,7 +1,7 @@
 WEBVTT
 
 00:00:00.800 --> 00:00:17.100
-We’ve marked up the hinge problem. Now we’ll track the work to fix it. In Studio notebook, give Next actions a Matrix layout. Open its three-dot menu, choose Node properties, then Layout. Set Branch layout to Matrix and apply it.
+Let's make a board for the hinge review. Select Next actions in Studio notebook. Open its menu and choose Node properties. Under Layout, set Branch layout to Matrix. Then choose Apply.
 
 00:00:21.000 --> 00:00:38.200
 The board’s children are its columns. Select Next actions and use the plus to add Inbox. With Inbox selected, use the asterisk to add Doing, then use it again to add Done.
