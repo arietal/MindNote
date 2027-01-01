@@ -1,10 +1,10 @@
 WEBVTT
 
-00:00.000 --> 00:09.000
+00:00:00.000 --> 00:00:09.000
 Select the body of the model to reveal its view tools. The preview starts in shaded mode.
 
-00:09.000 --> 00:18.000
+00:00:09.000 --> 00:00:18.000
 Choose Wireframe to show the edges. The dashed lines describe the parts hidden behind the front faces.
 
-00:18.000 --> 00:27.000
+00:00:18.000 --> 00:00:27.000
 Turn on Hide hidden lines to show only visible edges. This is a view change, so the geometry stays the same.

@@ -4241,6 +4241,11 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .ProseMirror [data-table-cursor] { outline: 2px solid #1976d2; outline-offset: -2px; }
   .table-properties-dialog footer, .table-property-background { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
   .table-properties-dialog footer { justify-content: flex-end; }
+  .map-search-dialog { width: min(540px, calc(100vw - 24px)); max-height: min(680px, calc(100dvh - 28px)); }
+  .map-search-dialog .map-search-field { margin-block: 12px; }
+  .map-search-dialog input { box-sizing: border-box; width: 100%; }
+  .map-search-dialog li { margin: 5px 0; }
+  .map-search-dialog ol { padding-inline-start: 24px; }
   .query-empty { color: #999; font-style: italic; padding: 4px 8px; }
   .wiki-missing { color: #f44336; text-decoration: underline dotted; }
   svg.edges path { transition: opacity 0.2s ease, d 0.3s ease; }
@@ -4341,10 +4346,6 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .map-library-head { display: flex; flex: none; gap: 14px; align-items: center; background: white; border-bottom: 1px solid #dfe6ee; }
   .map-library-head h2 { flex: 1; margin: 0; font-size: 21px; }
   #mapLibraryTutorial { color: #1963aa; font-weight: 600; padding: 9px 4px; }
-  #mapTutorialPreview { height: min(100%, 920px); width: min(100%, 1200px); padding: 0; border: 0; }
-  #mapTutorialPreview[open] { display: flex; flex-direction: column; }
-  #mapTutorialPreview::backdrop { background: #122d4780; }
-  #mapTutorialPreview iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
   .map-library-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .map-library-footer { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between;
     gap: 8px; padding: 8px 20px; border-top: 1px solid #dfe6ee; background: white; color: #425e79; font-size: 13px; }
@@ -4808,13 +4809,6 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     <span id="mapLibraryVersion"></span>
     <button id="mapLibraryUpdate" type="button" hidden disabled>Update</button>
   </footer>
-</dialog>
-<dialog id="mapTutorialPreview" aria-labelledby="mapTutorialTitle">
-  <header class="map-library-head">
-    <h2 id="mapTutorialTitle">MindNote tutorial</h2>
-    <form method="dialog"><button type="submit">Close tutorial</button></form>
-  </header>
-  <iframe title="MindNote Field Guide" allow="fullscreen"></iframe>
 </dialog>
 <script>
 const formulaGuides = {
@@ -10413,7 +10407,7 @@ function showNodeMenu(n, anchor) {
     menu.appendChild(conv);
   }
   const searchBtn = menuAction('Search', MENU_ICONS.search);
-  searchBtn.onclick = () => { showInkSearch(); hideMenu(); };
+  searchBtn.onclick = () => { hideMenu(); showMapSearch(n); };
   menu.appendChild(searchBtn);
   const selection = tiptapEditor?.state.selection;
   if (selection && selection.from !== selection.to) {
@@ -22258,6 +22252,47 @@ function searchInk(text) {
   return all.filter(s => (s.text || '').toLowerCase().includes(q));
 }
 
+function showMapSearch(start) {
+  const root = getMapRoot(start);
+  const candidates = nodes.filter(node => !node._isShadow && getMapRoot(node) === root).map(node => ({
+    node,
+    title: (node.titleHtml ? noteText(node.titleHtml) : node.text || '').trim() || 'Untitled note',
+    body: noteText(node.bodyHtml || '')
+  }));
+  const dialog = document.createElement('dialog');
+  dialog.className = 'table-properties-dialog map-search-dialog';
+  dialog.setAttribute('aria-labelledby', 'mapSearchTitle');
+  dialog.innerHTML = '<h2 id="mapSearchTitle">Search this map</h2>' +
+    '<label class="map-search-field">Title or note text <input type="search" autofocus></label>' +
+    '<p role="status"></p><ol></ol><form method="dialog"><button>Close search</button></form>';
+  const field = dialog.querySelector('input');
+  const status = dialog.querySelector('[role="status"]');
+  const list = dialog.querySelector('ol');
+  field.addEventListener('input', () => {
+    const term = field.value.trim().toLowerCase();
+    list.replaceChildren();
+    if (!term) { status.textContent = ''; return; }
+    const matches = candidates.filter(({ title, body }) => title.toLowerCase().includes(term) || body.toLowerCase().includes(term));
+    status.textContent = matches.length ? matches.length + (matches.length === 1 ? ' note found' : ' notes found') : 'No matching notes';
+    for (const { node, title } of matches) {
+      const row = document.createElement('li');
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.textContent = title;
+      link.onclick = () => {
+        dialog.close();
+        if (nodes.includes(node)) goToShadowSource(node, { temporary: true });
+      };
+      row.append(link);
+      list.append(row);
+    }
+  });
+  dialog.addEventListener('keydown', event => event.stopPropagation());
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 // =============================================================================
 // Pure Functions Module (Stage 5)
 // =============================================================================
@@ -26829,7 +26864,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 19;
-  const MINDNOTE_VERSION = '1.0.196';
+  const MINDNOTE_VERSION = '1.0.197';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -35561,16 +35596,25 @@ ${document.getElementById('tablePresets').textContent}</style>
   const libraryDialog = document.getElementById('mapLibrary');
   const tutorialLink = document.getElementById('mapLibraryTutorial');
   if (useNativeJmmSave) {
-    const preview = document.getElementById('mapTutorialPreview');
-    const frame = preview.querySelector('iframe');
-    // Older wrappers can display the guide without replacing the working map.
     tutorialLink.addEventListener('click', event => {
       if (tutorialLink.protocol === 'mindnote:') return;
       event.preventDefault();
-      frame.src = tutorialLink.href;
-      preview.showModal();
+      const status = document.getElementById('mapLibraryStatus');
+      status.replaceChildren('Install the current MindNote APK to open the tutorial from My maps. ');
+      const copy = document.createElement('button');
+      copy.type = 'button';
+      copy.textContent = 'Copy tutorial address';
+      copy.addEventListener('click', async () => {
+        const { href } = tutorialLink;
+        try {
+          await navigator.clipboard.writeText(href);
+          status.textContent = 'Tutorial address copied. Paste it into your browser.';
+        } catch {
+          status.textContent = 'Open this address in your browser: ' + href;
+        }
+      });
+      status.append(copy);
     });
-    preview.addEventListener('close', () => frame.removeAttribute('src'));
   }
   window.MindMap.enableNativeTutorialLink = () => {
     if (!useNativeJmmSave) return;

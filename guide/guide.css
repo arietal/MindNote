@@ -75,13 +75,30 @@ h1 { font-size: clamp(3rem, 6vw, 5.15rem); line-height: .98; letter-spacing: -.0
 .level { padding: 28px 0 35px; }
 .level-head { display: flex; gap: 12px; align-items: center; }
 .level-head h2 { font-size: clamp(1.65rem,4vw,2.3rem); letter-spacing: -.045em; }
-.level-count { background: var(--tint); color: var(--level); border-radius: 16px; font-size: .78rem; padding: 3px 8px; white-space: nowrap; }
-.level-grid { margin-top: 14px; display: grid; gap: 22px; grid-template-columns: minmax(0,1.05fr) minmax(0,1fr); align-items: start; }
-.featured, .lesson-list, #results { border: 1px solid var(--line); border-radius: 13px; background: var(--white); }
-.featured { overflow: hidden; }
-.featured video { display: block; width: 100%; background: #212d36; aspect-ratio: 1040/704; }
-.feature-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.duration { white-space: nowrap; color: var(--muted); font-size: .78rem; }
+.level-intro { max-width: 69ch; color: var(--muted); }
+.topic-heading { margin: 25px 0 10px; font-size: 1.12rem; }
+.walkthrough, .lesson-list, #results { border: 1px solid var(--line); border-radius: 13px; background: var(--white); }
+.walkthrough-list { margin: 0; padding: 0 0 0 2rem; }
+.walkthrough-list > li { padding-left: .3rem; }
+.walkthrough-list > li + li { margin-top: 10px; }
+.walkthrough-list > li::marker { color: var(--level); font-weight: 760; }
+.walkthrough > summary { padding: 13px 17px; cursor: pointer; font-weight: 730; border-radius: 12px; }
+.walkthrough[open] > summary { border-radius: 12px 12px 0 0; border-bottom: 1px solid var(--line); }
+.walkthrough > summary:hover, .walkthrough[open] > summary { background: var(--tint); }
+.walkthrough > summary small { margin-left: .8em; color: var(--muted); white-space: nowrap; font-weight: 500; }
+.walkthrough-content { padding: 15px 17px 17px; }
+.walkthrough-summary { color: var(--muted); margin-bottom: 13px; }
+.walkthrough-grid { display: grid; gap: 20px; grid-template-columns: minmax(0,1.5fr) minmax(0,1fr); align-items: start; }
+.walkthrough-media video, .quick-demo video { display: block; width: 100%; background: #212d36; border-radius: 7px; }
+.walkthrough-media video { aspect-ratio: 1120/742; }
+.walkthrough-steps { font-size: .9rem; }
+.walkthrough-steps ol { padding-left: 1.35em; }
+.walkthrough-steps li + li { margin-top: .5em; }
+.walkthrough-steps strong { display: block; }
+.level-checkpoint { margin-top: 19px; padding: 12px 16px; background: var(--tint); border-radius: 9px; }
+.quick-demo { max-width: 650px; padding: 0 19px 18px; }
+.quick-demo h4 { margin: 0 0 8px; }
+.quick-demo video { aspect-ratio: 1040/704; }
 .lesson-body { padding: 18px 19px; }
 .lesson-body h3 { font-size: 1.25rem; line-height: 1.2; letter-spacing: -.025em; }
 .lesson-body p { margin: 7px 0; color: var(--muted); }
@@ -90,8 +107,9 @@ h1 { font-size: clamp(3rem, 6vw, 5.15rem); line-height: .98; letter-spacing: -.0
 .lesson-body pre { overflow-x: auto; padding: 12px; margin-bottom: 0; background: #edf1eb; border-radius: 6px; font-size: .8rem; }
 .min-version { font-size: .82rem; color: var(--level) !important; }
 .transcript { margin-top: 13px; border-top: 1px solid var(--line); padding-top: 11px; }
-.transcript summary, .lesson-list summary { cursor: pointer; }
+.transcript summary, .lesson-list > details > summary { cursor: pointer; }
 .transcript summary { color: var(--aqua); font-size: .89rem; font-weight: 710; }
+.transcript p { margin-top: .5em; font-size: .9rem; color: var(--muted); }
 .masthead a[aria-current="true"] { text-decoration: underline; text-underline-offset: 4px; }
 .reference-intro { max-width: 68ch; color: var(--muted); margin: 4px 0 14px; }
 .reference-nav { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 26px; }
@@ -105,14 +123,14 @@ h1 { font-size: clamp(3rem, 6vw, 5.15rem); line-height: .98; letter-spacing: -.0
 .reference-example pre { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .reference-example p { font-size: .86rem; }
 .reference-related { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 14px; font-size: .85rem; }
-.lesson-list details + details { border-top: 1px solid var(--line); }
-.lesson-list summary { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; padding: 15px 16px; font-weight: 730; }
-.lesson-list summary::after { content: "+"; color: var(--level); grid-column: 2; grid-row: 1; font-size: 1.1rem; line-height: 1.2; }
-.lesson-list details[open] summary::after { content: "−"; }
-.lesson-list details[open] summary, .lesson-list summary:hover { background: var(--tint); }
-.lesson-list details:first-child summary { border-radius: 12px 12px 0 0; }
-.lesson-list details:last-child:not([open]) summary { border-radius: 0 0 12px 12px; }
-.lesson-list summary > span { color: var(--muted); grid-column: 1; font-size: .84rem; font-weight: 420; line-height: 1.35; }
+.lesson-list > details + details { border-top: 1px solid var(--line); }
+.lesson-list > details > summary { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; padding: 15px 16px; font-weight: 730; }
+.lesson-list > details > summary::after { content: "+"; color: var(--level); grid-column: 2; grid-row: 1; font-size: 1.1rem; line-height: 1.2; }
+.lesson-list > details[open] > summary::after { content: "−"; }
+.lesson-list > details[open] > summary, .lesson-list > details > summary:hover { background: var(--tint); }
+.lesson-list > details:first-child > summary { border-radius: 12px 12px 0 0; }
+.lesson-list > details:last-child:not([open]) > summary { border-radius: 0 0 12px 12px; }
+.lesson-list > details > summary > span { color: var(--muted); grid-column: 1; font-size: .84rem; font-weight: 420; line-height: 1.35; }
 #results { padding: 16px 20px 20px; margin-bottom: 22px; }
 .search-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .search-heading h2 { font-size: 1.2rem; }
@@ -143,7 +161,10 @@ h1 { font-size: clamp(3rem, 6vw, 5.15rem); line-height: .98; letter-spacing: -.0
   .map { padding: 12px; border-radius: 13px; }
   .branches { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px; }
   .branch { padding: 9px; }
-  .level-grid { grid-template-columns: 1fr; gap: 13px; }
+  .walkthrough-list { padding-left: 1.2rem; }
+  .walkthrough-list > li { padding-left: 0; }
+  .walkthrough-content { padding: 12px; }
+  .walkthrough-grid { grid-template-columns: 1fr; gap: 13px; }
   video { min-width: 0; }
   .page-footer .wrap { flex-wrap: wrap; }
 }

@@ -17,7 +17,7 @@ function openBranch(scroll = false) {
   const active = target?.closest('.level') || levels[0];
   for (const level of levels) {
     level.hidden = level !== active;
-    if (level.hidden) level.querySelector('video')?.pause();
+    if (level.hidden) level.querySelectorAll('video').forEach(video => video.pause());
   }
   for (const branch of branches) {
     if (branch.hash === '#' + active.id) branch.setAttribute('aria-current', 'true');
@@ -26,7 +26,9 @@ function openBranch(scroll = false) {
   const referenceLink = document.querySelector('.masthead a[href="#reference"]');
   if (active.id === 'reference') referenceLink.setAttribute('aria-current', 'true');
   else referenceLink.removeAttribute('aria-current');
-  if (target?.matches('details')) target.open = true;
+  for (let disclosure = target?.closest('details'); disclosure; disclosure = disclosure.parentElement.closest('details')) {
+    disclosure.open = true;
+  }
   if (scroll && target?.closest('.level')) target.scrollIntoView();
 }
 
@@ -88,9 +90,8 @@ async function search() {
         return { entry, score };
       })
       .sort((a, b) => b.score - a.score);
-    const kind = matches.some(({ entry }) => entry.level === 'reference') ? 'result' : 'lesson';
-    status.textContent = matches.length ? matches.length + ' ' + kind + (matches.length === 1 ? ' found' : 's found')
-      : 'No lessons or reference entries found. Try another term or widen the search scope.';
+    status.textContent = matches.length ? matches.length + (matches.length === 1 ? ' result found' : ' results found')
+      : 'No results. Try another term or widen the search scope.';
     list.replaceChildren(...matches.map(({ entry }) => createResult(entry)));
   } catch {
     if (id === searchRequest) status.textContent = 'Search is unavailable. You can still browse the tutorial map.';
@@ -109,6 +110,16 @@ document.querySelector('#clear-results').addEventListener('click', () => {
   input.focus();
 });
 window.addEventListener('hashchange', () => openBranch(true));
+document.addEventListener('toggle', event => {
+  if (event.target.matches('details:not([open])')) {
+    event.target.querySelectorAll('video').forEach(video => video.pause());
+  }
+}, true);
+document.addEventListener('play', event => {
+  for (const video of document.querySelectorAll('video')) {
+    if (video !== event.target && !video.paused) video.pause();
+  }
+}, true);
 document.querySelectorAll('.branch, #result-list').forEach(element => {
   element.addEventListener('click', event => {
     const link = event.target.closest('a');

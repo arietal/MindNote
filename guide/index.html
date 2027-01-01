@@ -6,8 +6,8 @@
   <meta name="description" content="Explore MindNote’s read-only tutorial map. Six levels with practical instructions, narrated videos, and searchable transcripts.">
   <meta name="theme-color" content="#f5f3ec">
   <title>MindNote Field Guide</title>
-  <link rel="stylesheet" href="guide.css?v=7cb5614a95ec">
-  <script src="guide.js?v=3460fe299b7a" defer></script>
+  <link rel="stylesheet" href="guide.css?v=fdab2a61ed1f">
+  <script src="guide.js?v=6b49641f7c49" defer></script>
 </head>
 <body>
   <a class="skip" href="#lessons">Skip to lessons</a>
@@ -21,11 +21,11 @@
     <section class="intro" aria-labelledby="page-title">
       <div class="intro-text">
         <h1 id="page-title">Learn MindNote.</h1>
-        <p>Explore the tutorial map, from your first note to live models and reports. The reference covers formula syntax, queries, and worked examples.</p>
+        <p>Build a studio notebook, a Kanban board, and a calendar as you follow the videos. Then try a project or look up a formula, query, or technique in the reference.</p>
       </div>
-      <form class="search-panel" id="search" data-index="search-index.json?v=207883aa8374" role="search" action="#results">
-        <label for="search-input">Find a feature</label>
-        <div class="search-field"><span class="magnifier" aria-hidden="true"></span><input id="search-input" type="search" name="q" placeholder="Try wireframe or JOIN" autocomplete="off" enterkeyhint="search"></div>
+      <form class="search-panel" id="search" data-index="search-index.json?v=f9da52212763" role="search" action="#results">
+        <label for="search-input">Search the guide</label>
+        <div class="search-field"><span class="magnifier" aria-hidden="true"></span><input id="search-input" type="search" name="q" placeholder="Try calendar, minimap, or JOIN" autocomplete="off" enterkeyhint="search"></div>
         <label class="scope" for="search-scope">Search in <select id="search-scope" name="level"><option value="">All levels and reference</option><option value="basic">Basic</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option><option value="power">Power User</option><option value="wizard">Wizard</option><option value="demigod">Demigod</option><option value="reference">Reference</option></select></label>
       </form>
     </section>
@@ -38,349 +38,453 @@
       <div class="map-top"><h2>Explore by level</h2><span>Read-only map</span></div>
       <div class="diagram">
         <div class="map-root"><span class="root-dot" aria-hidden="true"></span>MindNote</div>
-        <nav class="branches" aria-label="Knowledge levels"><a class="branch" href="#basic" data-level="basic"><span class="branch-name">Basic</span><span class="branch-arrow" aria-hidden="true"></span><span class="branch-note">Find your way around</span></a>
-<a class="branch" href="#intermediate" data-level="intermediate"><span class="branch-name">Intermediate</span><span class="branch-arrow" aria-hidden="true"></span><span class="branch-note">Organize notes and projects</span></a>
-<a class="branch" href="#advanced" data-level="advanced"><span class="branch-name">Advanced</span><span class="branch-arrow" aria-hidden="true"></span><span class="branch-note">Make content respond to data</span></a>
-<a class="branch" href="#power" data-level="power"><span class="branch-name">Power User</span><span class="branch-arrow" aria-hidden="true"></span><span class="branch-note">Manage calendars, media, and sync</span></a>
-<a class="branch" href="#wizard" data-level="wizard"><span class="branch-name">Wizard</span><span class="branch-arrow" aria-hidden="true"></span><span class="branch-note">Model, calculate, and combine</span></a>
-<a class="branch" href="#demigod" data-level="demigod"><span class="branch-name">Demigod</span><span class="branch-arrow" aria-hidden="true"></span><span class="branch-note">Build systems out of live notes</span></a></nav>
+        <nav class="branches" aria-label="Knowledge levels"><a class="branch" href="#basic" data-level="basic"><span class="branch-name">Basic</span><span class="branch-arrow" aria-hidden="true"></span><span class="branch-note">Build, style, search, and annotate a working notebook.</span></a>
+<a class="branch" href="#intermediate" data-level="intermediate"><span class="branch-name">Intermediate</span><span class="branch-arrow" aria-hidden="true"></span><span class="branch-note">Organize a project with boards, schedules, tables, and documents.</span></a>
+<a class="branch" href="#advanced" data-level="advanced"><span class="branch-name">Advanced</span><span class="branch-arrow" aria-hidden="true"></span><span class="branch-note">Use scopes, queries, and 3D models in reports.</span></a>
+<a class="branch" href="#power" data-level="power"><span class="branch-name">Power User</span><span class="branch-arrow" aria-hidden="true"></span><span class="branch-note">Make repeatable forms and share reusable views.</span></a>
+<a class="branch" href="#wizard" data-level="wizard"><span class="branch-name">Wizard</span><span class="branch-arrow" aria-hidden="true"></span><span class="branch-note">Build linked 3D features and tackle complex data.</span></a>
+<a class="branch" href="#demigod" data-level="demigod"><span class="branch-name">Demigod</span><span class="branch-arrow" aria-hidden="true"></span><span class="branch-note">Connect forms, formulas, charts, and models into a system.</span></a></nav>
       </div>
     </section>
     <section id="lessons" aria-label="Tutorial levels"><article class="level" id="basic" data-level="basic" aria-labelledby="basic-heading">
-      <header class="level-head">
-        <h2 id="basic-heading">Basic</h2>
-        <span class="level-count">4 lessons</span>
-      </header>
-      <div class="level-grid">
-        <section class="featured" id="basic-first-branch" aria-label="Build your first branch">
-          <header class="lesson-body">
-            <div class="feature-heading"><h3>Build your first branch</h3><span class="duration">27 sec</span></div>
-            <p>Create a project map with a parent, a child, and a sibling.</p>
-          </header>
-          <video controls playsinline preload="none" poster="media/basic.webp" aria-label="Build your first branch">
-            <source src="media/basic.mp4" type="video/mp4">
-            <track kind="captions" src="media/basic.vtt" srclang="en" label="English">
-            <a href="media/basic.mp4">Download the video</a>
-          </video>
-          <div class="lesson-body">
-            <div class="featured-steps">
+      <header class="level-head"><h2 id="basic-heading">Basic</h2></header>
+      <p class="level-intro">Build a studio notebook you can use on your next project. The lessons assume you already know what branches are in a mind map.</p>
+      <h3 class="topic-heading">Follow-along lessons</h3>
+        <ol class="walkthrough-list"><li><details class="walkthrough" id="follow-notebook" open>
+      <summary><span>Start a studio notebook</span><small>0:58</small></summary>
+      <div class="walkthrough-content">
+        <p class="walkthrough-summary">Create a local map and give new information a place to go.</p>
+        <div class="walkthrough-grid">
+          <div class="walkthrough-media"><video controls playsinline preload="none" poster="media/follow-notebook.webp" aria-label="Start a studio notebook">
+      <source src="media/follow-notebook.mp4" type="video/mp4">
+      <track kind="captions" src="media/follow-notebook.vtt" srclang="en" label="English">
+      <a href="media/follow-notebook.mp4">Download the video</a>
+    </video>
+    <details class="transcript"><summary>Video transcript</summary><p>Let’s make a notebook for a small studio project. Open My maps, choose New map, and call it Studio notebook.</p><p>Click the Studio notebook title. Press Tab to add a child. Double-click its title, name it Ideas, and press Enter to accept it.</p><p>With Ideas selected, press Enter again. This time, you get a sibling under the same parent. Call it Next actions.</p><p>Add one more sibling called Field notes. These three branches give you a place to put ideas, work to do, and things you learn along the way.</p></details></div>
+          <div class="walkthrough-steps">
+            <p><strong>Before you start</strong> Start with My maps. Keyboard shortcuts are shown in the video. On touch, use the + for a child and * for a sibling.</p>
+            <ol><li>Open My maps and choose New map. Name it Studio notebook.</li><li>Select the root title. Press Tab or use its + to add a child. Name it Ideas and accept the title.</li><li>Select Ideas and press Enter or use * to add a sibling. Name it Next actions.</li><li>Add another sibling named Field notes. Use the fold control next to the root to hide and reveal these branches.</li></ol>
+            <p><strong>Check your work</strong> You can collapse and reopen three named branches under the same notebook root.</p>
+          </div>
+        </div>
+      </div>
+    </details></li><li><details class="walkthrough" id="follow-body-and-search">
+      <summary><span>Write a field note and find it again</span><small>1:04</small></summary>
+      <div class="walkthrough-content">
+        <p class="walkthrough-summary">Keep the heading short, write detail in the body, and retrieve it from the map.</p>
+        <div class="walkthrough-grid">
+          <div class="walkthrough-media"><video controls playsinline preload="none" poster="media/follow-notes.webp" aria-label="Write a field note and find it again">
+      <source src="media/follow-notes.mp4" type="video/mp4">
+      <track kind="captions" src="media/follow-notes.vtt" srclang="en" label="English">
+      <a href="media/follow-notes.mp4">Download the video</a>
+    </video>
+    <details class="transcript"><summary>Video transcript</summary><p>Start in the studio notebook with the Field notes branch selected. Add a child named Prototype review. The title only needs to tell you what the note is about.</p><p>Open the note’s body. Write down what you observed, then add a separate line for what to try next. I’m recording that the hinge catches when the cover closes.</p><p>Finish the edit. Then open the notebook’s three-dot menu and choose Search. Type hinge, a word from the body you just wrote.</p><p>Choose Prototype review in the results. MindNote takes you straight back to the source note. You can find a detail even when it isn’t in the title.</p></details></div>
+          <div class="walkthrough-steps">
+            <p><strong>Before you start</strong> Open the Studio notebook you made in the first lesson.</p>
+            <ol><li>Under Field notes, create a child called Prototype review.</li><li>Use the note’s Edit action to open the body. Enter “The hinge catches when the cover closes.” On a new line, write “Next step: test a new spacer.” Choose Done.</li><li>Select the Studio notebook root. Open its three-dot menu, choose Search, and enter hinge.</li><li>Select Prototype review in the results. Try folding Field notes and searching again to practice finding content inside a folded branch.</li></ol>
+            <p><strong>Check your work</strong> Searching for a word that only appears in the body brings you back to Prototype review.</p>
+          </div>
+        </div>
+      </div>
+    </details></li><li><details class="walkthrough" id="follow-appearance">
+      <summary><span>Style the notebook and navigate with the minimap</span><small>1:07</small></summary>
+      <div class="walkthrough-content">
+        <p class="walkthrough-summary">Give a branch a visual identity, add a canvas pattern, and use the minimap to jump to another area.</p>
+        <div class="walkthrough-grid">
+          <div class="walkthrough-media"><video controls playsinline preload="none" poster="media/follow-appearance.webp" aria-label="Style the notebook and navigate with the minimap">
+      <source src="media/follow-appearance.mp4" type="video/mp4">
+      <track kind="captions" src="media/follow-appearance.vtt" srclang="en" label="English">
+      <a href="media/follow-appearance.mp4">Download the video</a>
+    </video>
+    <details class="transcript"><summary>Video transcript</summary><p>Give important parts of the map a visual cue. Open the three-dot menu on Field notes, then choose Node properties.</p><p>In Appearance, pick a different pill shape and give the pill a light background. Apply those changes, then look at the branch alongside its neighbors.</p><p>Open Canvas background in the top toolbar. Choose Dots for the whole canvas. A lighter pattern leaves room for your notes and sketches.</p><p>Open the minimap. The box shows the part of the canvas you’re looking at. Drag it toward another part of the map, and notice how your main view follows.</p></details></div>
+          <div class="walkthrough-steps">
+            <p><strong>Before you start</strong> Use the same notebook with your Ideas, Next actions, and Field notes branches.</p>
+            <ol><li>On Field notes, open the three-dot menu and choose Node properties.</li><li>In Appearance, choose Ellipse as the shape and change the pill background to light yellow. Choose Apply.</li><li>Open Canvas background in the toolbar and choose Dots.</li><li>Open the Minimap from the toolbar. Drag its viewport box to pan the main canvas. Zoom in first if the box covers the whole map.</li></ol>
+            <p><strong>Check your work</strong> The Field notes heading stands out, and the minimap lets you move between notebook areas.</p>
+          </div>
+        </div>
+      </div>
+    </details></li><li><details class="walkthrough" id="follow-annotate">
+      <summary><span>Mark up a note with a pen</span><small>1:07</small></summary>
+      <div class="walkthrough-content">
+        <p class="walkthrough-summary">Add a handwritten callout and a highlight to the same note, then return to the notebook.</p>
+        <div class="walkthrough-grid">
+          <div class="walkthrough-media"><video controls playsinline preload="none" poster="media/follow-ink.webp" aria-label="Mark up a note with a pen">
+      <source src="media/follow-ink.mp4" type="video/mp4">
+      <track kind="captions" src="media/follow-ink.vtt" srclang="en" label="English">
+      <a href="media/follow-ink.mp4">Download the video</a>
+    </video>
+    <details class="transcript"><summary>Video transcript</summary><p>Open Prototype review, the note about the hinge. Select its body so you can switch from writing text to adding marks.</p><p>Choose Annotate, then the Pen. Draw an arrow from the observation toward the next step. Leave a little space around the words to keep them readable.</p><p>Switch to Highlighter and mark the line that needs attention. The typed note and the marks now sit together, so the reason for the change is easy to find.</p><p>Finish the edit and return to the map. Open the note again to see the ink in place. You now have a notebook you can read, search, and mark up.</p></details></div>
+          <div class="walkthrough-steps">
+            <p><strong>Before you start</strong> Open Prototype review. Use a stylus, your finger, or a mouse.</p>
+            <ol><li>Open the body for editing and select Annotate.</li><li>Choose Pen. Draw an arrow from the observation toward the line with your next step.</li><li>Choose Highlighter. Mark the observation while keeping the text legible.</li><li>Choose Done and reopen the note. Check that the pen and highlighter marks are still in place.</li></ol>
+            <p><strong>Check your work</strong> Your Studio notebook now has organized branches, a searchable field note, and ink on that note. You can use it as the starting point for Intermediate.</p>
+          </div>
+        </div>
+      </div>
+    </details></li></ol>
+
+      <p class="level-checkpoint">Start Intermediate when you can create and fold branches, find a word inside a note, and add a highlight with a pen or stylus.</p>
+      <h3 class="topic-heading">Feature notes and quick demos</h3>
+      <div class="lesson-list"><details id="basic-first-branch">
+      <summary>Build your first branch<span>Create a project map with a parent, a child, and a sibling.</span></summary><div class="lesson-body">
 
       <ol><li>Select the parent pill. Press Tab or use the + beside it to add a child.</li><li>Double-click the new pill to edit its title. Press Enter to accept, then Enter again to add a sibling. Shift+Enter inserts a sibling before the selection.</li><li>Use the round fold control on the parent to hide or show the branch. Folded notes stay in the map.</li></ol>
 
     </div>
-            <details class="transcript"><summary>Video transcript</summary><p>Select the Project notes pill. Press Tab to add a child note under it.</p><p>Type Research and press Enter to save the title. Press Enter again to add a sibling. Name it Draft.</p><p>Use the round fold button on Project notes to hide the branch. Click it again to bring both notes back.</p></details>
-          </div>
-        </section>
-        <div class="lesson-list">
-        <details id="basic-navigate">
-          <summary>Navigate and select<span>Move around a large canvas and keep your place.</span></summary><div class="lesson-body">
+      <div class="quick-demo"><h4>Quick demo · 27 sec</h4>
+      <video controls playsinline preload="none" poster="media/basic.webp" aria-label="Build your first branch">
+      <source src="media/basic.mp4" type="video/mp4">
+      <track kind="captions" src="media/basic.vtt" srclang="en" label="English">
+      <a href="media/basic.mp4">Download the video</a>
+    </video>
+    <details class="transcript"><summary>Video transcript</summary><p>Select the Project notes pill. Press Tab to add a child note under it.</p><p>Type Research and press Enter to save the title. Press Enter again to add a sibling. Name it Draft.</p><p>Use the round fold button on Project notes to hide the branch. Click it again to bring both notes back.</p></details></div>
+    </details><details id="basic-navigate">
+      <summary>Navigate and select<span>Move around a large canvas and keep your place.</span></summary><div class="lesson-body">
 
       <ol><li>Drag empty canvas to pan. Pinch on touch screens to zoom. Tap a pill or body once to select it, or twice to edit it.</li><li>Use arrow keys to move between notes. Delete removes the selected node and selects the next visible sibling, or the previous one if the deleted node was last.</li><li>With several maps open, use the bottom taskbar to move between them. Tap the active map to minimize it, or a minimized map to restore it.</li></ol>
 
     </div>
-        </details>
-        <details id="basic-notes">
-          <summary>Write and format notes<span>Use titles and editable bodies for different jobs.</span></summary><div class="lesson-body">
+
+    </details><details id="basic-notes">
+      <summary>Write and format notes<span>Use titles and editable bodies for different jobs.</span></summary><div class="lesson-body">
 
       <ol><li>Keep the pill title brief. Double-tap the note body to write longer text.</li><li>Use the text toolbar for headings, lists, links, emoji, bold, and italic. Under Aa, choose left-to-right, right-to-left, or automatic paragraph direction.</li><li>When you reopen a formula for editing, the editor shows its source. Formatting applied to an evaluated formula can persist when its value changes.</li></ol>
 
     </div>
-        </details>
-        <details id="basic-save">
-          <summary>Save, open, and share a map<span>Keep your work in an editable JMM archive.</span></summary><div class="lesson-body">
+
+    </details><details id="basic-save">
+      <summary>Save, open, and share a map<span>Keep your work in an editable JMM archive.</span></summary><div class="lesson-body">
 
       <ol><li>Open My maps to create, import, or open a local map.</li><li>Export a JMM for a portable editable copy. Attachments saved in the archive remain available offline.</li><li>Export PDF for a readable snapshot. Unfold the branches you want in the PDF, and check the title visibility setting.</li></ol>
 
     </div>
-        </details></div>
-      </div>
+
+    </details></div>
     </article>
 <article class="level" id="intermediate" data-level="intermediate" aria-labelledby="intermediate-heading">
-      <header class="level-head">
-        <h2 id="intermediate-heading">Intermediate</h2>
-        <span class="level-count">5 lessons</span>
-      </header>
-      <div class="level-grid">
-        <section class="featured" id="intermediate-kanban" aria-label="Move a Kanban card">
-          <header class="lesson-body">
-            <div class="feature-heading"><h3>Move a Kanban card</h3><span class="duration">27 sec</span></div>
-            <p>Move a card between columns and undo the change.</p>
-          </header>
-          <video controls playsinline preload="none" poster="media/intermediate.webp" aria-label="Move a Kanban card">
-            <source src="media/intermediate.mp4" type="video/mp4">
-            <track kind="captions" src="media/intermediate.vtt" srclang="en" label="English">
-            <a href="media/intermediate.mp4">Download the video</a>
-          </video>
-          <div class="lesson-body">
-            <div class="featured-steps">
+      <header class="level-head"><h2 id="intermediate-heading">Intermediate</h2></header>
+      <p class="level-intro">Use your notebook alongside a project board and calendar. Practice moving between working maps, building a document, and presenting an outline.</p>
+      <h3 class="topic-heading">Follow-along lessons</h3>
+        <ol class="walkthrough-list"><li><details class="walkthrough" id="follow-create-kanban" open>
+      <summary><span>Build a Kanban board from a blank map</span><small>1:14</small></summary>
+      <div class="walkthrough-content">
+        <p class="walkthrough-summary">Turn a branch into a matrix, make three columns, and move real work between them.</p>
+        <div class="walkthrough-grid">
+          <div class="walkthrough-media"><video controls playsinline preload="none" poster="media/follow-kanban.webp" aria-label="Build a Kanban board from a blank map">
+      <source src="media/follow-kanban.mp4" type="video/mp4">
+      <track kind="captions" src="media/follow-kanban.vtt" srclang="en" label="English">
+      <a href="media/follow-kanban.mp4">Download the video</a>
+    </video>
+    <details class="transcript"><summary>Video transcript</summary><p>Start a blank map called Studio jobs. Open Node properties on its root, go to Layout, and set Branch layout to Matrix. Then apply it.</p><p>A board’s child notes become its columns. Create Inbox, Doing, and Done. Keep Inbox first so that new jobs always have an obvious place to land.</p><p>Select Inbox. The plus below the heading adds a card. Give it a clear action, like Review hinge. Add another card so you can see how the rows line up.</p><p>Select Review hinge and press Shift and Right together. It moves into Doing. If you move it too far, use Undo to put it back one column.</p></details></div>
+          <div class="walkthrough-steps">
+            <p><strong>Before you start</strong> Create a blank map named Studio jobs. Use a keyboard for the shortcut in the final step, or drag the card into the next column.</p>
+            <ol><li>On the root’s three-dot menu, open Node properties → Layout. Set Branch layout to Matrix and choose Apply.</li><li>Create the column headings Inbox, Doing, and Done as direct children of the root. Start with Tab from the root. Once a heading is selected, Tab adds the next column.</li><li>Select Inbox and use its + to create a card named Review hinge. Add Order spacers as a second Inbox card.</li><li>Select Review hinge and press Shift+Right to move it to Doing. Use Undo to confirm it returns to Inbox, then Redo to finish the move.</li></ol>
+            <p><strong>Check your work</strong> Doing contains Review hinge. Inbox still contains Order spacers.</p>
+          </div>
+        </div>
+      </div>
+    </details></li><li><details class="walkthrough" id="follow-create-calendar">
+      <summary><span>Create a calendar and add an event</span><small>1:14</small></summary>
+      <div class="walkthrough-content">
+        <p class="walkthrough-summary">Insert a Calendar under a project, schedule its first review, and confirm it appears on the day.</p>
+        <div class="walkthrough-grid">
+          <div class="walkthrough-media"><video controls playsinline preload="none" poster="media/follow-calendar.webp" aria-label="Create a calendar and add an event">
+      <source src="media/follow-calendar.mp4" type="video/mp4">
+      <track kind="captions" src="media/follow-calendar.vtt" srclang="en" label="English">
+      <a href="media/follow-calendar.mp4">Download the video</a>
+    </video>
+    <details class="transcript"><summary>Video transcript</summary><p>Start with a project map. Select its title, then open the creation menu beside the plus for adding a child.</p><p>Open More and choose Calendar. You’ve added a calendar to this project. Select Open calendar to see the current month.</p><p>Pick the day for the review and choose Add event. Give it a title, enter a start time, and set the duration for the meeting.</p><p>Save the event. The day now shows the review in its event table. Select the event title to check the time and details before returning to the month.</p></details></div>
+          <div class="walkthrough-steps">
+            <p><strong>Before you start</strong> Create a blank map named Studio schedule. The video uses a sample month. Use the month shown on your device.</p>
+            <ol><li>Select the project root. Open the + creation menu by right-clicking it or touching and holding it.</li><li>Choose More → Calendar. MindNote opens the new calendar to the current month. To return later, select Open calendar on the Calendar note.</li><li>Select a day and choose Add event. Enter Prototype review, a start time, and a 45-minute duration.</li><li>Save the event. Select its title in the day’s event table to check the details.</li></ol>
+            <p><strong>Check your work</strong> Prototype review appears on the day you selected, with its start time and 45-minute duration.</p>
+          </div>
+        </div>
+      </div>
+    </details></li></ol>
+      <h3 class="topic-heading">Practice projects</h3><div class="lesson-list"><details id="project-manage-workspace">
+      <summary>Set up a project workspace</summary>
+      <div class="lesson-body"><p>Open the notebook, board, and schedule on the same canvas. Minimize two maps with the taskbar, then restore the one you want to work on. Use the minimap to move around an open map.</p><p><strong>Check your work</strong> You can switch between planning and notes without closing a map.</p></div>
+    </details><details id="project-share-project-brief">
+      <summary>Turn a meeting brief into a PDF</summary>
+      <div class="lesson-body"><p>Start with a Word or Writer brief. Use Import document and open the imported note. Add a decision under the original headings, fold the working notes you want to omit, then export the branch to PDF.</p><p><strong>Check your work</strong> A shareable brief shows the decision and leaves out folded working notes.</p></div>
+    </details><details id="project-calculate-supply-cost">
+      <summary>Calculate a supply estimate</summary>
+      <div class="lesson-body"><p>Create a table with Quantity, Unit price, and Total columns. Enter two supplies and use a formula that multiplies the current row’s quantity by its unit price. Change a quantity and inspect the total.</p><p><strong>Check your work</strong> The estimate recalculates when you change an input.</p></div>
+    </details><details id="project-outline-to-presentation">
+      <summary>Take a project review from outline to playback</summary>
+      <div class="lesson-body"><p>Outline the project, the issue, and the recommendation as map branches. Import a PowerPoint or Impress deck with those three slides, edit the slide notes, then choose Present and move through them in order.</p><p><strong>Check your work</strong> You can present the review from MindNote and return to the outline to revise it.</p></div>
+    </details></div>
+      <p class="level-checkpoint">Before Advanced, try building a small table with a calculated cell and check that changing an input updates the result.</p>
+      <h3 class="topic-heading">Feature notes and quick demos</h3>
+      <div class="lesson-list"><details id="intermediate-kanban">
+      <summary>Move a Kanban card<span>Move a card between columns and undo the change.</span></summary><div class="lesson-body">
 
       <ol><li>Set Branch layout to Matrix for the board. Its children are columns, and their children are cards.</li><li>Select a column. Enter or + adds a card below it. Tab or * adds a column.</li><li>Select a card and use Shift+Left or Shift+Right to move between columns. Shift+Up or Shift+Down reorders it within a column. You can also drag a card into its destination.</li></ol>
 
     </div>
-            <details class="transcript"><summary>Video transcript</summary><p>On this Kanban board, select Review prototype in the Inbox column.</p><p>Hold Shift and press the Right arrow. The card moves to In Progress. It is now a child of that column.</p><p>Undo puts the card back. Shift with Up or Down reorders cards inside the same column.</p></details>
-          </div>
-        </section>
-        <div class="lesson-list">
-        <details id="intermediate-organize">
-          <summary>Style and move several notes<span>Apply a single change to a selection of notes.</span></summary><div class="lesson-body">
+      <div class="quick-demo"><h4>Quick demo · 27 sec</h4>
+      <video controls playsinline preload="none" poster="media/intermediate.webp" aria-label="Move a Kanban card">
+      <source src="media/intermediate.mp4" type="video/mp4">
+      <track kind="captions" src="media/intermediate.vtt" srclang="en" label="English">
+      <a href="media/intermediate.mp4">Download the video</a>
+    </video>
+    <details class="transcript"><summary>Video transcript</summary><p>On this Kanban board, select Review prototype in the Inbox column.</p><p>Hold Shift and press the Right arrow. The card moves to In Progress. It is now a child of that column.</p><p>Undo puts the card back. Shift with Up or Down reorders cards inside the same column.</p></details></div>
+    </details><details id="intermediate-organize">
+      <summary>Style and move several notes<span>Apply a single change to a selection of notes.</span></summary><div class="lesson-body">
 
       <ol><li>Hold a note and release in place to enter multi-select. Tap other notes to toggle them in or out.</li><li>Use the selection count or a selected note’s menu for shared formatting or to roll and unroll bodies. Hold and drag a selected pill to reparent the group in selection order.</li><li>Drag empty canvas to pan without losing the group. A tap on empty space or Escape ends the selection.</li></ol>
 
     </div>
-        </details>
-        <details id="intermediate-ink">
-          <summary>Annotate with layers<span>Keep freehand marks separate from the underlying content.</span></summary><div class="lesson-body">
+
+    </details><details id="intermediate-ink">
+      <summary>Annotate with layers<span>Keep freehand marks separate from the underlying content.</span></summary><div class="lesson-body">
 
       <ol><li>Double-tap a Canvas, PDF, or image body to enter its editing tools.</li><li>Use Pen or Highlighter to mark it up, then switch to Pointer to select objects or navigate.</li><li>Use Layers to organize ink and toggle visibility. A shadow can keep local marks or merge them into its source.</li></ol>
 
     </div>
-        </details>
-        <details id="intermediate-tables">
-          <summary>Build an editable table<span>Enter values and move rows or columns without rebuilding the table.</span></summary><div class="lesson-body">
+
+    </details><details id="intermediate-tables">
+      <summary>Build an editable table<span>Enter values and move rows or columns without rebuilding the table.</span></summary><div class="lesson-body">
 
       <ol><li>Tap a cell once to select it and again to edit. Escape commits the edit and returns to cell navigation. Enter edits the selected cell. Tab and Shift+Tab move across rows without changing modes.</li><li>Use * at the bottom or right to add a row or column. Tab in the last cell appends a row. New rows copy formulas from the source row, and can carry forward repeated values.</li><li>Drag the left or top handles to reorder rows or columns. Use Table properties for header settings, style presets, and a variable name. Columns grow with content until you drag a sizing handle.</li></ol>
 
     </div>
-        </details>
-        <details id="intermediate-links">
-          <summary>Link notes and add media<span>Make a reference to another note, or put a file directly into a body.</span></summary><div class="lesson-body">
+
+    </details><details id="intermediate-links">
+      <summary>Link notes and add media<span>Make a reference to another note, or put a file directly into a body.</span></summary><div class="lesson-body">
 
       <ol><li>Choose Copy node link from the source note’s menu. Paste it into a text editor to insert a clickable link with the node’s title.</li><li>Following a reference can temporarily reveal the minimum path through a folded branch. Click the dashed fold control to keep that branch open.</li><li>Use the creation menu to attach an image, take a photo or screenshot, or add a video. Video notes can record, choose, or paste a clip.</li></ol>
 
     </div>
-        </details></div>
-      </div>
+
+    </details></div>
     </article>
 <article class="level" id="advanced" data-level="advanced" aria-labelledby="advanced-heading">
-      <header class="level-head">
-        <h2 id="advanced-heading">Advanced</h2>
-        <span class="level-count">5 lessons</span>
-      </header>
-      <div class="level-grid">
-        <section class="featured" id="advanced-variables" aria-label="Make a note follow a variable">
-          <header class="lesson-body">
-            <div class="feature-heading"><h3>Make a note follow a variable</h3><span class="duration">27 sec</span></div>
-            <p>Define a variable in a descendant and use it to calculate a title.</p>
-          </header>
-          <video controls playsinline preload="none" poster="media/advanced.webp" aria-label="Make a note follow a variable">
-            <source src="media/advanced.mp4" type="video/mp4">
-            <track kind="captions" src="media/advanced.vtt" srclang="en" label="English">
-            <a href="media/advanced.mp4">Download the video</a>
-          </video>
-          <div class="lesson-body">
-            <div class="featured-steps">
+      <header class="level-head"><h2 id="advanced-heading">Advanced</h2></header>
+      <p class="level-intro">Connect notes, tables, and drawings so a change to the source updates what people see in a report.</p>
+
+      <h3 class="topic-heading">Practice projects</h3><div class="lesson-list"><details id="project-private-parameters">
+      <summary>Make two estimates with private inputs</summary>
+      <div class="lesson-body"><p>Give a parameter node a name and reference it from a formula on its parent. Duplicate the branch and change the parameter in the copy. Use a qualified reference when descendants share a name.</p><p><strong>Check your work</strong> Each estimate follows its own inputs, even when both branches use the same parameter names.</p></div>
+    </details><details id="project-supplier-report">
+      <summary>Build a live purchasing report</summary>
+      <div class="lesson-body"><p>Use named Parts and Suppliers tables. Join them on supplier ID, filter the rows by a selected region, and collect the cost values. Render the filtered rows with TABLE and change a supplier’s region.</p><p><strong>Check your work</strong> The report and its chart follow edits to the original tables.</p></div>
+    </details><details id="project-publish-technical-illustration">
+      <summary>Build and share a 3D technical illustration</summary>
+      <div class="lesson-body"><p>Sketch and extrude blocks for a simple convolution diagram. Embed the model next to an explanation in a document. Rotate it to frame the layers, choose Wireframe and Hide hidden lines, then lock the view. Export an HTML document or a PDF.</p><p><strong>Check your work</strong> The document shows the chosen model angle and lets the reader see how the layers fit together.</p></div>
+    </details></div>
+      <p class="level-checkpoint">Change a source value and check that only the intended copy or report updates.</p>
+      <h3 class="topic-heading">Feature notes and quick demos</h3>
+      <div class="lesson-list"><details id="advanced-variables">
+      <summary>Make a note follow a variable<span>Define a variable in a descendant and use it to calculate a title.</span></summary><div class="lesson-body">
 
       <ol><li>Name the child note units under Node properties → Data, and use 4 as its title.</li><li>Enter the formula in the parent pill. The parent resolves the variable in its own subtree. Copying the entire branch gives the copy its own units node.</li><li>Change the child title to 7. The total updates from 12 to 21. If names collide, use a named parent path to resolve the variable uniquely.</li></ol>
       <pre><code>=MUL($units,3)</code></pre>
     </div>
-            <details class="transcript"><summary>Video transcript</summary><p>The Total pill uses a formula to multiply the units variable by three. Four units give a total of twelve.</p><p>Edit the child pill from four to seven, then accept its new title.</p><p>The total updates to twenty-one. The formula reads the variable in its own branch.</p></details>
-          </div>
-        </section>
-        <div class="lesson-list">
-        <details id="advanced-formula-editing">
-          <summary>Edit and troubleshoot formulas<span>Use completion, tooltips, and expressions with the same editor across MindNote.</span></summary><div class="lesson-body">
+      <div class="quick-demo"><h4>Quick demo · 27 sec</h4>
+      <video controls playsinline preload="none" poster="media/advanced.webp" aria-label="Make a note follow a variable">
+      <source src="media/advanced.mp4" type="video/mp4">
+      <track kind="captions" src="media/advanced.vtt" srclang="en" label="English">
+      <a href="media/advanced.mp4">Download the video</a>
+    </video>
+    <details class="transcript"><summary>Video transcript</summary><p>The Total pill uses a formula to multiply the units variable by three. Four units give a total of twelve.</p><p>Edit the child pill from four to seven, then accept its new title.</p><p>The total updates to twenty-one. The formula reads the variable in its own branch.</p></details></div>
+    </details><details id="advanced-formula-editing">
+      <summary>Edit and troubleshoot formulas<span>Use completion, tooltips, and expressions with the same editor across MindNote.</span></summary><div class="lesson-body">
 
       <ol><li>Start an expression with =. Type $ for available variable names or a function name for its signature and usage guidance.</li><li>In a completed formula, red text marks a problem. Hover over the flagged part or move the caret into it for an explanation.</li><li>Move the caret into an evaluated result to edit its source. Moving out returns it to the evaluated view.</li></ol>
 
     </div>
-        </details>
-        <details id="advanced-choices">
-          <summary>Add dropdowns with formulas<span>Make a selection that formulas can read.</span></summary><div class="lesson-body">
+
+    </details><details id="advanced-choices">
+      <summary>Add dropdowns with formulas<span>Make a selection that formulas can read.</span></summary><div class="lesson-body">
 
       <ol><li>Place CHOICE as the whole formula in a pill or table cell. It accepts a list of options and an initial selection.</li><li>Use MULTIPLE_CHOICE when readers should select several values. It returns the selected items as a list.</li><li>Options can come from a table column. Store the choice in a named pill or cell to drive a filter or chart.</li></ol>
       <pre><code>=CHOICE([&quot;North&quot;,&quot;South&quot;,&quot;West&quot;],&quot;South&quot;)</code></pre>
     </div>
-        </details>
-        <details id="advanced-charts">
-          <summary>Configure chart series<span>Mix series on shared axes and keep their data live.</span></summary><div class="lesson-body">
+
+    </details><details id="advanced-charts">
+      <summary>Configure chart series<span>Mix series on shared axes and keep their data live.</span></summary><div class="lesson-body">
 
       <ol><li>Choose More → Chart from the creation menu. Open the chart body, then use Add series and select a series to edit it.</li><li>Provide a literal list, X/Y pairs, a variable, or a formula. Change the type, color, or line style for that series, or use the chart’s defaults.</li><li>Drag series to change the draw and legend order. Use Axes and grid for axis labels, grid lines, and linear or logarithmic scale.</li></ol>
 
     </div>
-        </details>
-        <details id="advanced-tasks">
-          <summary>Track tasks across notes<span>Use checkmarks and queries to bring work together.</span></summary><div class="lesson-body">
+
+    </details><details id="advanced-tasks">
+      <summary>Track tasks across notes<span>Use checkmarks and queries to bring work together.</span></summary><div class="lesson-body">
 
       <ol><li>Turn on the Task option in Node properties. Add context tags to notes you want to find together.</li><li>Use a query for the set you want to review. Use its match list for links back to the source, or open Shadow view for a structured view of matching branches.</li><li>Use CHECKED on a named task in a formula when a calculation should follow its checkmark.</li></ol>
 
     </div>
-        </details></div>
-      </div>
+
+    </details></div>
     </article>
 <article class="level" id="power" data-level="power" aria-labelledby="power-heading">
-      <header class="level-head">
-        <h2 id="power-heading">Power User</h2>
-        <span class="level-count">6 lessons</span>
-      </header>
-      <div class="level-grid">
-        <section class="featured" id="power-recurrence" aria-label="Repeat a Calendar event">
-          <header class="lesson-body">
-            <div class="feature-heading"><h3>Repeat a Calendar event</h3><span class="duration">27 sec</span></div>
-            <p>Create a weekly series and decide how to edit one occurrence.</p>
-          </header>
-          <video controls playsinline preload="none" poster="media/power.webp" aria-label="Repeat a Calendar event">
-            <source src="media/power.mp4" type="video/mp4">
-            <track kind="captions" src="media/power.vtt" srclang="en" label="English">
-            <a href="media/power.mp4">Download the video</a>
-          </video>
-          <div class="lesson-body">
-            <div class="featured-steps">
+      <header class="level-head"><h2 id="power-heading">Power User</h2></header>
+      <p class="level-intro">Set up workflows that other people can repeat and share the result in a form they can browse.</p>
+
+      <h3 class="topic-heading">Practice projects</h3><div class="lesson-list"><details id="project-working-map-and-handoff">
+      <summary>Create a focused handoff from a working map</summary>
+      <div class="lesson-body"><p>Use a query to gather open work. Turn on shadows to build a second view of the matching notes, and change a source note to see the update.</p><p><strong>Check your work</strong> A review branch shows the right work without duplicating it.</p></div>
+    </details></div>
+
+      <h3 class="topic-heading">Feature notes and quick demos</h3>
+      <div class="lesson-list"><details id="power-recurrence">
+      <summary>Repeat a Calendar event<span>Create a weekly series and decide how to edit one occurrence.</span></summary><div class="lesson-body">
       <p class="min-version">Requires MindNote 1.0.194 or later</p>
       <ol><li>Open a Calendar, select the start day, and choose Add event.</li><li>Set Repeats to Weekly. Choose when the series should end, then save. Find the next occurrence on the month grid.</li><li>Edit a later occurrence and save. Choose Update series to apply the change across occurrences, or Make standalone to give that day an independent event.</li></ol>
 
     </div>
-            <details class="transcript"><summary>Video transcript</summary><p>In Calendar, select the start day and choose Add event. Enter Weekly review as the title.</p><p>Open Repeats and select Weekly. Save the event. A linked occurrence appears a week later.</p><p>Edit a later occurrence to see your choices. Update the series to change every linked event, or make this date standalone.</p></details>
-          </div>
-        </section>
-        <div class="lesson-list">
-        <details id="power-calendar">
-          <summary>Use a month as a workspace<span>Collect events, long-form notes, and ink in the same month.</span></summary><div class="lesson-body">
+      <div class="quick-demo"><h4>Quick demo · 27 sec</h4>
+      <video controls playsinline preload="none" poster="media/power.webp" aria-label="Repeat a Calendar event">
+      <source src="media/power.mp4" type="video/mp4">
+      <track kind="captions" src="media/power.vtt" srclang="en" label="English">
+      <a href="media/power.mp4">Download the video</a>
+    </video>
+    <details class="transcript"><summary>Video transcript</summary><p>In Calendar, select the start day and choose Add event. Enter Weekly review as the title.</p><p>Open Repeats and select Weekly. Save the event. A linked occurrence appears a week later.</p><p>Edit a later occurrence to see your choices. Update the series to change every linked event, or make this date standalone.</p></details></div>
+    </details><details id="power-calendar">
+      <summary>Use a month as a workspace<span>Collect events, long-form notes, and ink in the same month.</span></summary><div class="lesson-body">
 
       <ol><li>Open Calendar to jump to the current month. Choose Previous, Next, Today, or select the month heading to jump to any month.</li><li>Double-tap a day body to add notes or objects. A highlighted number tells you the day has content, including content beyond its visible area.</li><li>Use Month ink to draw across days. Resize a selected day to scale the whole grid and keep month ink aligned.</li></ol>
 
     </div>
-        </details>
-        <details id="power-calendar-sync">
-          <summary>Show external calendars<span>Choose which calendars appear beside your MindNote entries.</span></summary><div class="lesson-body">
+
+    </details><details id="power-calendar-sync">
+      <summary>Show external calendars<span>Choose which calendars appear beside your MindNote entries.</span></summary><div class="lesson-body">
 
       <ol><li>In the Calendar view, open Calendars and connect Google Calendar. Choose the calendars to show. Google events are read-only and previously viewed months are cached.</li><li>On Android, connect the system calendar and choose a writable calendar from the event form when you want a system event and reminder.</li><li>Use the chosen Google account for the intended calendars. Calendar consent is separate from Drive consent.</li></ol>
 
     </div>
-        </details>
-        <details id="power-audio">
-          <summary>Record narration and replay edits<span>Record voice alongside the edits you make in a document.</span></summary><div class="lesson-body">
+
+    </details><details id="power-audio">
+      <summary>Record narration and replay edits<span>Record voice alongside the edits you make in a document.</span></summary><div class="lesson-body">
 
       <ol><li>Create an Audio note, or embed Audio in a document body to capture the document’s edits. Select a microphone before recording when the picker offers a choice.</li><li>Use Record, Pause, Resume, and Stop. The expanded tape lists segments and shows a waveform to seek within each one.</li><li>During playback, captured edits appear in a temporary view. The saved recording and timeline travel with the JMM.</li></ol>
 
     </div>
-        </details>
-        <details id="power-drive">
-          <summary>Sync maps with Google Drive<span>Move a map into the Drive store and recognize conflicts.</span></summary><div class="lesson-body">
+
+    </details><details id="power-drive">
+      <summary>Sync maps with Google Drive<span>Move a map into the Drive store and recognize conflicts.</span></summary><div class="lesson-body">
 
       <ol><li>In My maps → Google Drive, connect your Google account. Use Transfer on a local map to copy or move it to the Drive store.</li><li>Open the same Drive map on the second device. Give each device a distinct Device name for viewing and editing badges. Use Sync now for an immediate check.</li><li>When competing changes need review, preserve your local working copy and inspect the available recovery or revision history before replacing anything.</li></ol>
 
     </div>
-        </details>
-        <details id="power-documents">
-          <summary>Import documents and export readable copies<span>Bring Word and Writer files into the rich-text editor.</span></summary><div class="lesson-body">
+
+    </details><details id="power-documents">
+      <summary>Import documents and export readable copies<span>Bring Word and Writer files into the rich-text editor.</span></summary><div class="lesson-body">
 
       <ol><li>From a node’s menu, choose Create → Import document. Pick a .docx or .odt file. A Google Doc downloaded in either format uses the same picker.</li><li>The import creates an editable Document note. Review the result and use Aa to adjust paragraph direction where necessary.</li><li>Use PDF for a printable view or HTML Document for a browser-readable copy. Save a JMM if the recipient needs to continue editing in MindNote.</li></ol>
 
     </div>
-        </details></div>
-      </div>
+
+    </details></div>
     </article>
 <article class="level" id="wizard" data-level="wizard" aria-labelledby="wizard-heading">
-      <header class="level-head">
-        <h2 id="wizard-heading">Wizard</h2>
-        <span class="level-count">5 lessons</span>
-      </header>
-      <div class="level-grid">
-        <section class="featured" id="wizard-wireframe" aria-label="Inspect a model in wireframe">
-          <header class="lesson-body">
-            <div class="feature-heading"><h3>Inspect a model in wireframe</h3><span class="duration">27 sec</span></div>
-            <p>Switch the embedded preview from shaded to visible edges.</p>
-          </header>
-          <video controls playsinline preload="none" poster="media/wizard.webp" aria-label="Inspect a model in wireframe">
-            <source src="media/wizard.mp4" type="video/mp4">
-            <track kind="captions" src="media/wizard.vtt" srclang="en" label="English">
-            <a href="media/wizard.mp4">Download the video</a>
-          </video>
-          <div class="lesson-body">
-            <div class="featured-steps">
+      <header class="level-head"><h2 id="wizard-heading">Wizard</h2></header>
+      <p class="level-intro">Use linked modeling features and shape data for detailed technical reports.</p>
+
+      <h3 class="topic-heading">Practice projects</h3><div class="lesson-list"><details id="project-reusable-part-pattern">
+      <summary>Use linked copies to build a reusable part</summary>
+      <div class="lesson-body"><p>Create one tile, use Mirror and Linear replication, and edit the source dimension. Compare the resulting pattern in shaded and wireframe views.</p><p><strong>Check your work</strong> The whole pattern updates with one dimension edit.</p></div>
+    </details></div>
+
+      <h3 class="topic-heading">Feature notes and quick demos</h3>
+      <div class="lesson-list"><details id="wizard-wireframe">
+      <summary>Inspect a model in wireframe<span>Switch the embedded preview from shaded to visible edges.</span></summary><div class="lesson-body">
 
       <ol><li>Select a 3D model’s body to reveal its view controls.</li><li>Click Wireframe to show edges. Occluded edges are dashed.</li><li>Choose Hide hidden lines to remove occluded edges. Toggle Wireframe again to return to shaded view.</li><li>Use Lock preview rotation to keep the current angle while panning. Tap the body to reveal the controls, or double-tap to edit when the body is editable.</li></ol>
 
     </div>
-            <details class="transcript"><summary>Video transcript</summary><p>Select the body of the model to reveal its view tools. The preview starts in shaded mode.</p><p>Choose Wireframe to show the edges. The dashed lines describe the parts hidden behind the front faces.</p><p>Turn on Hide hidden lines to show only visible edges. This is a view change, so the geometry stays the same.</p></details>
-          </div>
-        </section>
-        <div class="lesson-list">
-        <details id="wizard-model">
-          <summary>Sketch and shape solid geometry<span>Build editable shapes and cuts in the 3D modeler.</span></summary><div class="lesson-body">
+      <div class="quick-demo"><h4>Quick demo · 27 sec</h4>
+      <video controls playsinline preload="none" poster="media/wizard.webp" aria-label="Inspect a model in wireframe">
+      <source src="media/wizard.mp4" type="video/mp4">
+      <track kind="captions" src="media/wizard.vtt" srclang="en" label="English">
+      <a href="media/wizard.mp4">Download the video</a>
+    </video>
+    <details class="transcript"><summary>Video transcript</summary><p>Select the body of the model to reveal its view tools. The preview starts in shaded mode.</p><p>Choose Wireframe to show the edges. The dashed lines describe the parts hidden behind the front faces.</p><p>Turn on Hide hidden lines to show only visible edges. This is a view change, so the geometry stays the same.</p></details></div>
+    </details><details id="wizard-model">
+      <summary>Sketch and shape solid geometry<span>Build editable shapes and cuts in the 3D modeler.</span></summary><div class="lesson-body">
 
       <ol><li>Select a plane or a planar face under Sketch. Draw a closed profile, such as a rectangle or circle, and leave it as a sketch until you’re ready.</li><li>Open Extrude and use the perpendicular handle or exact depth value. Choose Add for a solid and Cut to remove material. Enable Through all for a cutter that should reach solids farther along the cut.</li><li>Use the solids list to reorder bodies and fixed-depth cutters. Edit the feature’s base sketch to change the source profile. Move and Rotate expose their own handles.</li></ol>
 
     </div>
-        </details>
-        <details id="wizard-pattern">
-          <summary>Link mirrors, patterns, and slices<span>Create repeatable geometry from an editable source.</span></summary><div class="lesson-body">
+
+    </details><details id="wizard-pattern">
+      <summary>Link mirrors, patterns, and slices<span>Create repeatable geometry from an editable source.</span></summary><div class="lesson-body">
 
       <ol><li>Use Mirror with a selected source and a reference plane or face. Changes to the source update linked mirrored geometry.</li><li>Use linear replication to set a count, spacing, and direction. Enter exact values, or use a formula where the field accepts one.</li><li>Use the slicer to divide or space pieces along a direction. Inspect the generated result, and use the 3D editor’s STL export when you need a mesh file.</li></ol>
 
     </div>
-        </details>
-        <details id="wizard-joins">
-          <summary>Join tables and filter by named columns<span>Build a report from named tables and keep its headers.</span></summary><div class="lesson-body">
+
+    </details><details id="wizard-joins">
+      <summary>Join tables and filter by named columns<span>Build a report from named tables and keep its headers.</span></summary><div class="lesson-body">
 
       <ol><li>Name both tables in their properties, then name columns or use their header names.</li><li>Use JOIN with left and right keys. Inner keeps matches, left keeps every left row, right keeps every right row, and full keeps every row from either side.</li><li>Use FILTER with keepHeader to preserve the headings. TABLE with headerRow displays the result. Use order_by and descending to control JOIN order.</li></ol>
       <pre><code>=TABLE(JOIN($parts,$suppliers,&quot;Supplier_ID&quot;,&quot;ID&quot;,{type:&quot;left&quot;,keepHeader:true}),{headerRow:true})</code></pre>
     </div>
-        </details>
-        <details id="wizard-scopes">
-          <summary>Resolve names and reuse calculated data<span>Use local, qualified, and canvas-wide references intentionally.</span></summary><div class="lesson-body">
+
+    </details><details id="wizard-scopes">
+      <summary>Resolve names and reuse calculated data<span>Use local, qualified, and canvas-wide references intentionally.</span></summary><div class="lesson-body">
 
       <ol><li>A regular variable resolves within its note and descendants. Separate copies can use the same names without sharing the same values.</li><li>Use $parent.$value for a direct child or $parent..$value for a unique descendant. Name the map root to qualify a lookup, or use $@name for a canvas-wide variable.</li><li>Use LET to name an evaluated result and REF to resolve a reference built from text. Use the scope path to resolve collisions.</li></ol>
 
     </div>
-        </details></div>
-      </div>
+
+    </details></div>
     </article>
 <article class="level" id="demigod" data-level="demigod" aria-labelledby="demigod-heading">
-      <header class="level-head">
-        <h2 id="demigod-heading">Demigod</h2>
-        <span class="level-count">5 lessons</span>
-      </header>
-      <div class="level-grid">
-        <section class="featured" id="demigod-entry-form" aria-label="Build an optimization log">
-          <header class="lesson-body">
-            <div class="feature-heading"><h3>Build an optimization log</h3><span class="duration">27 sec</span></div>
-            <p>Capture measurements and create a rich-text description in one submission.</p>
-          </header>
-          <video controls playsinline preload="none" poster="media/demigod.webp" aria-label="Build an optimization log">
-            <source src="media/demigod.mp4" type="video/mp4">
-            <track kind="captions" src="media/demigod.vtt" srclang="en" label="English">
-            <a href="media/demigod.mp4">Download the video</a>
-          </video>
-          <div class="lesson-body">
-            <div class="featured-steps">
+      <header class="level-head"><h2 id="demigod-heading">Demigod</h2></header>
+      <p class="level-intro">Combine structured form actions, model parameters, and reports into reusable workflows.</p>
+
+      <h3 class="topic-heading">Practice projects</h3><div class="lesson-list"><details id="project-optimization-workflow">
+      <summary>Run and report on a series of experiments</summary>
+      <div class="lesson-body"><p>Record each run through a node-attached form that appends to a named results table. Use a Create Node Link column action for the rich-text description. Filter and chart the results, then use a parameter table to drive an embedded model.</p><p><strong>Check your work</strong> Each run has a row and a clickable description, and its values can feed a report or model.</p></div>
+    </details></div>
+
+      <h3 class="topic-heading">Feature notes and quick demos</h3>
+      <div class="lesson-list"><details id="demigod-entry-form">
+      <summary>Build an optimization log<span>Capture measurements and create a rich-text description in one submission.</span></summary><div class="lesson-body">
       <p class="min-version">Requires MindNote 1.0.193 or later</p>
       <ol><li>On the owner note, choose Add entry form. Give it a title, select the named $results table using completion, and review the detected columns.</li><li>Set the first three columns to Record entry. Use number validation for throughput and runtime. Set the fourth to Create node link and select $descriptions as the parent.</li><li>Use Open entry form to enter the measurements and description. Submit to append the row and create the description. The fourth cell links to it, even if the destination branch is folded.</li></ol>
 
     </div>
-            <details class="transcript"><summary>Video transcript</summary><p>Configure the form against the results table. For each column choose Record entry, Formula, or Create node link.</p><p>Open the entry form. Enter the measured values and a title for the description. Edit its body with the regular rich-text toolbar.</p><p>Submit the form. MindNote appends the values and a clickable link to the description note in the same edit.</p></details>
-          </div>
-        </section>
-        <div class="lesson-list">
-        <details id="demigod-form-formulas">
-          <summary>Calculate values on form submission<span>Derive a column from the current row, a table, or another named note.</span></summary><div class="lesson-body">
+      <div class="quick-demo"><h4>Quick demo · 27 sec</h4>
+      <video controls playsinline preload="none" poster="media/demigod.webp" aria-label="Build an optimization log">
+      <source src="media/demigod.mp4" type="video/mp4">
+      <track kind="captions" src="media/demigod.vtt" srclang="en" label="English">
+      <a href="media/demigod.mp4">Download the video</a>
+    </video>
+    <details class="transcript"><summary>Video transcript</summary><p>Configure the form against the results table. For each column choose Record entry, Formula, or Create node link.</p><p>Open the entry form. Enter the measured values and a title for the description. Edit its body with the regular rich-text toolbar.</p><p>Submit the form. MindNote appends the values and a clickable link to the description note in the same edit.</p></details></div>
+    </details><details id="demigod-form-formulas">
+      <summary>Calculate values on form submission<span>Derive a column from the current row, a table, or another named note.</span></summary><div class="lesson-body">
 
       <ol><li>In Configure entry form, set the calculated column’s action to Formula.</li><li>Use ROWVALUE to read another column in the proposed row. You can also refer to tables and map variables available to the form’s owner.</li><li>Run a sample submission and inspect the result. Use separate Create node link actions for columns that each need their own linked note.</li></ol>
       <pre><code>=ROWVALUE(&quot;Throughput&quot;)/ROWVALUE(&quot;Runtime&quot;)</code></pre>
     </div>
-        </details>
-        <details id="demigod-tree-queries">
-          <summary>Query tree data with formulas<span>Use children as records to summarize a board or other hierarchy.</span></summary><div class="lesson-body">
+
+    </details><details id="demigod-tree-queries">
+      <summary>Query tree data with formulas<span>Use children as records to summarize a board or other hierarchy.</span></summary><div class="lesson-body">
 
       <ol><li>Use CHILDREN() for the current note’s direct children or CHILDREN($branch) for a named node.</li><li>Use COLLECT to read fields and FILTER to keep matching nodes. $_ is the current item. GETVALUE can read the title, value, checked state, or a named field.</li><li>Use another CHILDREN call to descend a level. Reports can include folded source branches.</li></ol>
       <pre><code>=COLLECT(CHILDREN(),[GETVALUE($_,&quot;title&quot;),GETVALUE($_,&quot;checked&quot;)])</code></pre>
     </div>
-        </details>
-        <details id="demigod-live-model">
-          <summary>Drive a model from a parameter table<span>Keep the numbers that control a model in one place.</span></summary><div class="lesson-body">
+
+    </details><details id="demigod-live-model">
+      <summary>Drive a model from a parameter table<span>Keep the numbers that control a model in one place.</span></summary><div class="lesson-body">
 
       <ol><li>Place the model and its parameter table where their variable references can resolve. Name the table and use clear, unique keys for width, height, count, and gap.</li><li>Enter table lookups as formulas in sketch dimensions or slicer fields. Use GETVALUE with a named row and column, then confirm the preview updates when the table changes.</li><li>For an independent variant, duplicate the branch that contains the model and its inputs. Use local scope so the two models can evaluate independently.</li></ol>
       <pre><code>=$parameters.GETVALUE(&quot;Width&quot;,&quot;Value&quot;)</code></pre>
     </div>
-        </details>
-        <details id="demigod-live-report">
-          <summary>Build a live dashboard from data<span>Link choices, queries, and charts so one edit updates the report.</span></summary><div class="lesson-body">
+
+    </details><details id="demigod-live-report">
+      <summary>Build a live dashboard from data<span>Link choices, queries, and charts so one edit updates the report.</span></summary><div class="lesson-body">
 
       <ol><li>Use a named CHOICE pill for a region or state. Read option labels from a source table column so the dropdown stays current.</li><li>Join named tables for the report and filter rows against the selected region. Display the result with TABLE. Feed the same data into chart series using expressions.</li><li>Keep the inputs, chart, and output in one branch. Test by selecting another region and editing a source value, then save and reopen the JMM.</li></ol>
 
     </div>
-        </details></div>
-      </div>
+
+    </details></div>
     </article>
 <article class="level reference" id="reference" data-level="reference" aria-labelledby="reference-heading">
       <header class="level-head"><h2 id="reference-heading">Reference</h2></header>
@@ -1476,6 +1580,6 @@
     </article></section>
     <noscript><p>JavaScript is required for search and branch navigation. All lessons are listed below the map.</p></noscript>
   </main>
-  <footer class="page-footer"><div class="wrap"><span>MindNote Field Guide</span><span>Reviewed for MindNote 1.0.196</span></div></footer>
+  <footer class="page-footer"><div class="wrap"><span>MindNote Field Guide</span><span>Reviewed for MindNote 1.0.197</span></div></footer>
 </body>
 </html>

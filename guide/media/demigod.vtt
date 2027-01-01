@@ -1,10 +1,10 @@
 WEBVTT
 
-00:00.000 --> 00:09.000
+00:00:00.000 --> 00:00:09.000
 Configure the form against the results table. For each column choose Record entry, Formula, or Create node link.
 
-00:09.000 --> 00:18.000
+00:00:09.000 --> 00:00:18.000
 Open the entry form. Enter the measured values and a title for the description. Edit its body with the regular rich-text toolbar.
 
-00:18.000 --> 00:27.000
+00:00:18.000 --> 00:00:27.000
 Submit the form. MindNote appends the values and a clickable link to the description note in the same edit.
