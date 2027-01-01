@@ -6709,6 +6709,7 @@ document.addEventListener('pointerover', event => {
   tooltip.hide();
   tooltip.timer = setTimeout(() => {
     if (!target.isConnected || target !== hoveredFormula || !target.matches(formulaHoverTarget)) return;
+    if (target.closest('.titlebar[title]')) return;
     tooltip.show(target.dataset.formulaDiagnostic || target.dataset.formula, 0, 0);
     tooltip.el.classList.add('formula-source');
     positionPopup(tooltip.el, target, { align: 'left' });
@@ -7066,6 +7067,42 @@ function calcPillWidth(n, titleEl, { draft = false } = {}) {
   return Math.max(MIN_PILL, width + chrome);
 }
 
+function clippedPillTitle(title) {
+  const overflow = element => element.scrollWidth > element.clientWidth + 1;
+  if (!title.clientWidth || title.closest('.node.editing')) return '';
+  const choice = title.querySelector('select.variable-choice');
+  if (choice) {
+    const text = choice.selectedOptions[0]?.textContent || '';
+    const { paddingLeft, paddingRight } = getComputedStyle(choice);
+    const labelWidth = choice.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) - 16;
+    return measureTitleWidth(title, text, Infinity) > labelWidth ? text : '';
+  }
+  const multipleChoice = title.querySelector('button.formula-choice');
+  if (multipleChoice && overflow(multipleChoice)) return multipleChoice.textContent.replace(/ ▾$/, '');
+  if (!overflow(title) && ![...title.children].some(element =>
+    element.matches('p, div, h1, h2, h3, h4, h5, h6, pre, blockquote') && overflow(element))) return '';
+  const content = title.cloneNode(true);
+  for (const badge of content.querySelectorAll('.task-badge, .project-badge')) badge.remove();
+  return content.textContent.replace(/\s+/g, ' ').trim();
+}
+
+let hoveredPillTitle = null;
+function refreshPillTitleTooltip() {
+  if (!hoveredPillTitle) return;
+  if (!hoveredPillTitle.isConnected) {
+    hoveredPillTitle = null;
+    pillTitleHoverResize.disconnect();
+    return;
+  }
+  const fullTitle = clippedPillTitle(hoveredPillTitle);
+  const bar = hoveredPillTitle.parentElement;
+  if (fullTitle) {
+    bar.title = fullTitle;
+    if (hoveredFormula && bar.contains(hoveredFormula)) clearFormulaHover();
+  } else bar.removeAttribute('title');
+}
+const pillTitleHoverResize = new ResizeObserver(refreshPillTitleTooltip);
+
 function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   const titleHtml = singleLinePillHtml(text);
   const n = {
@@ -7101,6 +7138,19 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   el.classList.add('shape-' + (n.pillShape || 'rectangle'));
   const titlebar = el.querySelector('.titlebar');
   const title = el.querySelector('.title');
+  titlebar.addEventListener('pointerenter', event => {
+    if (event.pointerType === 'touch') return;
+    pillTitleHoverResize.disconnect();
+    hoveredPillTitle = title;
+    refreshPillTitleTooltip();
+    pillTitleHoverResize.observe(title);
+  });
+  titlebar.addEventListener('pointerleave', () => {
+    titlebar.removeAttribute('title');
+    if (hoveredPillTitle !== title) return;
+    hoveredPillTitle = null;
+    pillTitleHoverResize.disconnect();
+  });
   const body = el.querySelector('.body');
   const bodyContent = el.querySelector('.body-content');
   const rollup = el.querySelector('.rollup');
@@ -7124,9 +7174,11 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   n.updatePillWidth = (animate = true) => {
     updatePillShape(n);
     if (updateTitleFont(n, title)) animate = false;
-    if (!n.rolledUp) return;
-    if (!animate) el.style.transition = 'none';
-    applyWidth(calcPillWidth(n, title), animate);
+    if (n.rolledUp) {
+      if (!animate) el.style.transition = 'none';
+      applyWidth(calcPillWidth(n, title), animate);
+    }
+    if (hoveredPillTitle === title) refreshPillTitleTooltip();
   };
   let rollRevision = 0;
   function setRolled(up, { animate = true, panOnUnroll = false, reflow = true } = {}) {
@@ -27508,7 +27560,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 21;
-  const MINDNOTE_VERSION = '1.0.202';
+  const MINDNOTE_VERSION = '1.0.203';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
