@@ -3634,6 +3634,9 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .calendar-dialog footer { display: flex; flex-wrap: wrap; justify-content: end; gap: 6px; }
   .calendar-dialog [hidden] { display: none !important; }
   .calendar-dialog p:empty { display: none; }
+  .calendar-repeat-options label { display: grid; gap: 3px; }
+  .calendar-repeat-options p { margin: 0; font-size: 13px; }
+  .calendar-day-events .calendar-repeat-mark { display: inline; margin-inline-start: 4px; }
   .calendar-jump-year { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
   .calendar-jump-year > label { display: flex; align-items: center; gap: 6px; }
   .calendar-dialog .calendar-jump-year input { width: 6em; text-align: center; }
@@ -4336,6 +4339,11 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .map-library-head, .map-library-content { padding: 16px 20px; }
   .map-library-head { display: flex; flex: none; gap: 14px; align-items: center; background: white; border-bottom: 1px solid #dfe6ee; }
   .map-library-head h2 { flex: 1; margin: 0; font-size: 21px; }
+  #mapLibraryTutorial { color: #1963aa; font-weight: 600; padding: 9px 4px; }
+  #mapTutorialPreview { height: min(100%, 920px); width: min(100%, 1200px); padding: 0; border: 0; }
+  #mapTutorialPreview[open] { display: flex; flex-direction: column; }
+  #mapTutorialPreview::backdrop { background: #122d4780; }
+  #mapTutorialPreview iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
   .map-library-content { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .map-library-footer { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between;
     gap: 8px; padding: 8px 20px; border-top: 1px solid #dfe6ee; background: white; color: #425e79; font-size: 13px; }
@@ -4756,7 +4764,9 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
 <div id="debug" style="position:fixed;bottom:0;left:0;right:0;max-height:30%;overflow:auto;background:rgba(0,0,0,0.85);color:#f88;font:12px monospace;z-index:100;padding:6px;"></div>
 <dialog id="mapLibrary" aria-labelledby="mapLibraryTitle">
   <header class="map-library-head">
-    <h2 id="mapLibraryTitle">My maps</h2><button id="mapLibraryClose" type="button" autofocus>Close</button>
+    <h2 id="mapLibraryTitle">My maps</h2>
+    <a id="mapLibraryTutorial" href="https://arietal.github.io/MindNote/guide/" target="_blank" rel="noopener">Tutorial</a>
+    <button id="mapLibraryClose" type="button" autofocus>Close</button>
   </header>
   <section class="map-library-content">
     <div class="map-library-actions">
@@ -4785,6 +4795,13 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     <span id="mapLibraryVersion"></span>
     <button id="mapLibraryUpdate" type="button" hidden disabled>Update</button>
   </footer>
+</dialog>
+<dialog id="mapTutorialPreview" aria-labelledby="mapTutorialTitle">
+  <header class="map-library-head">
+    <h2 id="mapTutorialTitle">MindNote tutorial</h2>
+    <form method="dialog"><button type="submit">Close tutorial</button></form>
+  </header>
+  <iframe title="MindNote Field Guide" allow="fullscreen"></iframe>
 </dialog>
 <script>
 const formulaGuides = {
@@ -6589,6 +6606,55 @@ document.getElementById('tbCanvasBg').onclick = (e) => showCanvasBackgroundPicke
 const edgesSvg = document.getElementById('edges');
 const annLayer = document.getElementById('annLayer');
 let nodes = [];
+let shadowsBySource = new WeakMap();
+let calendarEventIndexes = new WeakMap();
+
+function invalidateCalendarEvents(container) {
+  if (container) calendarEventIndexes.delete(container);
+  else calendarEventIndexes = new WeakMap();
+}
+
+function nodeShadows(source) {
+  return [...(shadowsBySource.get(source) || [])];
+}
+
+function registerShadow(shadow) {
+  const source = shadow._source;
+  if (!shadow._isShadow || !source) return;
+  let shadows = shadowsBySource.get(source);
+  if (!shadows) shadowsBySource.set(source, shadows = new Set());
+  shadows.add(shadow);
+}
+
+function setShadowSource(shadow, source) {
+  if (shadow._source === source) return;
+  shadowsBySource.get(shadow._source)?.delete(shadow);
+  shadow._source = source;
+  shadow._sourceId = source?.id;
+  registerShadow(shadow);
+}
+
+function addLiveNode(node) {
+  nodes.push(node);
+  registerShadow(node);
+  if (node.calendar || node.calendarEvent) invalidateCalendarEvents();
+}
+
+function removeLiveNodes(removed) {
+  let calendarChanged = false;
+  for (const node of removed) {
+    shadowsBySource.get(node._source)?.delete(node);
+    calendarChanged ||= !!(node.calendar || node.calendarEvent);
+  }
+  if (calendarChanged) invalidateCalendarEvents();
+  nodes = nodes.filter(node => !removed.has(node));
+}
+
+function clearLiveNodes() {
+  nodes.length = 0;
+  shadowsBySource = new WeakMap();
+  invalidateCalendarEvents();
+}
 let selected = null;
 let linkedNodeReveal = null;
 let followingNodeLink = false;
@@ -7226,7 +7292,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   const foldBtn = el.querySelector('.fold');
   function updateFoldBtn() {
     const transient = !!linkedBranchChild(n);
-    foldBtn.style.display = transient || n.children.some(child => sharesParentCanvas(child, n)) ? 'block' : 'none';
+    foldBtn.style.display = transient || n.children.some(child => !child.calendarEvent && sharesParentCanvas(child, n)) ? 'block' : 'none';
     const leftSide = n.side === 'left';
     foldBtn.toggleAttribute('data-link-reveal', transient);
     if (transient) foldBtn.title = 'Showing the linked path temporarily. Click to unfold this branch.';
@@ -7383,7 +7449,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
   content.appendChild(el);
   syncMapNodeVisibility(n);
   n.updatePillWidth(false);
-  nodes.push(n);
+  addLiveNode(n);
   if (parent) {
     parent.children.push(n);
     if (parent.updateFoldBtn) parent.updateFoldBtn();
@@ -7907,7 +7973,7 @@ function addBoardHandle(n) {
   };
 }
 function createShadowsForChild(child, sibling, before = false) {
-  return nodes.filter(n => n._isShadow && n._source === child.parent).map(parent => {
+  return nodeShadows(child.parent).map(parent => {
     const index = sibling ? parent.children.findIndex(n => n._source === sibling) : -1;
     const shadow = createShadowNode(child, parent);
     inheritNodeProperties(shadow, child);
@@ -7975,7 +8041,7 @@ function refreshBranchVisibility(node, visible = node.el.isConnected) {
   if (node.layer) node.layer.style.display = visible && !node.folded ? '' : 'none';
   const linkedChild = linkedBranchChild(node);
   for (const child of node.children) {
-    const show = visible && (!node.folded || child === linkedChild);
+    const show = !child.calendarEvent && visible && (!node.folded || child === linkedChild);
     if (show) {
       if (!child.el.parentNode) {
         nodeContainer(child).appendChild(child.el);
@@ -7994,7 +8060,7 @@ function refreshBranchVisibility(node, visible = node.el.isConnected) {
 
 function mountBranchNode(node) {
   const parent = node.parent;
-  if (parent && (!parent.el.isConnected || (parent.folded && linkedBranchChild(parent) !== node))) {
+  if (node.calendarEvent || (parent && (!parent.el.isConnected || (parent.folded && linkedBranchChild(parent) !== node)))) {
     node.el.remove();
   } else {
     const container = nodeContainer(node);
@@ -13638,8 +13704,7 @@ function copyDroppedBranch(root) {
     copy.isNestedMapRoot = source.isNestedMapRoot;
     if (source._isShadow && nodes.includes(source._source)) {
       copy._isShadow = true;
-      copy._source = source._source;
-      copy._sourceId = source._sourceId;
+      setShadowSource(copy, source._source);
       copy._convertible = source._convertible;
       copy.el.classList.add('shadow');
     }
@@ -13803,7 +13868,7 @@ function applyDropAction(action, source, target) {
     }
   };
   const redo = () => {
-    if (action !== 'move') branch.forEach(child => { if (!nodes.includes(child)) nodes.push(child); });
+    if (action !== 'move') branch.forEach(child => { if (!nodes.includes(child)) addLiveNode(child); });
     attachDroppedNode(node, location, attachmentOptions);
     finishDropLayout(node, layoutOptions);
   };
@@ -16091,7 +16156,7 @@ function stampTableSizes(html, host) {
   return wrap.innerHTML;
 }
 function propagateToShadows(source, field, value) {
-  const shadows = nodes.filter(n => n._isShadow && n._source === source);
+  const shadows = nodeShadows(source);
   shadows.forEach(sh => {
     if (field === 'body') {
       sh.bodyHtml = value;
@@ -19664,8 +19729,8 @@ function isCalendarMonth(node) {
 }
 
 function calendarMonthForDay(node) {
-  const month = node.parent;
-  return node.calendar?.length === 10 && isCalendarMonth(month) && node.calendar.startsWith(month.calendar + '-') ? month : null;
+  const month = node?.parent;
+  return node?.calendar?.length === 10 && isCalendarMonth(month) && node.calendar.startsWith(month.calendar + '-') ? month : null;
 }
 
 function updateCalendarDay(day) {
@@ -19687,10 +19752,88 @@ function sanitizeCalendarEvent(raw) {
       || typeof raw.title !== 'string' || !raw.title.trim() || typeof raw.time !== 'string'
       || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(raw.time) || !Number.isInteger(raw.duration)
       || raw.duration < 1 || raw.duration > 10080) return null;
-  return { id: raw.id, title: raw.title.trim().slice(0, 200), time: raw.time, duration: raw.duration,
+  const event = { id: raw.id, title: raw.title.trim().slice(0, 200), time: raw.time, duration: raw.duration,
     location: typeof raw.location === 'string' ? raw.location.trim().slice(0, 250) : '',
     notes: typeof raw.notes === 'string' ? raw.notes.slice(0, 4000) : '',
     reminder: Number.isInteger(raw.reminder) && raw.reminder >= 0 && raw.reminder <= 10080 ? raw.reminder : null };
+  const repeat = sanitizeCalendarRepeat(raw.repeat);
+  if (repeat) event.repeat = repeat;
+  return event;
+}
+
+function sanitizeCalendarRepeat(raw) {
+  if (!raw || !['day', 'week', 'month', 'year'].includes(raw.unit) ||
+      !Number.isSafeInteger(raw.interval) || raw.interval < 1) return null;
+  const validDay = value => typeof value === 'string' && value.length === 10 && !!calendarDate(value);
+  if (raw.until != null && !validDay(raw.until)) return null;
+  if (raw.count != null && (!Number.isSafeInteger(raw.count) || raw.count < 1)) return null;
+  const exceptions = Array.isArray(raw.exceptions) ? [...new Set(raw.exceptions.filter(validDay))].sort() : [];
+  return { unit: raw.unit, interval: raw.interval, until: raw.until || null, count: raw.count || null, exceptions };
+}
+
+function calendarRepeatOrdinal(first, date, rule) {
+  let offset;
+  if (rule.unit === 'day' || rule.unit === 'week') {
+    offset = (date - first) / 86400000 / (rule.unit === 'week' ? 7 : 1);
+  } else {
+    const year = date.getUTCFullYear(), month = date.getUTCMonth();
+    const last = utcCalendarDate(year, month + 2, 0).getUTCDate();
+    if (date.getUTCDate() !== Math.min(first.getUTCDate(), last)) return -1;
+    const months = (year - first.getUTCFullYear()) * 12 + month - first.getUTCMonth();
+    offset = months / (rule.unit === 'year' ? 12 : 1);
+  }
+  const ordinal = offset / rule.interval;
+  return Number.isInteger(ordinal) && ordinal >= 0 ? ordinal : -1;
+}
+
+function calendarEventIndex(container) {
+  let index = calendarEventIndexes.get(container);
+  if (index) return index;
+  index = { byId: new Map(), singles: new Map(), repeating: [], months: new WeakMap() };
+  const months = isCalendarMonth(container) ? [container] : container.children.filter(isCalendarMonth);
+  for (const month of months) {
+    for (const owner of month.children.filter(day => calendarMonthForDay(day) === month)) {
+      const add = (event, record = null) => {
+        const entry = { owner, event, record };
+        index.byId.set(event.id, entry);
+        if (event.repeat) {
+          index.repeating.push({ ...entry, first: calendarDate(owner.calendar), exceptions: new Set(event.repeat.exceptions) });
+        } else {
+          if (!index.singles.has(owner.calendar)) index.singles.set(owner.calendar, []);
+          index.singles.get(owner.calendar).push(entry);
+        }
+      };
+      for (const event of owner.calendarEvents || []) add(event);
+      for (const record of owner.children) if (record.calendarEvent) add(record.calendarEvent, record);
+    }
+  }
+  calendarEventIndexes.set(container, index);
+  return index;
+}
+
+function calendarLocalEvents(day) {
+  const month = calendarMonthForDay(day);
+  if (!month) return { entries: [], byId: new Map() };
+  const index = calendarEventIndex(calendarArchiveFor(month) || month);
+  let byDay = index.months.get(month);
+  if (!byDay) {
+    byDay = new Map();
+    for (const item of month.children) {
+      if (calendarMonthForDay(item) !== month) continue;
+      const key = item.calendar;
+      const date = calendarDate(key);
+      const entries = [...(index.singles.get(key) || [])];
+      for (const series of index.repeating) {
+        const { repeat } = series.event;
+        if (key < series.owner.calendar || (repeat.until && key > repeat.until) || series.exceptions.has(key)) continue;
+        const ordinal = calendarRepeatOrdinal(series.first, date, repeat);
+        if (ordinal >= 0 && (repeat.count === null || ordinal < repeat.count)) entries.push(series);
+      }
+      byDay.set(key, entries);
+    }
+    index.months.set(month, byDay);
+  }
+  return { entries: byDay.get(day.calendar) || [], byId: index.byId };
 }
 
 function renderCalendarDayEvents(day, rows) {
@@ -19722,6 +19865,13 @@ function renderCalendarDayEvents(day, rows) {
     });
     title.className = 'calendar-event-title';
     eventCell.append(title);
+    if (entry.repeat) {
+      const marker = document.createElement('small');
+      marker.className = 'calendar-repeat-mark';
+      marker.textContent = '↻';
+      marker.title = entry.occurrence ? 'Linked occurrence' : 'Repeating event';
+      eventCell.append(marker);
+    }
     if (entry.source) {
       const source = document.createElement('small');
       source.textContent = entry.source;
@@ -19763,12 +19913,106 @@ function showCalendarEventDetails(entry) {
   dialog.showModal();
 }
 
+function chooseCalendarEditScope(deleting, choose) {
+  const title = deleting ? 'Delete repeating event' : 'Edit repeating event';
+  const dialog = calendarDialog(title, '<h2></h2><p></p><footer></footer>');
+  dialog.querySelector('h2').textContent = title;
+  dialog.querySelector('p').textContent = deleting
+    ? 'Delete this occurrence or every occurrence in the series?'
+    : 'Update the whole series or make this occurrence a standalone event?';
+  const footer = dialog.querySelector('footer');
+  footer.append(calendarButton('Cancel', () => dialog.close()));
+  for (const [label, separate] of (deleting
+    ? [['Delete this occurrence', true], ['Delete series', false]]
+    : [['Make standalone', true], ['Update series', false]])) {
+    const button = calendarButton(label, () => { dialog.close(); choose(separate); });
+    button.className = 'property-button';
+    footer.append(button);
+  }
+  dialog.showModal();
+}
+
+function storeCalendarEventNode(node, day, event) {
+  if (node.parent && node.parent !== day) {
+    const siblings = node.parent.children;
+    const index = siblings.indexOf(node);
+    if (index !== -1) siblings.splice(index, 1);
+    node.parent.updateFoldBtn();
+  }
+  if (day) {
+    if (!day.children.includes(node)) day.children.push(node);
+    node.parent = day;
+    node.calendarEvent = event;
+    node._inBody = true;
+    node.titleHtml = node.html = escapeHtml(event.title);
+    node.text = event.title;
+    node.el.querySelector(':scope > .titlebar > .title').innerHTML = node.titleHtml;
+    if (!nodes.includes(node)) addLiveNode(node);
+    day.updateFoldBtn();
+  } else {
+    node.parent = null;
+    removeLiveNodes(new Set([node]));
+  }
+  node.el.remove();
+}
+
+function commitCalendarEventEdit(owner, day, prior, record, next, separate, fromDevice) {
+  const target = prior?.repeat ? owner : day;
+  const updated = separate ? { ...prior, repeat: { ...prior.repeat,
+    exceptions: [...new Set([...prior.repeat.exceptions, day.calendar])].sort() } } : next;
+  const independent = separate && next ? { ...next, id: MindMap.newCalendarEventId() } : null;
+  if (independent) delete independent.repeat;
+  let standalone = null;
+  const replace = (container, remove, add) => {
+    const current = [...(container.calendarEvents || [])];
+    const index = remove ? current.findIndex(event => event.id === remove.id) : -1;
+    if (index >= 0) current.splice(index, 1, ...(add ? [add] : []));
+    else if (add) current.push(add);
+    container.calendarEvents = current;
+  };
+  const apply = forward => {
+    if (!nodes.includes(owner) || !nodes.includes(target) || (independent && !nodes.includes(day))) return false;
+    const beforeDay = forward ? owner : target;
+    const afterDay = forward ? target : owner;
+    const before = forward ? prior : updated;
+    const after = forward ? updated : prior;
+    const stored = record ? (nodes.includes(record) && record.parent === beforeDay ? record.calendarEvent : null)
+      : beforeDay.calendarEvents?.find(event => event.id === before?.id) || null;
+    if (stored !== (before || null) || (forward ? nodes.includes(standalone) : (standalone && !nodes.includes(standalone)))) {
+      announceNoteAction('This calendar event changed. The edit could not be applied.');
+      return false;
+    }
+    if (record) storeCalendarEventNode(record, after ? afterDay : null, after);
+    else if (beforeDay === afterDay) replace(beforeDay, before, after);
+    else {
+      replace(beforeDay, before, null);
+      replace(afterDay, null, after);
+    }
+    if (independent) {
+      if (forward && !standalone) standalone = createNode(escapeHtml(independent.title), 0, 0);
+      storeCalendarEventNode(standalone, forward ? day : null, independent);
+    }
+    const month = calendarMonthForDay(owner);
+    const container = month && (calendarArchiveFor(month) || month);
+    invalidateCalendarEvents(container);
+    MindMap.refreshCalendarDays(container);
+    drawBodyEdges();
+    markMapDirty();
+    MindMap.saveLibraryEdit?.();
+    return true;
+  };
+  if (!apply(true)) throw new Error('The calendar event changed. Open it again before saving.');
+  if (!fromDevice) pushHistory({ undo: () => apply(false), redo: () => apply(true) });
+}
+
 function showCalendarEventForm(day, entry = null) {
   if (!calendarMonthForDay(day) || isReadingNote(day) || document.getElementById('calendarEventForm')) return;
   if (editingNode) closeTiptapEditor({ keepFullScreen: true });
-  const owner = entry?.localId ? nodes.find(node => node.id === entry.ownerId) : day;
+  const saved = entry ? calendarLocalEvents(day).byId.get(entry.localId) : null;
+  if (entry && !saved) return;
+  const { owner = day, record = null, event: prior = null } = saved || {};
   if (!owner || isReadingNote(owner)) return;
-  const prior = owner.calendarEvents?.find(event => event.id === entry?.localId);
+  const occurrence = !!prior?.repeat && owner.calendar !== day.calendar;
   const title = prior ? 'Edit event' : 'Add event';
   const dialog = calendarDialog(title, `<form>
     <h2>${title}</h2><p class="calendar-event-date"></p>
@@ -19777,6 +20021,20 @@ function showCalendarEventForm(day, entry = null) {
     <label>Duration in minutes <input name="duration" type="number" min="1" max="10080" value="60" required></label>
     <label>Location <input name="eventLocation" maxlength="250"></label>
     <label>Notes <textarea name="notes" rows="2" maxlength="4000"></textarea></label>
+    <label>Repeats <select name="repeatUnit" aria-label="Repeats">
+      <option value="">Does not repeat</option><option value="day">Daily</option><option value="week">Weekly</option>
+      <option value="month">Monthly</option><option value="year">Yearly</option>
+    </select></label>
+    <fieldset class="calendar-repeat-options" data-repeat hidden>
+      <legend>Repeat pattern</legend>
+      <label><span data-repeat-interval>Repeat every</span><input name="repeatInterval" type="number" min="1" value="1" step="1"></label>
+      <label>Ends <select name="repeatEnd" aria-label="Ends"><option value="">Never</option>
+        <option value="date">On a date</option><option value="count">After a number of occurrences</option></select></label>
+      <label data-repeat-date hidden>End date <input name="repeatUntil" type="date"></label>
+      <label data-repeat-count hidden>Number of occurrences <input name="repeatCount" type="number" min="1" value="10" step="1"></label>
+      <p data-repeat-short-month hidden>In shorter months, the event falls on the last day.</p>
+      <p data-repeat-native hidden>Series repeat in MindNote. Android calendar reminders can be set on standalone events.</p>
+    </fieldset>
     <label data-system hidden>Calendar for reminders <select name="destination"></select></label>
     <label data-reminder hidden>Reminder <select name="reminder"><option value="">None</option>
       <option value="0">At start time</option><option value="5">5 minutes before</option><option value="10">10 minutes before</option>
@@ -19799,6 +20057,11 @@ function showCalendarEventForm(day, entry = null) {
     fields.duration.value = entry.duration;
     fields.eventLocation.value = entry.location;
     fields.notes.value = entry.notes;
+    fields.repeatUnit.value = prior.repeat?.unit || '';
+    fields.repeatInterval.value = prior.repeat?.interval ?? 1;
+    fields.repeatEnd.value = prior.repeat?.until ? 'date' : prior.repeat?.count != null ? 'count' : '';
+    fields.repeatUntil.value = prior.repeat?.until || '';
+    fields.repeatCount.value = prior.repeat?.count ?? 10;
     if (entry.reminder != null) {
       if (![...fields.reminder.options].some(option => Number(option.value) === entry.reminder && option.value !== '')) {
         fields.reminder.add(new Option(entry.reminder + ' minutes before', String(entry.reminder)));
@@ -19813,28 +20076,31 @@ function showCalendarEventForm(day, entry = null) {
   if (linked && !destinations.some(item => item.id === linked)) fields.destination.add(new Option('Linked Android calendar', linked));
   if (linked) fields.destination.value = linked;
   form.querySelector('[data-system]').hidden = !destinations.length && !linked;
-  function updateReminder() { form.querySelector('[data-reminder]').hidden = !fields.destination.value; }
+  function updateReminder() {
+    form.querySelector('[data-reminder]').hidden = fields.destination.disabled || !fields.destination.value;
+  }
+  function updateRepeat() {
+    const unit = fields.repeatUnit.value;
+    const section = form.querySelector('[data-repeat]');
+    section.hidden = section.disabled = !unit;
+    form.querySelector('[data-repeat-interval]').textContent = 'Repeat interval in ' + (unit || 'day') + 's';
+    const endsOnDate = !!unit && fields.repeatEnd.value === 'date';
+    const endsAfterCount = !!unit && fields.repeatEnd.value === 'count';
+    form.querySelector('[data-repeat-date]').hidden = fields.repeatUntil.disabled = !endsOnDate;
+    fields.repeatUntil.required = endsOnDate;
+    fields.repeatUntil.min = (prior?.repeat ? owner : day).calendar;
+    form.querySelector('[data-repeat-count]').hidden = fields.repeatCount.disabled = !endsAfterCount;
+    fields.repeatCount.required = endsAfterCount;
+    form.querySelector('[data-repeat-short-month]').hidden = !['month', 'year'].includes(unit);
+    form.querySelector('[data-repeat-native]').hidden = !unit || (!destinations.length && !linked);
+    fields.destination.disabled = !!unit;
+    updateReminder();
+  }
   fields.destination.onchange = updateReminder;
-  updateReminder();
+  fields.repeatUnit.onchange = fields.repeatEnd.onchange = updateRepeat;
+  updateRepeat();
   fields.deleteEvent.hidden = !prior;
   fields.cancel.onclick = () => dialog.close();
-  function save(next, fromDevice) {
-    const old = owner.calendarEvents || [];
-    const updated = old.filter(event => event.id !== prior?.id);
-    const nextOld = day === owner && next ? [...updated, next] : updated;
-    const newDayEvents = day === owner ? old : day.calendarEvents || [];
-    const apply = (ownerEvents, dayEvents) => {
-      owner.calendarEvents = ownerEvents;
-      if (day !== owner) day.calendarEvents = dayEvents;
-      MindMap.refreshCalendarDays();
-      drawBodyEdges();
-      markMapDirty();
-      MindMap.saveLibraryEdit?.();
-    };
-    const nextNew = day !== owner && next ? [...newDayEvents, next] : newDayEvents;
-    apply(nextOld, nextNew);
-    if (!fromDevice) pushHistory({ undo: () => apply(old, newDayEvents), redo: () => apply(nextOld, nextNew) });
-  }
   async function run(operation) {
     if (form.inert) return;
     form.inert = true;
@@ -19846,11 +20112,13 @@ function showCalendarEventForm(day, entry = null) {
   dialog.addEventListener('cancel', event => { if (form.inert) event.preventDefault(); });
   fields.eventTitle.oninput = () => fields.eventTitle.setCustomValidity('');
   fields.deleteEvent.onclick = () => {
-    if (!confirm(linked ? 'Delete this event from MindNote and its linked Android calendar?' : 'Delete this event?')) return;
-    run(async () => {
+    const remove = separate => run(async () => {
       if (linked) await MindMap.removeCalendarSystemEvent(day.calendar, prior.id);
-      save(null, linked);
+      commitCalendarEventEdit(owner, day, prior, record, null, separate, !!linked);
     });
+    if (occurrence) chooseCalendarEditScope(true, remove);
+    else if (confirm(linked ? 'Delete this event from MindNote and its linked Android calendar?' :
+      prior?.repeat ? 'Delete every occurrence in this series?' : 'Delete this event?')) remove(false);
   };
   form.onsubmit = event => {
     event.preventDefault();
@@ -19860,21 +20128,30 @@ function showCalendarEventForm(day, entry = null) {
       fields.eventTitle.reportValidity();
       return;
     }
-    if ((!prior || owner !== day) && (day.calendarEvents?.length || 0) >= 256) {
+    if ((!prior || (!prior.repeat && owner !== day)) && !record && (day.calendarEvents?.length || 0) >= 256) {
       status.textContent = 'This day already has 256 MindNote events.';
       return;
     }
-    const destination = fields.destination.value;
+    const destination = fields.destination.disabled ? '' : fields.destination.value;
+    const repeat = fields.repeatUnit.value ? sanitizeCalendarRepeat({
+      unit: fields.repeatUnit.value, interval: fields.repeatInterval.valueAsNumber,
+      until: fields.repeatEnd.value === 'date' ? fields.repeatUntil.value : null,
+      count: fields.repeatEnd.value === 'count' ? fields.repeatCount.valueAsNumber : null,
+      exceptions: prior?.repeat?.exceptions
+    }) : null;
+    if (fields.repeatUnit.value && !repeat) { status.textContent = 'Choose a valid repeat interval and ending.'; return; }
     const next = sanitizeCalendarEvent({ id: prior?.id || MindMap.newCalendarEventId(), title: fields.eventTitle.value,
       time: fields.eventTime.value, duration: fields.duration.valueAsNumber, location: fields.eventLocation.value,
-      notes: fields.notes.value, reminder: destination && fields.reminder.value !== '' ? Number(fields.reminder.value) : null });
+      notes: fields.notes.value, repeat, reminder: destination && fields.reminder.value !== '' ? Number(fields.reminder.value) : null });
     if (!next) return;
     if (linked && !destination && !confirm('Remove this event and its reminder from the linked Android calendar?')) return;
-    run(async () => {
+    const save = separate => run(async () => {
       if (destination) await MindMap.saveCalendarSystemEvent(day.calendar, next, destination);
       else if (linked) await MindMap.removeCalendarSystemEvent(day.calendar, next.id);
-      save(next, !!(linked || destination));
+      commitCalendarEventEdit(owner, day, prior, record, next, separate, !!(linked || destination));
     });
+    if (occurrence) chooseCalendarEditScope(false, save);
+    else save(false);
   };
   dialog.showModal();
 }
@@ -19948,6 +20225,7 @@ function openCalendarMonth(archive, date) {
       day.setRolled(false, { animate: false });
       fadeIn(day);
     }
+    invalidateCalendarEvents();
     layoutCalendarGrid(month);
     if (month.el.isConnected) {
       setNodePos(month);
@@ -21394,7 +21672,7 @@ const persistence = {
     activeJmmId = null;
     applyBrushSettings();
     nodes.forEach(n => n.el.remove());
-    nodes.length = 0;
+    clearLiveNodes();
     const idMap = {};
     snapshot.nodes.forEach(nd => {
       const n = createNode(nd.titleHtml || nd.text, nd.x, nd.y, null, nd.type || 'normal');
@@ -21456,7 +21734,7 @@ function loadMap(id) {
   applyCanvasBackground();
   navStack.push(id, map.name);
   nodes.forEach(n => n.el.remove());
-  nodes.length = 0;
+  clearLiveNodes();
   const idMap = {};
   map.nodes.forEach(nd => {
     const n = createNode(nd.titleHtml || nd.text, nd.x, nd.y, null, nd.type || 'normal');
@@ -21497,8 +21775,8 @@ function goBackMap() {
     rememberJmmLayout();
     const prev = mapHistory.pop();
     nodes.forEach(n => n.el.remove());
-    nodes.length = 0;
-    prev.nodes.forEach(n => { nodes.push(n); content.appendChild(n.el); });
+  clearLiveNodes();
+  prev.nodes.forEach(n => { addLiveNode(n); content.appendChild(n.el); });
     activeJmmId = prev.documentId;
     applyBrushSettings(prev.brushSettings);
     canvasBackground = prev.background;
@@ -24016,7 +24294,7 @@ function removeNode(n, { refreshQueries = true, nextSelection } = {}) {
     MindMap.closeVideoNote?.(x);
     if (x.el) x.el.remove();
   });
-  nodes = nodes.filter(x => !ids.has(x.id));
+  removeLiveNodes(new Set(subtree));
   const replacement = hasNodeBox(nextSelection) ? nextSelection : null;
   refreshNodeSelection(replacement || parent || nodes[0], { pan: !!replacement });
   if (!parent) renderMapTaskbar();
@@ -24029,7 +24307,7 @@ function removeNode(n, { refreshQueries = true, nextSelection } = {}) {
 function restoreSubtree(subtree, parent, idx) {
   const ids = new Set(subtree.map(x => x.id));
   // Re-add to nodes array
-  subtree.forEach(x => { if (!nodes.includes(x)) nodes.push(x); });
+  subtree.forEach(x => { if (!nodes.includes(x)) addLiveNode(x); });
   // Re-attach root of subtree to parent
   if (parent) {
     parent.children.splice(idx >= 0 ? idx : parent.children.length, 0, subtree[0]);
@@ -24085,7 +24363,7 @@ function recordAdd(n, { shadows = [], selection = n } = {}) {
     redo: () => {
       const restore = node => {
         if (nodes.includes(node)) return;
-        nodes.push(node);
+        addLiveNode(node);
         mountBranchNode(node);
         for (const child of node.children) restore(child);
       };
@@ -24242,7 +24520,7 @@ canvas.addEventListener('pointerup', () => {
     pushHistory({ undo: () => s.remove(), redo: () => parent && parent.appendChild(s) });
     // Sync to shadow boards
     if (selected && selected.type === 'board' && !selected._isShadow) {
-      nodes.filter(sh => sh._isShadow && sh._source === selected && sh.type === 'board').forEach(sh => {
+      nodeShadows(selected).filter(sh => sh.type === 'board').forEach(sh => {
         const clone = s.cloneNode(true);
         clone._pts = s._pts.slice();
         clone._widths = (s._widths || []).slice();
@@ -24261,7 +24539,7 @@ canvas.addEventListener('pointerup', () => {
       ensureLayer(src).appendChild(clone);
       updateStroke(clone);
       // Also sync to other shadows of the same source
-      nodes.filter(sh => sh._isShadow && sh._source === src && sh !== selected && sh.type === 'board').forEach(sh => {
+      nodeShadows(src).filter(sh => sh !== selected && sh.type === 'board').forEach(sh => {
         const c2 = s.cloneNode(true);
         c2._pts = s._pts.slice();
         c2._widths = (s._widths || []).slice();
@@ -24394,7 +24672,7 @@ function updateTaskStatus(n) {
 function toggleNodeCheckmark(view) {
   const source = view._source || view;
   const checked = !source.checked;
-  const shadows = nodes.filter(node => node._source === source);
+  const shadows = nodeShadows(source);
   for (const node of [source, ...shadows]) {
     node.checked = checked;
     for (let parent = node.parent; parent; parent = parent.parent) {
@@ -25162,7 +25440,7 @@ function syncShadowNodes(queryNode, matches) {
         changed = true;
       } else {
         unused.delete(shadow);
-        shadow._source = source;
+        setShadowSource(shadow, source);
         const nestedRoot = !!(source._inBody && source.isNestedMapRoot && source.parent === parent._source);
         const inBody = !!parent._inBody || nestedRoot;
         if (shadow.parent !== parent || !!shadow.isNestedMapRoot !== nestedRoot || !!shadow._inBody !== inBody) {
@@ -25208,24 +25486,24 @@ function syncShadowNodes(queryNode, matches) {
   return changed;
 }
 function clearShadowNodes(queryNode) {
+  const removed = new Set();
   function removeShadowTree(n) {
     (n.children || []).slice().forEach(c => { if (c._isShadow) removeShadowTree(c); });
     const idx = queryNode.children.indexOf(n);
     if (idx >= 0) queryNode.children.splice(idx, 1);
-    const ni = nodes.indexOf(n);
-    if (ni >= 0) nodes.splice(ni, 1);
+    removed.add(n);
     if (n.el) n.el.remove();
   }
   const shadows = (queryNode.children || []).filter(c => c._isShadow);
   shadows.forEach(removeShadowTree);
+  if (removed.size) removeLiveNodes(removed);
   if (shadows.length) refreshNodeSelection(queryNode);
 }
 function createShadowNode(source, parent, attachmentOverlay = false, { includeChildren = true } = {}) {
   if (source._isShadow || source === parent) return null;
   const sh = createNode(source.titleHtml || escapeHtml(source.text), parent.x - 200, parent.y + 40, parent);
   sh._isShadow = true;
-  sh._sourceId = source.id;
-  sh._source = source;
+  setShadowSource(sh, source);
   sh.side = parent.side;
   sh.el.classList.add('shadow');
   sh.el.style.borderStyle = 'dotted';
@@ -26027,6 +26305,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
       ...source, ...detachedShadowAppearance(source)
     });
     Object.assign(copy, fields);
+    if (copy.calendarEvents) copy.calendarEvents = copy.calendarEvents.map(event => ({ ...event, id: createJmmId() }));
+    if (copy.calendarEvent) copy.calendarEvent = { ...copy.calendarEvent, id: createJmmId() };
     copy.bodyW = source.bodyW;
     copy.bodyH = source.bodyH;
     copy.pillW = source.pillW;
@@ -26258,8 +26538,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
-  const SCHEMA_VERSION = 18;
-  const MINDNOTE_VERSION = '1.0.193';
+  const SCHEMA_VERSION = 19;
+  const MINDNOTE_VERSION = '1.0.195';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -26326,6 +26606,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
 
   function jmmSchemaVersion(records) {
+    if (records.some(node => node.calendarEvent || node.calendarEvents?.some(event => event.repeat))) return 19;
     if (records.some(node => node.entryForm?.version === 2)) return 18;
     if (records.some(node => node.entryForm)) return 17;
     if (records.some(node => node.bodyType === 'audio')) return 16;
@@ -27337,7 +27618,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     entryDraftSession = { owner, root, returnToForm, history: { undo: [], redo: [], limit: 100 } };
     if (draft) {
       for (const node of collectSubtree(root)) {
-        nodes.push(node);
+        addLiveNode(node);
         if (node === root) content.append(root.el);
         else mountBranchNode(node);
       }
@@ -27359,7 +27640,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       node.boardHandle?.remove();
       MindMap.closeVideoNote?.(node);
     }
-    nodes = nodes.filter(node => !branch.has(node));
+    removeLiveNodes(branch);
     entryDraftSession = null;
     document.body.classList.remove('editing-entry-draft');
     if (writableFormNode(draft.owner)) select(draft.owner);
@@ -27479,7 +27760,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
           if (child.root) {
             parent.children.push(child.root);
             for (const node of collectSubtree(child.root)) {
-              nodes.push(node);
+              addLiveNode(node);
               mountBranchNode(node);
             }
           } else {
@@ -27497,7 +27778,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
               draft.children = [];
               child.draft = null;
               for (const node of root.children) node.parent = root;
-              for (const node of collectSubtree(root).slice(1)) nodes.push(node);
+              for (const node of collectSubtree(root).slice(1)) addLiveNode(node);
             }
             mountBranchNode(root);
             for (const node of collectSubtree(root).slice(1)) mountBranchNode(node);
@@ -28306,7 +28587,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       else {
         node.attachment = file;
         if (JMM_IMAGE_MIME.test(file.mimeType) || file.mimeType === 'application/pdf') {
-          for (const visible of nodes.filter(n => (n === node || n._source === node) && !n.rolledUp)) {
+          for (const visible of [node, ...nodeShadows(node)].filter(n => !n.rolledUp)) {
             renderAttachment(visible, visible.el.querySelector(':scope > .body > .body-content'));
           }
         }
@@ -29478,7 +29759,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
         owner.bodyHtml = bodyHtmlWithInk(owner, ink.outerHTML);
       }
       owner.imageCrop = sanitizeImageCrop(crop);
-      for (const view of [owner, ...nodes.filter(n => n._source === owner)]) {
+      for (const view of [owner, ...nodeShadows(owner)]) {
         if (!view.rolledUp) renderAttachment(view, view.el.querySelector(':scope > .body > .body-content'));
       }
       markMapDirty();
@@ -29711,14 +29992,14 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const index = placement.parent.children.indexOf(node);
     if (index !== -1) placement.parent.children.splice(index, 1);
     const removing = new Set(subtree);
-    nodes = nodes.filter(item => !removing.has(item));
+    removeLiveNodes(removing);
     subtree.forEach(item => item.el.remove());
     placement.parent.updateFoldBtn?.();
   }
 
   function restoreLayerObject({ node, placement, subtree }) {
     for (const item of subtree) {
-      if (!nodes.includes(item)) nodes.push(item);
+      if (!nodes.includes(item)) addLiveNode(item);
     }
     attachDroppedNode(node, placement);
   }
@@ -34448,6 +34729,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       }
       if (events.size) node.calendarEvents = [...events.values()];
     }
+    const calendarEvent = sanitizeCalendarEvent(raw.calendarEvent);
+    if (calendarEvent) node.calendarEvent = calendarEvent;
     if (node.calendar?.length === 7 && calendarDate(node.calendar) && raw.bodyType === 'canvas') {
       const cellSize = value => {
         const [width, height] = Array.isArray(value) ? value : [];
@@ -34713,6 +34996,12 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
         n.parentId = mapId(n.parentId);
         if (!byId.has(n.parentId)) throw new Error('Missing parent node');
       }
+      if (n.calendarEvent && byId.get(n.parentId)?.calendar?.length !== 10) {
+        const event = n.calendarEvent;
+        n.bodyHtml ||= '<p>' + escapeHtml([event.time, event.location].filter(Boolean).join(' · ')) + '</p>'
+          + event.notes.split('\n').filter(Boolean).map(line => '<p>' + escapeHtml(line) + '</p>').join('');
+        delete n.calendarEvent;
+      }
     }
     const depths = new Map();
     for (const n of records) {
@@ -34803,7 +35092,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     currentMapId = null;
     nodes.forEach(node => MindMap.closeVideoNote?.(node));
     nodes.forEach(n => n.el.remove());
-    nodes.length = 0;
+    clearLiveNodes();
     const nodeMap = new Map();
     const minimizedRoots = [];
     let rootCount = 0;
@@ -34845,8 +35134,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       const source = nodeMap.get(record.shadowSourceId);
       if (source && source !== n) {
         n._isShadow = true;
-        n._source = source;
-        n._sourceId = source.id;
+        setShadowSource(n, source);
         n._convertible = record.convertibleShadow;
         n.el.classList.add('shadow');
       }
@@ -34872,7 +35160,8 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       n.pages?.forEach(page => { page.html = updateInlineValues(page.html); });
       n.contentElements.forEach(element => { element.content = updateInlineValues(element.content); });
       applyBoardBackground(n);
-      if (n._inBody) {
+      if (n.calendarEvent) n.el.remove();
+      else if (n._inBody) {
         const container = nodeContainer(n);
         container.appendChild(n.el);
         n.el.style.pointerEvents = 'auto';
@@ -34941,6 +35230,24 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     return isZip ? readJmmArchive(bytes) : JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
   }
   const libraryDialog = document.getElementById('mapLibrary');
+  const tutorialLink = document.getElementById('mapLibraryTutorial');
+  if (useNativeJmmSave) {
+    const preview = document.getElementById('mapTutorialPreview');
+    const frame = preview.querySelector('iframe');
+    // Older wrappers can display the guide without replacing the working map.
+    tutorialLink.addEventListener('click', event => {
+      if (tutorialLink.protocol === 'mindnote:') return;
+      event.preventDefault();
+      frame.src = tutorialLink.href;
+      preview.showModal();
+    });
+    preview.addEventListener('close', () => frame.removeAttribute('src'));
+  }
+  window.MindMap.enableNativeTutorialLink = () => {
+    if (!useNativeJmmSave) return;
+    tutorialLink.href = 'mindnote:open-tutorial';
+    tutorialLink.removeAttribute('target');
+  };
   document.getElementById('mapLibraryVersion').textContent = 'HTML version ' + MINDNOTE_VERSION;
   const libraryUpdate = document.getElementById('mapLibraryUpdate');
   const libraryClose = document.getElementById('mapLibraryClose');
@@ -35558,8 +35865,11 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       allDay, start, end, source: source.label };
   }
 
-  function refreshCalendarDays() {
-    for (const day of nodes) if (day.el.isConnected && calendarMonthForDay(day)) updateCalendarDay(day);
+  function refreshCalendarDays(container) {
+    for (const day of nodes) {
+      const month = day.el.isConnected && calendarMonthForDay(day);
+      if (month && (!container || (calendarArchiveFor(month) || month) === container)) updateCalendarDay(day);
+    }
   }
 
   function loadCalendarSources(month, force = false) {
@@ -35622,11 +35932,12 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     return activeJmmId + '/' + id;
   }
 
-  function localCalendarRow(owner, event, live, day) {
+  function localCalendarRow({ owner, event, record }, live, day) {
     const date = live && new Date(live.start);
     const time = date ? `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}` : event.time;
     return { ...event, ...(live ? externalCalendarRow(live, day) : {}), time,
-      start: live?.start ?? new Date(day + 'T' + time).getTime(), localId: event.id, ownerId: owner.id };
+      start: live?.start ?? new Date(day + 'T' + time).getTime(), localId: event.id, ownerId: owner.id,
+      recordId: record?.id, repeat: !!event.repeat, occurrence: !!event.repeat && day !== owner.calendar };
   }
 
   MindMap.calendarRows = day => {
@@ -35634,12 +35945,12 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     const month = key.slice(0, 7);
     const system = calendarMonths.get(calendarCacheKey('system', month));
     const linked = system?.links;
-    const monthNode = day.parent;
+    const local = calendarLocalEvents(day);
     const entries = [];
-    for (const owner of monthNode.children) for (const event of owner.calendarEvents || []) {
-      const live = linked?.get(calendarEventKey(event.id));
-      if ((live ? localDateKey(new Date(live.start)) : owner.calendar) !== key) continue;
-      entries.push(localCalendarRow(owner, event, live, key));
+    for (const entry of local.entries) {
+      const live = !entry.event.repeat && linked?.get(calendarEventKey(entry.event.id));
+      if (live && localDateKey(new Date(live.start)) !== key) continue;
+      entries.push(localCalendarRow(entry, live, key));
     }
     for (const provider of calendarProviders) {
       const prefs = calendarPreferences[provider];
@@ -35649,9 +35960,9 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
         if (event.link?.startsWith(activeJmmId + '/')) {
           const id = event.link.split('/')[1];
           if (entries.some(entry => entry.localId === id)) continue;
-          const owner = nodes.find(node => node.calendarEvents?.some(item => item.id === id));
-          if (owner && localDateKey(new Date(event.start)) === key) {
-            entries.push(localCalendarRow(owner, owner.calendarEvents.find(item => item.id === id), event, key));
+          const entry = local.byId.get(id);
+          if (entry && !entry.event.repeat && localDateKey(new Date(event.start)) === key) {
+            entries.push(localCalendarRow(entry, event, key));
             continue;
           }
         }
@@ -36359,7 +36670,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     const roots = records => records.filter(record => record.parentId === null).map(record => record.id);
     if (!sameJmmValue(roots(map.nodes), roots(previous.nodes))) return null;
     const ordinaryTreeNote = record => record.type === 'normal' && !record.inBody && !record.isNestedMapRoot &&
-      record.shadowSourceId == null && !record.calendar && !record.query && !record.attachment && !record.pages &&
+      record.shadowSourceId == null && !record.calendar && !record.calendarEvent && !record.query && !record.attachment && !record.pages &&
       !record.contentElements?.length && !record.tableSchema?.length && !record.choiceOptionsFormula &&
       ['richtext', 'document', undefined].includes(record.bodyType);
     const added = map.nodes.filter(record => !oldRecords.has(record.id));
@@ -36462,7 +36773,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       node.el.remove();
       live.delete(node.id);
     }
-    if (removed.length) nodes = nodes.filter(node => remoteIds.has(node.id));
+    if (removed.length) removeLiveNodes(new Set(removed));
     for (const record of added) {
       const { parentId, inBody, boardInk, progress, ...fields } = record;
       const parent = live.get(parentId);
@@ -39000,6 +39311,23 @@ function goToShadowSource(source, { temporary = false } = {}) {
     if (tiptapEditor || bodyAnnotationNode) closeTiptapEditor({ reflow: false });
     while (editorSaved) setMaximized(false);
     setMapMinimized(mainMapRoot(source), false);
+    if (source.calendarEvent) {
+      const day = source.parent;
+      const month = calendarMonthForDay(day);
+      if (month) {
+        setLinkedNodeReveal(null);
+        const archive = calendarArchiveFor(month);
+        if (archive) openCalendarMonth(archive, calendarDate(day.calendar));
+        else setMaximized(true, month);
+        select(day, { part: 'body' });
+        const entry = MindMap.calendarRows(day).find(row => row.recordId === source.id);
+        if (entry) {
+          if (isReadingNote(day)) showCalendarEventDetails(entry);
+          else showCalendarEventForm(day, entry);
+        }
+        return;
+      }
+    }
     if (temporary) {
       const branches = new Map();
       for (let child = source; child.parent; child = child.parent) {
@@ -39024,7 +39352,7 @@ function goToShadowSource(source, { temporary = false } = {}) {
 
 function resolveCrossLink(target) {
   if (!target) return;
-  if (mainMapRoot(target)?.minimized) {
+  if (target.calendarEvent || mainMapRoot(target)?.minimized) {
     goToShadowSource(target);
     return;
   }
@@ -39046,7 +39374,7 @@ function convertShadow(shadow) {
   shadow._convertible = false;
   if (shadow.el) shadow.el.classList.remove('shadow');
   // Detach from source updates
-  shadow._source = null;
+  setShadowSource(shadow, null);
   applyDepthColors([shadow]);
   updateRollButtons([shadow]);
   shadow.updatePillWidth(false);

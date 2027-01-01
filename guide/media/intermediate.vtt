@@ -1,0 +1,10 @@
+WEBVTT
+
+00:00.000 --> 00:09.000
+On this Kanban board, select Review prototype in the Inbox column.
+
+00:09.000 --> 00:18.000
+Hold Shift and press the Right arrow. The card moves to In Progress. It is now a child of that column.
+
+00:18.000 --> 00:27.000
+Undo puts the card back. Shift with Up or Down reorders cards inside the same column.
