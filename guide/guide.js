@@ -17,12 +17,15 @@ function openBranch(scroll = false) {
   const active = target?.closest('.level') || levels[0];
   for (const level of levels) {
     level.hidden = level !== active;
-    if (level.hidden) level.querySelector('video').pause();
+    if (level.hidden) level.querySelector('video')?.pause();
   }
   for (const branch of branches) {
     if (branch.hash === '#' + active.id) branch.setAttribute('aria-current', 'true');
     else branch.removeAttribute('aria-current');
   }
+  const referenceLink = document.querySelector('.masthead a[href="#reference"]');
+  if (active.id === 'reference') referenceLink.setAttribute('aria-current', 'true');
+  else referenceLink.removeAttribute('aria-current');
   if (target?.matches('details')) target.open = true;
   if (scroll && target?.closest('.level')) target.scrollIntoView();
 }
@@ -55,10 +58,11 @@ function createResult(entry) {
 
 async function search() {
   const id = ++searchRequest;
-  const phrase = normalize(input.value);
+  const raw = input.value.trim().toLowerCase();
+  const phrase = normalize(raw);
   list.replaceChildren();
-  results.hidden = phrase.length === 0;
-  if (!phrase) return;
+  results.hidden = raw.length === 0;
+  if (!raw) return;
   if (!indexRequest) {
     indexRequest = fetch(form.dataset.index).then(response => {
       if (!response.ok) throw new Error('Index unavailable');
@@ -73,15 +77,20 @@ async function search() {
     const entries = await indexRequest;
     if (id !== searchRequest) return;
     const words = phrase.split(' ');
-    const matches = entries.filter(entry => (!scope.value || scope.value === entry.level) && wordMatches(entry.text, words))
+    const matches = entries.filter(entry => (!scope.value || scope.value === entry.level) &&
+      (entry.symbols?.some(symbol => symbol.toLowerCase() === raw) || (phrase && wordMatches(entry.text, words))))
       .map(entry => {
         const title = normalize(entry.title);
-        const score = (title.includes(phrase) ? 10 : 0) + (wordMatches(title, words) ? 4 : 0) +
-          (normalize(entry.summary).includes(phrase) ? 2 : 0);
+        const score = (entry.title.toLowerCase() === raw ? 24 : 0) +
+          (entry.symbols?.some(symbol => symbol.toLowerCase() === raw) ? 14 : 0) +
+          (phrase && title.includes(phrase) ? 10 : 0) + (phrase && wordMatches(title, words) ? 4 : 0) +
+          (phrase && normalize(entry.summary).includes(phrase) ? 2 : 0);
         return { entry, score };
       })
       .sort((a, b) => b.score - a.score);
-    status.textContent = matches.length ? matches.length + (matches.length === 1 ? ' lesson found' : ' lessons found') : 'No lessons found. Try another term or search all levels.';
+    const kind = matches.some(({ entry }) => entry.level === 'reference') ? 'result' : 'lesson';
+    status.textContent = matches.length ? matches.length + ' ' + kind + (matches.length === 1 ? ' found' : 's found')
+      : 'No lessons or reference entries found. Try another term or widen the search scope.';
     list.replaceChildren(...matches.map(({ entry }) => createResult(entry)));
   } catch {
     if (id === searchRequest) status.textContent = 'Search is unavailable. You can still browse the tutorial map.';

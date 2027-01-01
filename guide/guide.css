@@ -71,6 +71,7 @@ h1 { font-size: clamp(3rem, 6vw, 5.15rem); line-height: .98; letter-spacing: -.0
 [data-level="power"] { --level: #925015; --tint: #f6e9d8; }
 [data-level="wizard"] { --level: #745189; --tint: #f0e7f5; }
 [data-level="demigod"] { --level: #924963; --tint: #f7e7ed; }
+[data-level="reference"] { --level: #32536e; --tint: #e6edf2; }
 .level { padding: 28px 0 35px; }
 .level-head { display: flex; gap: 12px; align-items: center; }
 .level-head h2 { font-size: clamp(1.65rem,4vw,2.3rem); letter-spacing: -.045em; }
@@ -91,6 +92,19 @@ h1 { font-size: clamp(3rem, 6vw, 5.15rem); line-height: .98; letter-spacing: -.0
 .transcript { margin-top: 13px; border-top: 1px solid var(--line); padding-top: 11px; }
 .transcript summary, .lesson-list summary { cursor: pointer; }
 .transcript summary { color: var(--aqua); font-size: .89rem; font-weight: 710; }
+.masthead a[aria-current="true"] { text-decoration: underline; text-underline-offset: 4px; }
+.reference-intro { max-width: 68ch; color: var(--muted); margin: 4px 0 14px; }
+.reference-nav { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 26px; }
+.reference-nav a { padding: 5px 10px; border: 1px solid #c4d2d8; border-radius: 7px; background: var(--white); font-size: .86rem; text-decoration: none; }
+.reference-nav a:hover, .reference-nav a:focus-visible { background: var(--tint); }
+.reference-section { margin-top: 25px; }
+.reference-section > h3 { margin-bottom: 8px; font-size: 1.11rem; }
+.reference .lesson-body p { max-width: 82ch; }
+.reference-example { margin: 15px 0 0; }
+.reference-example figcaption { font-size: .87rem; font-weight: 700; }
+.reference-example pre { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reference-example p { font-size: .86rem; }
+.reference-related { display: flex; flex-wrap: wrap; gap: 5px 12px; margin-top: 14px; font-size: .85rem; }
 .lesson-list details + details { border-top: 1px solid var(--line); }
 .lesson-list summary { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; padding: 15px 16px; font-weight: 730; }
 .lesson-list summary::after { content: "+"; color: var(--level); grid-column: 2; grid-row: 1; font-size: 1.1rem; line-height: 1.2; }
@@ -122,6 +136,7 @@ h1 { font-size: clamp(3rem, 6vw, 5.15rem); line-height: .98; letter-spacing: -.0
   .wrap { width: calc(100% - 28px); }
   .masthead-inner { min-height: 58px; }
   .masthead nav a:first-child, .identity > span:last-child { display: none; }
+  .masthead nav { gap: 9px; }
   .intro { grid-template-columns: 1fr; gap: 20px; padding: 30px 0 20px; }
   .intro p { font-size: .97rem; margin-top: 12px; }
   .search-panel { width: 100%; }

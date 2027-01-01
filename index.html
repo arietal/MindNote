@@ -3715,19 +3715,14 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     position: absolute; inset-inline: 8px; bottom: 12px; z-index: 4;
     display: flex; gap: 4px; pointer-events: none;
   }
-  .node:not(.selected) > .model-node-body > .body-content > .model-node-view > .model-node-controls { display: none; }
+  .node:not(.selected[data-focus-part="body"]) > .model-node-body > .body-content > .model-node-view > .model-node-controls { display: none; }
   .model-node-controls > button { position: static; pointer-events: auto; white-space: nowrap; }
+  .model-node-controls { flex-wrap: wrap; }
   .model-node-controls > button:focus-visible { outline: 2px solid #1976d2; outline-offset: 2px; }
-  :is(.model-wireframe-button, .model-hidden-lines-button)[aria-pressed="true"] { background: #15496b; color: #fff; border-color: #15496b; }
+  :is(.model-wireframe-button, .model-hidden-lines-button, .model-rotation-lock)[aria-pressed="true"] { background: #15496b; color: #fff; border-color: #15496b; }
   @container (max-width: 245px) {
-    .model-node-controls > button:first-child > span,
-    .model-node-controls > .model-wireframe-button > svg { display: none; }
-    .model-node-controls:has(.model-hidden-lines-button:not([hidden])) > .model-wireframe-button > span { display: none; }
-    .model-node-controls:has(.model-hidden-lines-button:not([hidden])) > .model-wireframe-button > svg { display: block; }
-  }
-  @container (max-width: 145px) {
+    .model-node-controls > button { padding-inline: 6px; }
     .model-node-controls > button > span { display: none; }
-    .model-node-controls > .model-wireframe-button > svg { display: block; }
   }
   .canvas-model-display {
     position: absolute; inset: 0; z-index: 0; container-type: size; pointer-events: none;
@@ -4238,6 +4233,12 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .table-properties-dialog label { display: grid; gap: 4px; }
   .table-properties-dialog input, .table-properties-dialog button { min-height: 36px; font: inherit; }
   .table-properties-dialog small { display: block; margin-top: 5px; }
+  .table-preset-fields { display: grid; gap: 9px; margin: 12px 0 0; border: 1px solid #cbd4de; }
+  .table-preset-fields[hidden] { display: none; }
+  .table-preset-fields label:has(input) { display: flex; align-items: center; gap: 8px; }
+  .table-preset-fields select { font: inherit; padding: 5px; }
+  .table-preset-fields input[type="checkbox"] { min-height: 0; }
+  .ProseMirror [data-table-cursor] { outline: 2px solid #1976d2; outline-offset: -2px; }
   .table-properties-dialog footer, .table-property-background { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
   .table-properties-dialog footer { justify-content: flex-end; }
   .query-empty { color: #999; font-style: italic; padding: 4px 8px; }
@@ -4645,6 +4646,18 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   #canvasModeler { width: 100%; height: 100%; border-radius: 0; padding: 8px; }
   #canvasModeler .modeling-frame { grid-template-columns: 1fr; grid-template-rows: minmax(130px, 1fr) minmax(120px, 1fr); }
 }
+</style>
+<style id="tablePresets">
+  table[data-table-style="blue"] { --table-heading: #dceafa; }
+  table[data-table-style="banded"] { --table-heading: #ddece5; --table-band: #f0f7f3; }
+  table[data-table-style="contrast"] { --table-heading: #233f59; --table-heading-text: #fff; --table-band: #edf2f7; }
+  table[data-table-style] > tbody > tr:nth-child(even) > td { background-color: var(--table-band, transparent); }
+  table[data-table-style] > :is(thead, tbody, tfoot) > tr > th,
+  table[data-table-header-column="true"] > :is(thead, tbody, tfoot) > tr > :is(td, th):first-child {
+    background-color: var(--table-heading, #e8eff5);
+    color: var(--table-heading-text, inherit);
+    font-weight: 700;
+  }
 </style>
 </head>
 <body>
@@ -5439,7 +5452,26 @@ window.TiptapBundle = {
         this._updateTypingFormula(true);
         this._closeComposedFormula();
       });
-      this.pm.addEventListener('pointerup', (e) => this._reopenOnInsideTap(e));
+      this.pm.addEventListener('mousedown', event => {
+        const cell = tableNavigationTarget(event, this);
+        if (cell && (this._tableTraversal || editorTableCell(this) !== cell)) event.preventDefault();
+        else if (!cell && !event.target.closest(NOTE_GESTURE_CONTROLS + ', .table-editor-control, .row-grip, .col-grip')) {
+          leaveTableNavigation(this);
+        }
+      }, true);
+      this.pm.addEventListener('click', event => {
+        const cell = tableNavigationTarget(event, this);
+        if (!cell || (!this._tableTraversal && editorTableCell(this) === cell)) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (this._tableTraversal === cell) {
+          focusTableContent(this, cell);
+        } else selectTableCell(this, cell);
+      }, true);
+      this.pm.addEventListener('pointerup', event => {
+        const cell = tableNavigationTarget(event, this);
+        if (!this._tableTraversal && (!cell || editorTableCell(this) === cell)) this._reopenOnInsideTap(event);
+      });
       this.pm.addEventListener('click', (e) => this._reopenOnInsideTap(e));
       this.pm.addEventListener('contextmenu', event => {
         const cell = event.target.closest('td, th');
@@ -5548,6 +5580,7 @@ window.TiptapBundle = {
     }
     
     _onInput(typing = true) {
+      if (editorTableCell(this)) this._tableValuesDirty = true;
       if (typing) {
         this._commitFormulaOnExit();
         this._detectTypingFormula(true);
@@ -5981,6 +6014,10 @@ window.TiptapBundle = {
         if (source) this._showFormulaCell(previous, source);
         else delete previous.dataset.formulaChoice;
       }
+      if (this._tableValuesDirty) {
+        this._tableValuesDirty = false;
+        refreshEditorTableValues(this, cell);
+      }
       if (!cell) return;
       const source = tableFormulaSource(cell);
       if (!source) return;
@@ -6034,6 +6071,32 @@ window.TiptapBundle = {
     _onKeyDown(e) {
       cancelAnimationFrame(this._formulaArrowFrame);
       if (e.target.closest('.table-editor-control')) return;
+      if (this._tableTraversal || (e.key === 'Escape' && !e.isComposing && editorTableCell(this))) {
+        if (handleTableNavigation(this, e)) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
+      if (e.key === 'Escape' && !e.isComposing && !editorTableCell(this)) {
+        const selection = window.getSelection();
+        const span = this._formulaAt(selection?.anchorNode);
+        const source = span?.textContent.trim();
+        if (source?.startsWith('=')) {
+          const after = this._afterNode(span);
+          if (source.length > 1) this._showEvaluatedFormula(span, source);
+          else {
+            this._clearFormulaEditing(span);
+            this._typingFormula = null;
+            this._formulaAssist.dismiss();
+          }
+          selection.collapse(after, 0);
+          this._onUpdate?.({ editor: this });
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
       // Handle autocomplete navigation
       if (this._formulaAssist.handleKey(e)) return;
       if (this._singleLine && handleNodeCreationShortcut(e, this._formulaOwner, { titleEditor: true })) return;
@@ -6449,11 +6512,15 @@ window.TiptapBundle = {
     getHTML() {
       const controls = '#tableCellActions, .row-grip, .col-grip, .table-editor-control';
       const nodeLinks = 'a[href^="#node-"]:not([data-node-id], [data-node-ref]), a[href^="#jmm-"]:not([data-jmm-document])';
-      if (!this.pm.querySelector(controls + ', .formula-choice, .editing-formula-cell, ' + nodeLinks)) return this.pm.innerHTML || '';
+      if (!this.pm.querySelector(controls + ', .formula-choice, .editing-formula-cell, [data-table-cursor], ' + nodeLinks)) return this.pm.innerHTML || '';
       const copy = this.pm.cloneNode(true);
       copy.querySelectorAll(controls).forEach(control => control.remove());
       copy.querySelectorAll('.formula-choice').forEach(control => control.replaceWith(control.dataset.choiceText || ''));
       copy.querySelectorAll('.editing-formula-cell').forEach(cell => cell.classList.remove('editing-formula-cell'));
+      copy.querySelectorAll('[data-table-cursor]').forEach(cell => {
+        cell.removeAttribute('data-table-cursor');
+        cell.removeAttribute('tabindex');
+      });
       // The editor command records the entire formatted selection in one undo step.
       // Store its node address as markup understood by the existing JMM link readers.
       for (const link of copy.querySelectorAll(nodeLinks)) {
@@ -6666,7 +6733,7 @@ const JMM_LAYOUT_PREFIX = 'mindnote-layout-v1:';
 const jmmLayoutCache = new Map();
 const JMM_LAYOUT_KEYS = ['x', 'y', 'side', 'folded', 'rolledUp', 'boardW', 'boardH', 'bodyW',
   'bodyH', 'pillW', 'layoutMode', 'currentPage', '_manualSize', 'innerPanX', 'innerPanY', 'innerZoom', 'pdfPreview', 'imageScroll',
-  'noteScroll', 'bodyMode', 'bodyTool', 'modelNodeView', 'modelNodeCanvasOffset', 'minimized'];
+  'noteScroll', 'bodyMode', 'bodyTool', 'modelNodeView', 'modelPreviewLocked', 'modelNodeCanvasOffset', 'minimized'];
 const NOTE_DRAWING_TOOLS = ['pen', 'highlighter', 'eraser', 'select', 'lasso', 'brush-select', 'fill',
   'rect', 'circle', 'ellipse', 'triangle', 'diamond', 'line', 'arrow'];
 let multi = new Set();
@@ -7705,6 +7772,7 @@ function selectCanvasModel(view, id) {
 
 function editNotePartAt(node, part, event, hit = part === 'body'
   ? MindMap.pickCanvasModelAt(node, event.clientX, event.clientY) : null) {
+  if (part === 'body' && node.bodyType === 'model3d' && isReadingNote(node)) return;
   if (hit) {
     select(node, { part: 'body' });
     selectCanvasModel(node, hit.id);
@@ -7731,6 +7799,22 @@ function tapNotePart(node, part, down, up, target = down.target) {
   const control = target.closest(NOTE_GESTURE_CONTROLS);
   const axis = down.pointerType === 'touch' && target.closest('.canvas-model-axis');
   if (control && !axis) return;
+  const cell = !control && part === 'body' && !isReadingNote(node) && node.bodyMode !== 'draw'
+    && target.closest('td, th');
+  if (cell && hasTextBody(node) && !node.query && !cell.closest('.formula-table-result')) {
+    const host = node.el.querySelector(':scope > .body > .body-content');
+    const position = host ? [...host.querySelectorAll('td, th')].indexOf(cell) : -1;
+    if (position !== -1) {
+      const editor = openTiptapEditor(node, 'body');
+      const corresponding = editor?.view.dom.querySelectorAll('td, th')[position];
+      if (corresponding) {
+        selectTableCell(editor, corresponding);
+        if (down.pointerType === 'touch') keepOpeningTableTap(editor);
+        lastNoteTouchTap = null;
+        return;
+      }
+    }
+  }
   const hit = part === 'body' ? MindMap.pickCanvasModelAt(node, up.clientX, up.clientY) : null;
   // Touch target adjustment can pick a nearby axis handle when the finger taps the model.
   if (control && hit?.id !== Number(axis.closest('.canvas-model-display').dataset.modelId)) return;
@@ -7875,9 +7959,9 @@ function waitForTransitions(element, properties) {
   return Promise.allSettled(transitions.map(animation => animation.finished));
 }
 
-function selectAndPan(n) {
+function selectAndPan(n, options) {
   if (!editorMaximized) setMapMinimized(mainMapRoot(n), false);
-  select(n);
+  select(n, options);
   requestAnimationFrame(async () => {
     if (selected !== n || !n.el?.isConnected) return;
     await waitForTransitions(n.el, NODE_POSITION_TRANSITIONS);
@@ -9244,7 +9328,7 @@ function addChildOfType(type, parent = selected, attachment = null, { title, bod
   const selection = shadows.find(shadow => shadow.parent === parent) || child;
   recordAdd(child, { shadows, selection });
   layoutAffectedBranches([child, ...shadows]);
-  selectAndPan(selection);
+  selectAndPan(selection, type === 'model3d' ? { part: 'body' } : undefined);
   if (type === 'calendar') openCalendar(child);
   return child;
 }
@@ -9278,7 +9362,7 @@ function addSiblingOfType(type, current = selected, attachment = null, { before 
   const target = current === source ? sib : current.parent.children.find(n => n._source === sib) || sib;
   recordAdd(sib, { shadows, selection: target });
   fadeIn(sib);
-  selectAndPan(target);
+  selectAndPan(target, type === 'model3d' ? { part: 'body' } : undefined);
   if (type === 'calendar') openCalendar(sib);
 }
 let typeMenu = null;
@@ -13101,12 +13185,13 @@ document.addEventListener('pointerdown', (e) => {
   ptrs.set(e.pointerId, { clientX: e.clientX, clientY: e.clientY });
   if (panStart && ptrs.size > 1) endPanMode();
   const blank = isMapSurface(e.target);
-  if (!blank || e.button !== 0 || ptrs.size !== 1 || gesture !== 'idle' || mode !== 'select'
+  const lockedPreview = !!e.target.closest('.model-node-view[data-rotation-locked]') && !e.target.closest('button');
+  if ((!blank && !lockedPreview) || e.button !== 0 || ptrs.size !== 1 || gesture !== 'idle' || mode !== 'select'
       || editorMaximized || isEditing() || crossEdgeSource) return;
   panStart = {
     pointerId: e.pointerId, pointerType: e.pointerType, threshold: canvasDragThreshold(e),
     x: e.clientX, y: e.clientY, left: canvas.scrollLeft, top: canvas.scrollTop,
-    cloudId: Number(e.target.dataset.cloudNode)
+    cloudId: Number(e.target.dataset.cloudNode), lockedPreview
   };
 }, true);
 
@@ -13148,7 +13233,7 @@ document.addEventListener('pointermove', (e) => {
 document.addEventListener('pointerup', (e) => {
   ptrs.delete(e.pointerId);
   if (panStart?.pointerId === e.pointerId) {
-    if (gesture === 'idle' && Math.hypot(e.clientX - panStart.x, e.clientY - panStart.y) < panStart.threshold) {
+    if (!panStart.lockedPreview && gesture === 'idle' && Math.hypot(e.clientX - panStart.x, e.clientY - panStart.y) < panStart.threshold) {
       clearAllFocus();
       select(null, { cloud: nodes.find(node => node.id === panStart.cloudId && cloudFor(node)) || null });
     }
@@ -15042,7 +15127,7 @@ function openTiptapEditor(n, field, draft = null) {
   const editor = tiptapEditor;
   const startingText = editor.getText();
   requestAnimationFrame(() => {
-    if (editor !== tiptapEditor) return;
+    if (editor !== tiptapEditor || editor._tableTraversal) return;
     if (isFormula && !draft && editor.getText() === startingText) {
       editor.commands.focus();
       editor.editWholeFormula(editor.view.dom, isFormula);
@@ -15272,6 +15357,7 @@ function updateTableControls(editor) {
 }
 
 function editorTableCell(editor = tiptapEditor) {
+  if (editor?._tableTraversal?.isConnected) return editor._tableTraversal;
   const anchor = window.getSelection()?.anchorNode;
   const cell = (anchor?.nodeType === Node.ELEMENT_NODE ? anchor : anchor?.parentElement)?.closest('td, th');
   return cell && editor?.view.dom.contains(cell) ? cell : null;
@@ -15310,6 +15396,37 @@ function insertEmptyTableCell(row, before, header, text = '') {
   return cell;
 }
 
+function inheritedTableCells(table, rows, grid, sourceRow, insertion, width) {
+  if (!sourceRow || isTableHeading(sourceRow)) return [];
+  const preceding = rows.slice(0, insertion).map((row, index) => ({ row, index }))
+    .filter(({ row }) => !isTableHeading(row));
+  return Array.from({ length: width }, (_, column) => {
+    const entry = grid[sourceRow.rowIndex]?.[column];
+    const formula = entry?.row === sourceRow.rowIndex && entry.column === column && tableFormulaSource(entry.cell);
+    if (formula) return { formula };
+    if (preceding.length < 2 || table.dataset.tableRepeatValues === 'false') return null;
+    let repeated;
+    for (const { index } of preceding) {
+      const slot = grid[index]?.[column];
+      const cell = slot?.cell;
+      if (!cell || slot.row !== index || slot.column !== column || slot.endColumn !== column + 1
+          || tableFormulaSource(cell) || cell.querySelector('a, img, svg, table, input, select, audio, video, .note-attachment-chip')) return null;
+      const controls = '#tableCellActions, .table-editor-control, .row-grip, .col-grip';
+      let text = cell.textContent;
+      if (cell.querySelector(controls)) {
+        const copy = cell.cloneNode(true);
+        copy.querySelectorAll(controls).forEach(control => control.remove());
+        text = copy.textContent;
+      }
+      const type = cell.dataset.tableType;
+      const literal = cell.dataset.tableLiteral === text;
+      if (!text.trim() || (repeated && (repeated.text !== text || repeated.type !== type || repeated.literal !== literal))) return null;
+      repeated ??= { text, type, literal };
+    }
+    return repeated;
+  });
+}
+
 function changeColumnTrack(table, index, inserting) {
   const grid = tableCellGrid(table);
   const count = grid.reduce((width, slots) => Math.max(width, slots.length), 0);
@@ -15335,6 +15452,7 @@ function changeColumnTrack(table, index, inserting) {
 }
 
 function focusTableContent(editor, target) {
+  leaveTableNavigation(editor);
   editor.view.dom.focus({ preventScroll: true });
   const range = document.createRange();
   range.selectNodeContents(target);
@@ -15342,6 +15460,107 @@ function focusTableContent(editor, target) {
   const selection = window.getSelection();
   selection.removeAllRanges();
   selection.addRange(range);
+  editor._syncTableFormulaCell();
+}
+
+function tableNavigationTarget(event, editor) {
+  if (editor !== tiptapEditor || editingField !== 'body' || event.button !== 0 ||
+      event.target.closest(NOTE_GESTURE_CONTROLS + ', .table-editor-control, .row-grip, .col-grip')) return null;
+  const cell = event.target.closest('td, th');
+  return cell && editor.view.dom.contains(cell) ? cell : null;
+}
+
+function leaveTableNavigation(editor) {
+  const cell = editor._tableTraversal;
+  if (!cell) return;
+  cell.removeAttribute('data-table-cursor');
+  cell.removeAttribute('tabindex');
+  editor._tableTraversal = null;
+  editor.view.dom.contentEditable = 'true';
+}
+
+function selectTableCell(editor, cell) {
+  if (editor._tableTraversal === cell) return;
+  leaveTableNavigation(editor);
+  const selection = window.getSelection();
+  selection.removeAllRanges();
+  editor._commitFormulaOnExit(selection);
+  editor._syncTableFormulaCell();
+  editor._tableTraversal = cell;
+  editor.view.dom.contentEditable = 'false';
+  cell.setAttribute('data-table-cursor', '');
+  cell.tabIndex = -1;
+  cell.focus({ preventScroll: true });
+  revealTableCell(cell, true);
+  updateTableCellActions();
+  updateTableControls(editor);
+}
+
+function keepOpeningTableTap(editor) {
+  // The preview was replaced on pointerup. A synthesized click can land on
+  // another element and steal keyboard focus from the newly selected cell.
+  const controller = new AbortController();
+  const options = { capture: true, once: true, signal: controller.signal };
+  document.addEventListener('pointerdown', () => controller.abort(), options);
+  document.addEventListener('click', event => {
+    controller.abort();
+    if (editor !== tiptapEditor || !editor._tableTraversal ||
+        (event.pointerType !== 'touch' && !event.sourceCapabilities?.firesTouchEvents)) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    editor._tableTraversal.focus({ preventScroll: true });
+  }, options);
+}
+
+function tableFollowingLine(table) {
+  let target = table.nextSibling;
+  while (target && (target.nodeType === Node.COMMENT_NODE ||
+    (target.nodeType === Node.TEXT_NODE && !target.textContent.trim()))) target = target.nextSibling;
+  if (target && !target.matches?.('table, br, hr, img, svg, [contenteditable="false"]')) return target;
+  const paragraph = document.createElement('p');
+  paragraph.appendChild(document.createElement('br'));
+  table.after(paragraph);
+  return paragraph;
+}
+
+function handleTableNavigation(editor, event) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return false;
+  const selectedCell = editor._tableTraversal;
+  const cell = selectedCell || editorTableCell(editor);
+  const table = cell?.closest('table');
+  if (!table) return false;
+  const { key } = event;
+  if (key === 'Escape') {
+    if (selectedCell) focusTableContent(editor, tableFollowingLine(table));
+    else selectTableCell(editor, cell);
+    return true;
+  }
+  if (!selectedCell) return false;
+  if (key === 'Enter') {
+    focusTableContent(editor, cell);
+    return true;
+  }
+  if (key === 'Tab') {
+    const ordered = [...table.rows].flatMap(row => [...row.cells]);
+    const next = ordered[ordered.indexOf(cell) + (event.shiftKey ? -1 : 1)];
+    if (next) selectTableCell(editor, next);
+    else if (!event.shiftKey) changeTableStructure('appendRow', cell, editor);
+    return true;
+  }
+  if (!key.startsWith('Arrow')) return false;
+  const grid = tableCellGrid(table);
+  const entry = grid[cell.parentElement.rowIndex]?.find(slot => slot?.cell === cell);
+  if (!entry) return false;
+  const [row, column] = {
+    ArrowUp: [entry.row - 1, entry.column], ArrowDown: [entry.endRow, entry.column],
+    ArrowLeft: [entry.row, entry.column - 1], ArrowRight: [entry.row, entry.endColumn]
+  }[key];
+  const next = grid[row]?.[column]?.cell;
+  if (next) selectTableCell(editor, next);
+  else if (key === 'ArrowRight' && grid.flat().filter(Boolean).at(-1)?.cell === cell) {
+    focusTableContent(editor, tableFollowingLine(table));
+  }
+  return true;
 }
 
 function revealTableCell(cell, revealRow = false) {
@@ -15573,6 +15792,8 @@ function changeTableStructure(action, cell, editor = tiptapEditor) {
     const append = action === 'appendRow';
     const neighbor = append ? null : rows[before ? active.row : active.endRow - 1];
     const section = append ? [...table.tBodies].at(-1) || table.createTBody() : neighbor.parentElement;
+    const index = append ? rows.length : neighbor.rowIndex + (before ? 0 : 1);
+    const inherited = inheritedTableCells(table, rows, grid, cell.parentElement, index, width);
     const row = document.createElement('tr');
     section.insertBefore(row, append ? null : before ? neighbor : neighbor.nextElementSibling);
     rowIndex = row.rowIndex;
@@ -15587,7 +15808,11 @@ function changeTableStructure(action, cell, editor = tiptapEditor) {
         if (entry.cell.rowSpan && entry.endRow > rowIndex && !extended.has(entry)) entry.cell.rowSpan++;
         extended.add(entry);
       } else {
-        insertEmptyTableCell(row, null, header);
+        const value = header ? null : inherited[i];
+        const added = insertEmptyTableCell(row, null, header, value?.text);
+        if (value?.formula) added.dataset.formula = value.formula;
+        if (value?.type) added.dataset.tableType = value.type;
+        if (value?.literal) added.dataset.tableLiteral = value.text;
       }
     }
   } else if (action === 'deleteRow') {
@@ -15620,7 +15845,10 @@ function changeTableStructure(action, cell, editor = tiptapEditor) {
     const slots = nextGrid[Math.min(rowIndex, nextGrid.length - 1)];
     target = (slots[column] ?? slots.at(-1))?.cell || table.querySelector('td, th');
   }
-  if (target) focusTableContent(editor, target);
+    if (target) {
+      if (!empty && editor._tableTraversal) selectTableCell(editor, target);
+      else focusTableContent(editor, target);
+    }
   if (target && (insertingColumn || action === 'appendRow')) {
     revealTableCell(target, action === 'appendRow');
   }
@@ -15853,14 +16081,18 @@ function moveEditorRow(cell, delta, editor) {
   return true;
 }
 
-function finishTableEdit(editor) {
+function refreshEditorTableValues(editor, activeCell) {
   const owner = editor._formulaOwner;
   const evaluate = createFormulaEvaluator(namedFormulaNodes(nodes, owner, undefined, editor.view.dom)).expression;
   for (const cell of editor.view.dom.querySelectorAll('td, th')) {
-    if (cell.querySelector('.formula-editing')) continue;
+    if (cell === activeCell || cell.querySelector('.formula-editing')) continue;
     const source = tableFormulaSource(cell);
-    if (source) showTableFormulaValue(cell, source, (expr, report) => evaluate(expr, owner, report, cell));
+    if (source) showTableFormulaValue(cell, source, (expr, report) => evaluate(expr, owner, report, cell), editor._choiceHandler(cell));
   }
+}
+
+function finishTableEdit(editor) {
+  refreshEditorTableValues(editor);
   scheduleGripSync();
   updateTableCellActions();
   MindMap.markRecoveryChanged?.();
@@ -15900,15 +16132,7 @@ function handleTableKeys(editor, event) {
     if (text.toString().trim()) return false;
     leavingTable = !left && grid.findLast(row => row.length)?.at(-1)?.cell === cell;
     if (leavingTable) {
-      // Move past the table's controls to the first editable line following it.
-      target = table.nextSibling;
-      while (target && (target.nodeType === Node.COMMENT_NODE ||
-        (target.nodeType === Node.TEXT_NODE && !target.textContent.trim()))) target = target.nextSibling;
-      if (!target || target.matches?.('table, br, hr, img, svg, [contenteditable="false"]')) {
-        target = document.createElement('p');
-        target.appendChild(document.createElement('br'));
-        table.after(target);
-      }
+      target = tableFollowingLine(table);
     } else target = grid[entry.row]?.[left ? entry.column - 1 : entry.endColumn]?.cell;
   }
   if (!target || target === cell) return false;
@@ -15950,62 +16174,125 @@ function showTableProperties(kind, cell, editor) {
   dialog.innerHTML = '<form><h2></h2><div class="table-property-name" hidden>' +
     '<label>Variable name <input type="text" maxlength="161" aria-describedby="table-variable-hint"></label>' +
     '<small id="table-variable-hint"></small></div>' +
+    '<fieldset class="table-preset-fields" hidden><legend>Table layout</legend>' +
+    '<div><label for="tableStylePreset">Style</label><select id="tableStylePreset" name="style">' +
+    '<option value="">Default</option><option value="blue">Blue header</option>' +
+    '<option value="banded">Banded green</option><option value="contrast">High contrast</option></select></div>' +
+    '<label><input name="rowHeader" type="checkbox"> First row is a header</label>' +
+    '<label><input name="columnHeader" type="checkbox"> First column is a header</label>' +
+    '<label><input name="repeatValues" type="checkbox"> Carry forward repeated values</label></fieldset>' +
     '<div class="table-property-background"><button type="button" data-action="color">Background color <span class="color-chip"></span></button>' +
     '<button type="button" data-action="clear">Clear color</button></div>' +
     '<footer><button type="button" data-action="cancel">Cancel</button><button type="submit">Apply</button></footer></form>';
   dialog.querySelector('h2').textContent = label;
   const input = dialog.querySelector('input'), hint = dialog.querySelector('small');
+  const form = dialog.querySelector('form');
+  const options = form.elements;
+  if (kind === 'table') {
+    dialog.querySelector('.table-preset-fields').hidden = false;
+    options.style.value = table.dataset.tableStyle || '';
+    options.rowHeader.checked = !!table.rows[0] && isTableHeading(table.rows[0]);
+    // A typed table uses its header for the schema editor.
+    options.rowHeader.disabled = !!editingTableSchema && table === editor.view.dom.querySelector('table');
+    options.columnHeader.checked = table.dataset.tableHeaderColumn === 'true';
+    options.repeatValues.checked = table.dataset.tableRepeatValues !== 'false';
+  }
   const key = names[kind], shape = formulaTableShape(table);
   const alternatives = kind === 'row' ? shape.rows.filter((_, i) => i !== row.rowIndex)
     : kind === 'column' ? shape.columns.filter((_, i) => i !== column) : [];
+  const savedName = target?.dataset[key] || '';
+  const suggestedName = kind === 'row' ? shape.rows[row.rowIndex] : kind === 'column' ? shape.columns[column] : '';
+  const defaultName = savedName ? '' : suggestedName;
+  const enteredName = () => {
+    const name = input.value.trim();
+    return name === defaultName ? '' : name;
+  };
+  const automaticHint = kind === 'row' ? 'Use the first cell as the row name.'
+    : 'Use the header as the column name.';
   let background = target?.style.backgroundColor || '';
   if (key) {
     dialog.querySelector('.table-property-name').hidden = false;
-    input.value = target?.dataset[key] || '';
-    input.placeholder = kind === 'row' ? shape.rows[row.rowIndex] : kind === 'column' ? shape.columns[column] : 'parameters';
-    hint.textContent = kind === 'table' ? 'Use a name such as parameters, or @parameters for canvas-wide access.'
-      : kind === 'row' ? 'Leave blank to use the first cell as the row name.'
-      : 'Leave blank to use the header as the column name.';
+    input.value = savedName || defaultName;
+    input.placeholder = kind === 'table' ? 'parameters' : defaultName;
   } else input.disabled = true;
   function validate() {
-    const name = input.value.trim();
+    const name = enteredName();
     const error = !key || !name ? '' : !validFormulaName(name, kind === 'table')
       ? 'Start with a letter. Use letters, digits, or underscores in the rest of the name.'
       : alternatives.includes(name) ? 'Another ' + kind + ' already uses this name.' : '';
     input.setCustomValidity(error);
     if (error) hint.textContent = error;
-    else if (name) hint.textContent = 'Reference $' + name;
-    else hint.textContent = kind === 'table' ? 'Enter a variable name to reference this table in formulas.'
-      : kind === 'row' ? 'Leave blank to use the first cell as the row name.'
-      : 'Leave blank to use the header as the column name.';
+    else if (kind === 'table') hint.textContent = name ? 'Reference $' + name
+      : 'Use a name such as parameters, or @parameters for canvas-wide access.';
+    else if (name) hint.textContent = 'Reference $' + name + '. Clear it to restore automatic naming.';
+    else if (defaultName && alternatives.includes(defaultName)) {
+      hint.textContent = 'This generated name is shared. Enter a unique name to reference this ' + kind + '.';
+    } else hint.textContent = (defaultName ? 'Automatic name $' + defaultName + '. ' : '') + automaticHint;
   }
+  validate();
   input.addEventListener('input', validate);
   const pick = dialog.querySelector('[data-action="color"]');
   const preview = () => { pick.querySelector('.color-chip').style.backgroundColor = background; };
   preview();
   pick.onclick = () => showColorPicker(pick, background, color => { background = color; preview(); });
   dialog.querySelector('[data-action="clear"]').onclick = () => { background = ''; preview(); };
+  let focusCell = cell;
+  let applied = false;
+  const navigating = !!editor._tableTraversal;
+  const restoreCellFocus = () => {
+    if (!editor.view.dom.contains(focusCell)) return;
+    if (navigating) {
+      selectTableCell(editor, focusCell);
+      focusCell.focus({ preventScroll: true });
+    } else focusTableContent(editor, focusCell);
+  };
   dialog.querySelector('[data-action="cancel"]').onclick = () => dialog.close();
-  dialog.querySelector('form').onsubmit = event => {
+  form.onsubmit = event => {
     event.preventDefault();
     validate();
-    if (!dialog.querySelector('form').reportValidity() || !editor.view.dom.contains(cell)) return;
+    if (!form.reportValidity() || !editor.view.dom.contains(cell)) return;
     const item = kind === 'column' ? ensureTableColumn(table, column) : target;
-    const name = input.value.trim();
+    const name = enteredName();
     if (key && name) item.dataset[key] = name;
     else if (key) delete item.dataset[key];
     item.style.backgroundColor = background;
+    if (kind === 'table') {
+      if (options.style.value) table.dataset.tableStyle = options.style.value;
+      else delete table.dataset.tableStyle;
+      if (options.columnHeader.checked) table.dataset.tableHeaderColumn = 'true';
+      else delete table.dataset.tableHeaderColumn;
+      if (options.repeatValues.checked) delete table.dataset.tableRepeatValues;
+      else table.dataset.tableRepeatValues = 'false';
+      const header = table.rows[0];
+      if (header && !options.rowHeader.disabled && options.rowHeader.checked !== isTableHeading(header)) {
+        const tag = options.rowHeader.checked ? 'th' : 'td';
+        for (const old of [...header.cells]) {
+          if (old.localName === tag) continue;
+          const converted = document.createElement(tag);
+          for (const attribute of old.attributes) converted.setAttribute(attribute.name, attribute.value);
+          converted.append(...old.childNodes);
+          old.replaceWith(converted);
+          if (old === focusCell) focusCell = converted;
+        }
+      }
+    }
+    applied = true;
     dialog.close();
+    restoreCellFocus();
     finishTableEdit(editor);
   };
   dialog.addEventListener('close', () => {
     dialog.remove();
-    if (editor.view.dom.contains(cell)) focusTableContent(editor, cell);
+    if (!applied && !editorTableCell(editor)) restoreCellFocus();
   }, { once: true });
   dialog.addEventListener('keydown', event => event.stopPropagation());
   document.body.append(dialog);
   dismissPopupOnBackdrop(dialog, tableCellActions);
   dialog.showModal();
+  if (defaultName) {
+    input.focus();
+    input.select();
+  }
 }
 
 const tableCellActions = document.createElement('button');
@@ -20506,7 +20793,7 @@ function createFloatingAt(spot, type, attachment = null) {
   if (!n.parent) renderMapTaskbar();
   if (!body) sizeContent({ preserveView: true });
   if (body) drawBodyEdges();
-  select(selectedView);
+  select(selectedView, type === 'model3d' ? { part: 'body' } : undefined);
   if (n.attachmentAnchor && type === 'label') openTiptapEditor(selectedView, 'body');
   if (type === 'calendar') openCalendar(n);
   queueJmmLayoutSave();
@@ -25146,6 +25433,9 @@ function updateTableNodes(rebuild, candidates = nodes) {
       if (table) {
         if (table.dataset.tableVariable) replacement.dataset.tableVariable = table.dataset.tableVariable;
         if (table.dataset.tableSizing) replacement.dataset.tableSizing = table.dataset.tableSizing;
+        for (const key of ['tableStyle', 'tableHeaderColumn', 'tableRepeatValues']) {
+          if (table.dataset[key]) replacement.dataset[key] = table.dataset[key];
+        }
         replacement.style.backgroundColor = table.style.backgroundColor;
         const colgroup = table.querySelector(':scope > colgroup');
         if (colgroup) replacement.append(colgroup.cloneNode(true));
@@ -26539,7 +26829,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 19;
-  const MINDNOTE_VERSION = '1.0.195';
+  const MINDNOTE_VERSION = '1.0.196';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -26767,6 +27057,9 @@ function guardedObserver(name, callback, maxCalls = 50) {
             && source.matches('.formula-table-result, .formula-table-row, .formula-table-cell'))
           || (tag === 'table' && name === 'data-table-variable' && validFormulaName(value, true))
           || (tag === 'table' && name === 'data-table-sizing' && value === 'content')
+          || (tag === 'table' && name === 'data-table-repeat-values' && value === 'false')
+          || (tag === 'table' && name === 'data-table-header-column' && value === 'true')
+          || (tag === 'table' && name === 'data-table-style' && /^(blue|banded|contrast)$/.test(value))
           || (tag === 'col' && name === 'data-table-width' && value === 'auto')
           || (tag === 'tr' && name === 'data-table-row' && validFormulaName(value))
           || (tag === 'col' && name === 'data-table-column' && validFormulaName(value))
@@ -26921,6 +27214,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (NOTE_DRAWING_TOOLS.includes(raw.bodyTool)) layout.bodyTool = raw.bodyTool;
     const modelView = sanitizeModelNodeView(raw.modelNodeView);
     if (modelView) layout.modelNodeView = modelView;
+    if (typeof raw.modelPreviewLocked === 'boolean') layout.modelPreviewLocked = raw.modelPreviewLocked;
     if (raw.modelNodeCanvasOffset === false) layout.modelNodeCanvasOffset = false;
     for (const key of ['folded', 'rolledUp', '_manualSize', 'minimized']) {
       if (typeof raw[key] === 'boolean') layout[key] = raw[key];
@@ -32133,7 +32427,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
 <title>${title}</title>
 <style>body{max-width:820px;margin:32px auto;padding:0 16px;font:16px/1.55 system-ui;color:#253641}
 img,object{display:block;max-width:100%;margin:8px 0}object{width:100%;height:80vh}figure{margin:16px 0}
-table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</style>
+table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}
+${document.getElementById('tablePresets').textContent}</style>
 <body>${documentExportMarkup(entries, assets)}</body></html>`;
     return packageBranchExport(node, 'document.html', 'text/html', html, assets);
   }
@@ -34177,8 +34472,10 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     const layer = modelLayer(view);
     if (!layer) return;
     const records = canvasModelRecords(view);
-    const launch = view.bodyType === 'canvas' && layer.parentElement.querySelector(':scope > .canvas-modeling-button');
-    if (launch) launch.hidden = !records.length;
+    const dedicated = view.bodyType === 'model3d';
+    const launch = dedicated ? layer.querySelector(':scope > .model-node-controls > .canvas-modeling-button:first-child')
+      : layer.parentElement.querySelector(':scope > .canvas-modeling-button');
+    if (launch) launch.hidden = dedicated ? isReadingNote(view) : !records.length;
     const wireframeButton = layer.querySelector(':scope > .model-node-controls > .model-wireframe-button');
     if (wireframeButton) {
       wireframeButton.hidden = !records.length;
@@ -34188,6 +34485,12 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     if (hiddenLinesButton) {
       hiddenLinesButton.hidden = !records.length || !canvasPreviewIsWireframe(view, records[0]);
       hiddenLinesButton.setAttribute('aria-pressed', String(canvasPreviewHidesHiddenLines(view, records[0])));
+    }
+    const rotationLock = layer.querySelector(':scope > .model-node-controls > .model-rotation-lock');
+    if (rotationLock) {
+      layer.toggleAttribute('data-rotation-locked', !!view.modelPreviewLocked);
+      rotationLock.setAttribute('aria-pressed', String(!!view.modelPreviewLocked));
+      rotationLock.hidden = !records.length;
     }
     const ids = new Set(records.map(record => record.id));
     const pose = view.bodyType === 'model3d' ? view.modelNodeView : undefined;
@@ -34573,6 +34876,19 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     }
     const controls = document.createElement('div');
     controls.className = 'model-node-controls';
+    let touchedControl = null;
+    surface.addEventListener('pointerdown', event => {
+      if (event.pointerType === 'touch') touchedControl = event.target.closest('button');
+    }, true);
+    controls.addEventListener('click', event => {
+      if (event.pointerType !== 'touch' && !event.sourceCapabilities?.firesTouchEvents) return;
+      // A body tap can reveal the toolbar before the synthesized click arrives.
+      const original = touchedControl;
+      touchedControl = null;
+      if (original === event.target.closest('button')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
     const launch = menuAction('3D modeling', MENU_ICONS.modeling);
     launch.className = 'canvas-modeling-button';
     launch.setAttribute('aria-label', '3D modeling');
@@ -34598,7 +34914,19 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       const record = canvasModelRecords(view)[0];
       setCanvasModelWireframe(view, record, { hideHiddenLines: !canvasPreviewHidesHiddenLines(view, record) });
     });
-    controls.append(launch, wireframeButton, hiddenLinesButton);
+    const rotationLock = menuAction('Lock preview rotation',
+      '<rect x="6" y="11" width="12" height="9" rx="2"/><path d="M9 11V8a3 3 0 0 1 6 0v3M12 14v3"/>');
+    rotationLock.className = 'canvas-modeling-button model-rotation-lock';
+    rotationLock.setAttribute('aria-label', 'Lock preview rotation');
+    rotationLock.title = 'Lock preview rotation';
+    rotationLock.querySelector('span')?.remove();
+    wireToolbarButton(rotationLock, () => {
+      view.modelPreviewLocked = !view.modelPreviewLocked;
+      queueJmmLayoutSave();
+      if (!isReadingNote(view)) MindMap.saveLibraryEdit?.();
+      MindMap.refreshCanvasModelPreview(view);
+    });
+    controls.append(launch, wireframeButton, hiddenLinesButton, rotationLock);
     surface.append(controls);
     MindMap.refreshCanvasModelPreview(view);
 
@@ -34610,7 +34938,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     };
     surface.addEventListener('pointerdown', event => {
       const record = canvasModelRecords(view)[0];
-      if (event.button !== 0 || event.target.closest('button') || mode !== 'select' || editingNode
+      if (view.modelPreviewLocked || event.button !== 0 || event.target.closest('button') || mode !== 'select' || editingNode
           || resizing || pinch || !record || !loadedCanvasModeler || fingers.size >= 2) return;
       const frame = MindMap.canvasModelDisplay(view, record.id)?.firstElementChild;
       if (!frame) return;
@@ -34847,6 +35175,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       }
       const view = sanitizeModelNodeView(raw.modelNodeView);
       if (view) node.modelNodeView = view;
+      if (typeof raw.modelPreviewLocked === 'boolean') node.modelPreviewLocked = raw.modelPreviewLocked;
       const url = modelSourceUrl(raw.modelSourceUrl);
       if (url && raw.shadowSourceId == null) node.modelSourceUrl = url;
     }

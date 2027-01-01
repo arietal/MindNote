@@ -6,27 +6,27 @@
   <meta name="description" content="Explore MindNote’s read-only tutorial map. Six levels with practical instructions, narrated videos, and searchable transcripts.">
   <meta name="theme-color" content="#f5f3ec">
   <title>MindNote Field Guide</title>
-  <link rel="stylesheet" href="guide.css">
-  <script src="guide.js" defer></script>
+  <link rel="stylesheet" href="guide.css?v=7cb5614a95ec">
+  <script src="guide.js?v=3460fe299b7a" defer></script>
 </head>
 <body>
   <a class="skip" href="#lessons">Skip to lessons</a>
   <header class="masthead">
     <div class="wrap masthead-inner">
       <a class="identity" href="./" aria-label="MindNote Field Guide home"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>MindNote <span>Field Guide</span></a>
-      <nav aria-label="Guide links"><a href="#map">Tutorial map</a><a class="open-app" href="../" target="_blank" rel="noopener">Open MindNote <span class="out-arrow" aria-hidden="true"></span></a></nav>
+      <nav aria-label="Guide links"><a href="#map">Tutorial map</a><a href="#reference">Reference</a><a class="open-app" href="../" target="_blank" rel="noopener">Open MindNote <span class="out-arrow" aria-hidden="true"></span></a></nav>
     </div>
   </header>
   <main class="wrap">
     <section class="intro" aria-labelledby="page-title">
       <div class="intro-text">
         <h1 id="page-title">Learn MindNote.</h1>
-        <p>Explore the tutorial map, from your first note to live models and reports. Pick a branch, or search for the feature you need.</p>
+        <p>Explore the tutorial map, from your first note to live models and reports. The reference covers formula syntax, queries, and worked examples.</p>
       </div>
-      <form class="search-panel" id="search" data-index="search-index.json?v=58f0895a8566" role="search" action="#results">
+      <form class="search-panel" id="search" data-index="search-index.json?v=207883aa8374" role="search" action="#results">
         <label for="search-input">Find a feature</label>
-        <div class="search-field"><span class="magnifier" aria-hidden="true"></span><input id="search-input" type="search" name="q" placeholder="Try wireframe or repeat event" autocomplete="off" enterkeyhint="search"></div>
-        <label class="scope" for="search-scope">Search in <select id="search-scope" name="level"><option value="">All levels</option><option value="basic">Basic</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option><option value="power">Power User</option><option value="wizard">Wizard</option><option value="demigod">Demigod</option></select></label>
+        <div class="search-field"><span class="magnifier" aria-hidden="true"></span><input id="search-input" type="search" name="q" placeholder="Try wireframe or JOIN" autocomplete="off" enterkeyhint="search"></div>
+        <label class="scope" for="search-scope">Search in <select id="search-scope" name="level"><option value="">All levels and reference</option><option value="basic">Basic</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option><option value="power">Power User</option><option value="wizard">Wizard</option><option value="demigod">Demigod</option><option value="reference">Reference</option></select></label>
       </form>
     </section>
     <section id="results" aria-label="Search results" hidden>
@@ -138,7 +138,7 @@
         <details id="intermediate-tables">
           <summary>Build an editable table<span>Enter values and move rows or columns without rebuilding the table.</span></summary><div class="lesson-body">
 
-      <ol><li>Insert a table in a rich-text body, then double-tap a cell to edit it. Drag the left or top handles to reorder rows and columns.</li><li>Use * at the bottom or right to add a row or column. Tab in the last cell also appends a row. Right arrow at the end of the last cell moves into the text after the table.</li><li>Columns grow with content until you drag a sizing handle. Use the properties menu to set backgrounds and assign formula names.</li></ol>
+      <ol><li>Tap a cell once to select it and again to edit. Escape commits the edit and returns to cell navigation. Enter edits the selected cell. Tab and Shift+Tab move across rows without changing modes.</li><li>Use * at the bottom or right to add a row or column. Tab in the last cell appends a row. New rows copy formulas from the source row, and can carry forward repeated values.</li><li>Drag the left or top handles to reorder rows or columns. Use Table properties for header settings, style presets, and a variable name. Columns grow with content until you drag a sizing handle.</li></ol>
 
     </div>
         </details>
@@ -289,7 +289,7 @@
           <div class="lesson-body">
             <div class="featured-steps">
 
-      <ol><li>Select a 3D model’s body to reveal its view controls.</li><li>Click Wireframe to show edges. Occluded edges are dashed.</li><li>Choose Hide hidden lines to remove occluded edges. Toggle Wireframe again to return to shaded view.</li></ol>
+      <ol><li>Select a 3D model’s body to reveal its view controls.</li><li>Click Wireframe to show edges. Occluded edges are dashed.</li><li>Choose Hide hidden lines to remove occluded edges. Toggle Wireframe again to return to shaded view.</li><li>Use Lock preview rotation to keep the current angle while panning. Tap the body to reveal the controls, or double-tap to edit when the body is editable.</li></ol>
 
     </div>
             <details class="transcript"><summary>Video transcript</summary><p>Select the body of the model to reveal its view tools. The preview starts in shaded mode.</p><p>Choose Wireframe to show the edges. The dashed lines describe the parts hidden behind the front faces.</p><p>Turn on Hide hidden lines to show only visible edges. This is a view change, so the geometry stays the same.</p></details>
@@ -381,9 +381,1101 @@
     </div>
         </details></div>
       </div>
+    </article>
+<article class="level reference" id="reference" data-level="reference" aria-labelledby="reference-heading">
+      <header class="level-head"><h2 id="reference-heading">Reference</h2></header>
+      <p class="reference-intro">Look up a formula signature, learn query syntax, or follow a worked example with MindNote’s Demo.</p>
+      <nav class="reference-nav" aria-label="Reference topics"><a href="#reference-examples">Syntax and worked examples</a><a href="#reference-numbers">Arithmetic and statistics</a><a href="#reference-logic">Comparisons and logic</a><a href="#reference-text">Text and number bases</a><a href="#reference-dates">Dates and time</a><a href="#reference-lists">Lists and ranges</a><a href="#reference-tables">Table and cell access</a><a href="#reference-reports">Reports and selections</a><a href="#reference-nodes">Nodes and variables</a></nav>
+      <section class="reference-section" id="reference-examples">
+        <h3>Syntax and worked examples</h3><div class="lesson-list"><details id="reference-start">
+      <summary>Write and read a formula<span>Enter formulas in a pill, a body, or a table cell. Read function signatures and use autocomplete.</span></summary>
+      <div class="lesson-body"><p>Start a formula with =. Use it for a whole pill or cell, or open a formula in rich text. In places such as chart data and 3D dimensions, use the expression field to supply the value.</p><p>A signature uses square brackets to show optional arguments. In an actual expression, square brackets create a list or select items from one. Copy only the example formula when trying a reference entry.</p><p>Use quotes around text, commas between arguments, and periods for decimal fractions. Booleans use true or false. The words true and false are values, so omit quotes when you want a Boolean.</p><p>While editing a formula, type a function name or $ to open suggestions. The help popup describes the selected function. The result updates when a referenced value changes.</p><p>While editing a formula in regular text, press Escape to evaluate it and place the caret immediately after it. The note stays editable.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=ROUND((9 + 6) / 4, 2)</code></pre>
+      <p><strong>Result</strong> 3.75</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-operators">Operators and evaluation order</a> <a href="#reference-scopes">Variable names and scope</a> <a href="#reference-errors">Diagnose formula errors</a></div></div>
+    </details><details id="reference-operators">
+      <summary>Operators and evaluation order<span>Use arithmetic, comparisons, Boolean logic, indexing, and parentheses in expressions.</span></summary>
+      <div class="lesson-body"><p>From tightest to loosest, the evaluator handles indexing and unary operators first, then **, then * / // %, then + -, then &lt; &lt;= &gt; &gt;=, then equality comparisons, then &amp; and &amp;&amp;, then ^, then | and ||. Use parentheses to make grouping clear. Exponentiation groups from right to left. Write -(2 ** 2) for a negated square.</p><p>A single &amp; or | returns a Boolean. Double &amp;&amp; and || short-circuit and return the chosen operand. ^ is Boolean exclusive OR. Use ** or POW for powers.</p><p>Use == and != to allow value conversion. The strict forms === and !== also distinguish kinds of values, such as text and numbers. Comparison of numeric literals in different bases uses their underlying numeric values.</p><p>Integer division // truncates toward zero. The % remainder follows the dividend’s sign. |value| takes absolute value. Use ABS if a nested expression containing | would be hard to read.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=2 + 3 * 4 ** 2</code></pre>
+      <p><strong>Result</strong> 50</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=CONCAT(-7 // 2, &quot;, &quot;, -7 % 2)</code></pre>
+      <p><strong>Result</strong> -3, -1</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=IF(5 &gt; 3 &amp; !false, &quot;ready&quot;, &quot;waiting&quot;)</code></pre>
+      <p><strong>Result</strong> ready</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=[&quot;Draft&quot;, &quot;Review&quot;, &quot;Done&quot;][-1]</code></pre>
+      <p><strong>Result</strong> Done</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-if">IF</a> <a href="#reference-fn-abs">ABS</a> <a href="#reference-fn-elementat">ELEMENTAT</a></div></div>
+    </details><details id="reference-numbers-and-bases">
+      <summary>Numbers, bases, and rounding<span>Use decimal, hexadecimal, octal, or binary values and choose how to display the result.</span></summary>
+      <div class="lesson-body"><p>Decimal is the default. Use 0x for hexadecimal, 0o for octal, and 0b for binary. Prefixes can also appear in numeric text accepted by arithmetic functions.</p><p>For a calculation with several input bases, the largest base wins. Hexadecimal is base 16, decimal is 10, octal is 8, and binary is 2. Whole-number results retain that base. Fractional results display in decimal.</p><p>Use DEC to get a plain decimal number. BIN, OCT, and HEX display prefixed text for whole numbers. INT truncates. ROUND produces a rounded number and FORMAT produces text with the chosen display precision.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=SUM(0x5, 0b101)</code></pre>
+      <p><strong>Result</strong> 0xA</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=DEC(&quot;0xA&quot;)</code></pre>
+      <p><strong>Result</strong> 10</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=FORMAT(&quot;{:.2f}&quot;, DIV(5, 2))</code></pre>
+      <p><strong>Result</strong> 2.50</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-dec">DEC</a> <a href="#reference-fn-hex">HEX</a> <a href="#reference-fn-round">ROUND</a></div></div>
+    </details><details id="reference-scopes">
+      <summary>Variable names and scope<span>Find values in a node, a direct child, a descendant, or anywhere on the canvas.</span></summary>
+      <div class="lesson-body"><p>Set a node’s variable name under Node properties → Data. Enter a name such as width. Start the name with a letter and use letters, digits, or underscores. Add the $ when you write a formula.</p><p>A plain reference searches the formula’s owner and descendants. Use $parent.$width for a named direct child or $parent..$width for a unique descendant under a named parent. A named root is useful when another branch needs the same data.</p><p>Give a variable the name @tax_rate for canvas-wide access, then reference it as $@tax_rate. Reserve names beginning with underscore for built-in references. Resolve duplicate matches with a qualified path or by renaming one of the values.</p><p>Depth suffixes read values from a branch. $costs:1 reads direct children, $costs:1:2 reads depths 1 through 2, and $costs:* reads all reachable descendants. Depth ranges stop at folded branches, whereas CHILDREN includes direct children of a folded target.</p><p>Built-in locations are $@CANVAS (root IDs on the canvas), $@MAP (the current map root ID), $@BOARD (the owner or selected node ID if it is a Board), $@NODE (the formula owner or current node ID), $@PARENT (its parent ID), and $@ROOT (the first node ID). Use explicit named nodes when building formulas that should move with a branch.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=SUM(LET($limit = 20), $limit)</code></pre>
+      <p><strong>Result</strong> 40</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=SUM($limit, LET($limit = 20))</code></pre>
+      <p><strong>Result</strong> 40</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=SUM($budget..$materials, $budget.$labor)</code></pre>
+      <p><strong>Result</strong> Adds the two named values under budget.</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-let">LET</a> <a href="#reference-fn-ref">REF</a> <a href="#reference-fn-children">CHILDREN</a></div></div>
+    </details><details id="reference-lists-and-records">
+      <summary>Lists, indexes, slices, and records<span>Write nested lists, select items by index, and pass named options to functions.</span></summary>
+      <div class="lesson-body"><p>Square brackets create a list, which can contain other lists. A value followed by [index] returns one element. Use [:] to take a slice and add a third bound for the step.</p><p>List indexes are zero-based, and negative indexes count from the end. The end of a slice or RANGE is excluded. Table row and column numbers are one-based.</p><p>Curly braces make a record of named values. Functions such as TABLE and JOIN read records as options. FORMAT can read named fields from a record.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=[10, 20, 30, 40, 50][1:4:2]</code></pre>
+      <p><strong>Result</strong> [20, 40]</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=LIST(RANGE(6, 0, -2))</code></pre>
+      <p><strong>Result</strong> [6, 4, 2]</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=FORMAT(&quot;{part} costs {price:.2f}&quot;, {part: &quot;Bolt&quot;, price: 40})</code></pre>
+      <p><strong>Result</strong> Bolt costs 40.00</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-range">RANGE</a> <a href="#reference-fn-subrange">SUBRANGE</a> <a href="#reference-fn-collect">COLLECT</a></div></div>
+    </details><details id="reference-table-data">
+      <summary>Name a table, its rows, and its columns<span>Understand header rows, automatic names, table properties, and formula lookups.</span></summary>
+      <div class="lesson-body"><p>Insert a table from the rich-text toolbar to create an editable table with a header row. From a cell’s … menu, open Table properties and set a name such as parts. The formula $parts then returns the table’s rows.</p><p>When the first row is marked as a header, MindNote derives column names from its headings. Runs of spaces or punctuation turn into an underscore. For example, “Supplier ID” becomes Supplier_ID. The first cell of each data row provides its automatic row name.</p><p>Open Row properties or Column properties to see the suggested name selected in the field. Accepting it keeps automatic naming. Enter a different name to keep an explicit override, or clear the override to resume automatic naming. Pick distinct names when labels normalize to the same identifier.</p><p>Table row and column numbers start at 1, counting the heading row when present. A whole table reference is a list of rows. Get a cell by selecting its named row and column, or pass two numbers. Use TAIL on a column list to skip its header before treating the values as data.</p><p>Use Table properties to designate the first row as a header, highlight the first column, or choose a style. On formula output, TABLE(…, {headerRow: true, headerColumn: true}) styles the first row and column for display.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=$parts.GETVALUE($Bracket, $Supplier_ID)</code></pre>
+      <p><strong>Result</strong> S2 in the Demo’s Parts table.</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=$parts.GETVALUE(2, 3)</code></pre>
+      <p><strong>Result</strong> 40 for Bolt’s cost. Row 1 is the header.</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=TAIL($parts.GETCOLUMN($Cost))</code></pre>
+      <p><strong>Result</strong> [40, 125, 180]</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-getvalue">GETVALUE</a> <a href="#reference-relative-cells">Read nearby cells and bands</a> <a href="#reference-supplier-report">Join tables and filter a live report</a> <a href="#reference-table-entry">Navigate cells and fill new rows</a></div></div>
+    </details><details id="reference-table-entry">
+      <summary>Navigate cells and fill new rows<span>Select a cell before editing and reuse formulas and repeated values in new rows.</span></summary>
+      <div class="lesson-body"><p>Tap or click a cell to select it. Tap or click it again, or press Enter, to edit it. Clicking a different cell finishes your edit and selects the new cell. While navigating, formulas show their evaluated values.</p><p>Use the arrow keys to move the cell selection. Tab and Shift+Tab wrap to the next or previous row. They stay in the current mode. Tab at the last cell adds a row. Escape during editing returns to cell navigation. Escape again leaves the table and puts the caret after it.</p><p>When you insert or append a data row, the new row copies formulas from the row you used to insert it. Relative references evaluate from the new cell. A plain value carries forward when at least two preceding data rows in the same column all have that same value. Turn off Carry forward repeated values in Table properties to start those cells blank.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=ROWVALUE(&quot;Quantity&quot;) * ROWVALUE(&quot;Unit_Price&quot;)</code></pre>
+      <p><strong>Result</strong> After adding a row, fill its quantity and unit price. The copied formula calculates that row’s own total.</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-table-data">Name a table, its rows, and its columns</a> <a href="#reference-relative-cells">Read nearby cells and bands</a> <a href="#reference-form-results">Calculate a form column and link a note</a></div></div>
+    </details><details id="reference-relative-cells">
+      <summary>Read nearby cells and bands<span>Use $_ with LEFT, RIGHT, UP, or DOWN, or move a named row or column reference.</span></summary>
+      <div class="lesson-body"><p>In a table cell, $_ refers to the current cell. $_row and $_column identify its one-based position. In FILTER or COLLECT, $_ instead refers to the callback’s current item.</p><p>Pass a cell reference and an optional count to a direction function. Count defaults to 1. For a named table, you can also pass a starting row and column, then a count.</p><p>ROW and COLUMN return references. Use UP or DOWN with a row reference and LEFT or RIGHT with a column reference. In the editor, inserting or removing intervening rows or columns adjusts supported literal offsets to preserve an existing target. Deleting the target produces #REF!.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=RIGHT($_, 2)</code></pre>
+      <p><strong>Result</strong> In a cell, reads the value two columns to its right.</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=$parts.UP($parts.ROW($Bracket))</code></pre>
+      <p><strong>Result</strong> In the Demo, the Bolt row above Bracket.</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=ROWVALUE(&quot;Cost&quot;) * 2</code></pre>
+      <p><strong>Result</strong> Twice the value of Cost in this row.</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-up">UP</a> <a href="#reference-fn-rowvalue">ROWVALUE</a> <a href="#reference-table-data">Name a table, its rows, and its columns</a></div></div>
+    </details><details id="reference-dates-in-formulas">
+      <summary>Choose dates and measure elapsed days<span>Use UTC calendar dates, count days, and choose the first weekday for week calculations.</span></summary>
+      <div class="lesson-body"><p>DATE validates that the day exists. Date functions accept a Date value or ISO date text. TODAY and NOW use UTC. NOW displays time to the minute.</p><p>DAYOFWEEK and WEEKOFYEAR start on Sunday by default. The firstDay argument accepts a weekday name or its conventional number from 1 for Sunday through 7 for Saturday. January 1 is always in week 1 of WEEKOFYEAR.</p><p>Month and year shifts use the last valid date in the destination month. DATEDIFF uses whole UTC calendar dates, with a negative result when the end precedes the start.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=NEXTMONTH(DATE(2024, 1, 31))</code></pre>
+      <p><strong>Result</strong> 2024-02-29</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=DAYOFWEEK(DATE(2026, 12, 27), &quot;Monday&quot;)</code></pre>
+      <p><strong>Result</strong> 7</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=DATEDIFF(DATE(2026, 12, 30), DATE(2027, 1, 1))</code></pre>
+      <p><strong>Result</strong> 2</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-date">DATE</a> <a href="#reference-fn-dayofweek">DAYOFWEEK</a> <a href="#reference-fn-weekofyear">WEEKOFYEAR</a></div></div>
+    </details><details id="reference-errors">
+      <summary>Diagnose formula errors<span>Use highlighted tokens and error codes to fix references, arguments, and arithmetic.</span></summary>
+      <div class="lesson-body"><p>Move the caret onto the highlighted part of a formula or hover over it to see the diagnostic. #ERR typically means a syntax or argument problem. Review punctuation, the signature, and the value types.</p><p>#REF! means a name, cell, or field could not be resolved, or a list index is out of range. #AMBIG! means a name matched more than one value. Qualify names, disambiguate JOIN columns, or use a one-based table coordinate.</p><p>#NUM signals an invalid number or a size limit. Check for zero divisors, invalid roots, and unusually large lists. #NULL means the expression returned no value. #CYCLE! means a value depends on itself, directly or through other formulas.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=IF(0 == 0, &quot;Waiting for a value&quot;, 5 / 0)</code></pre>
+      <p><strong>Result</strong> Waiting for a value. The unused branch is skipped.</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=ELEMENTAT([10, 20], 2)</code></pre>
+      <p><strong>Result</strong> #REF! because the last index is 1.</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-if">IF</a> <a href="#reference-fn-elementat">ELEMENTAT</a> <a href="#reference-scopes">Variable names and scope</a></div></div>
+    </details><details id="reference-queries">
+      <summary>Find tasks across maps with a Query node<span>Combine context, tags, titles, and task status across the canvas.</span></summary>
+      <div class="lesson-body"><p>Select a note and open Node properties → Data → Query. Enter the query without a leading =. A Query node scans all maps on the current canvas and shows matching source notes in its body. Use Shadow view in the same tab to display linked branches instead of result buttons.</p><p>Set Context, Tags, checkbox, and Due date for a task in Node properties → Task. context: and name: compare the stored value. tag: tests an exact tag, so use lowercase tags for matching. checked, unchecked, and overdue test task state. Pair unchecked with a context or tag to avoid matching ordinary notes without checkmarks.</p><p>title: and body: match a substring. type: compares the node’s stored type. has:children and has:body check for content. Plain words search title and body.</p><p>Put spaces around AND and OR, and before the term that follows NOT. AND groups before OR. The Query field does not support parentheses or formula functions. Use CHILDREN, FILTER, and COLLECT in a formula when you need calculated totals or full expression syntax.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>context:todo AND NOT checked</code></pre>
+      <p><strong>Result</strong> Open to-do notes in all maps on this canvas.</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>tag:release AND overdue OR context:waiting AND unchecked</code></pre>
+      <p><strong>Result</strong> Overdue release tasks and unchecked waiting items.</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>title:report AND has:body</code></pre>
+      <p><strong>Result</strong> Notes with report in the title and a body.</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-task-report">Build a report from a tree</a></div></div>
+    </details><details id="reference-task-report">
+      <summary>Build a report from a tree<span>Count unfinished tasks and turn child nodes into a visible table.</span></summary>
+      <div class="lesson-body"><p>Create a parent named project and give it three direct task notes titled Draft, Review, and Ship. Enable their checkboxes and check Draft. Put each formula in the project’s body or use the qualified project reference where the name is in scope.</p><p>Use CHILDREN to read direct child nodes. FILTER keeps open ones. COLLECT converts a node reference into a title and a status. Use TABLE to display the resulting list of rows.</p><p>For a Matrix board, the direct children are columns. Use a second CHILDREN call inside COLLECT to read the cards in each column. A separate Query note is more convenient when you only need links to matches.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=COUNT(FILTER(CHILDREN($project), !CHECKED($_)))</code></pre>
+      <p><strong>Result</strong> 2 open tasks.</p>
+    </figure><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=TABLE(COLLECT(CHILDREN($project), [GETVALUE($_, &quot;title&quot;), IF(CHECKED($_), &quot;Done&quot;, &quot;Open&quot;)]))</code></pre>
+      <p><strong>Result</strong> Three rows. Draft is Done, Review and Ship are Open.</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-children">CHILDREN</a> <a href="#reference-fn-collect">COLLECT</a> <a href="#reference-fn-checked">CHECKED</a> <a href="#reference-queries">Find tasks across maps with a Query node</a></div></div>
+    </details><details id="reference-supplier-report">
+      <summary>Join tables and filter a live report<span>Use the Demo’s Parts and Suppliers data, save a join, add regions, and select which region to display.</span></summary>
+      <div class="lesson-body"><p>In the Demo, unfold Tables and formulas, then open the reporting branch with Parts, Suppliers, and Supplier regions. The map root is named root and the report branch is named reports. The Demo already has these expressions. On the reports note, edit or replace the existing full join formula to save its rows as my_data. Keep one definition for that name.</p><p>A full join keeps matched and unmatched rows. Spacer has no supplier, and Cedar has no part. The lookup expression can be used from another note. It finds Bracket by its first column and looks up the supplier Name on the right side of the join.</p><p>In the reports branch, give a pill the name selected_region and set its whole title to the CHOICE expression. TAIL drops the Region header and UNIQUE removes repeated labels. Its starting value is South.</p><p>In Query a saved join, edit or replace the existing Second join formula with the final expression. It joins saved rows to the supplier-region table, then FILTER checks the current source row’s Region against the selected pill. Changes to the dropdown update the displayed table.</p><figure class="reference-example">
+      <figcaption>Save and display the first join</figcaption>
+      <pre><code>=TABLE(LET($my_data = JOIN($parts, $suppliers, &quot;Supplier_ID&quot;, &quot;ID&quot;, {type: &quot;full&quot;, keepHeader: true, order_by: &quot;left.Cost&quot;, descending: true})), {headerRow: true})</code></pre>
+      <p><strong>Result</strong> Four data rows. Spacer and Cedar have blank fields on their unmatched sides.</p>
+    </figure><figure class="reference-example">
+      <figcaption>Read a cell from the saved join</figcaption>
+      <pre><code>=$root.$reports.$my_data.GETVALUE(&quot;Bracket&quot;, &quot;right.Name&quot;)</code></pre>
+      <p><strong>Result</strong> Beacon</p>
+    </figure><figure class="reference-example">
+      <figcaption>Create the region dropdown</figcaption>
+      <pre><code>=CHOICE(UNIQUE(TAIL($root.$reports.$supplier_regions.GETCOLUMN($Region))), &quot;South&quot;)</code></pre>
+      <p><strong>Result</strong> Offers North, South, and West.</p>
+    </figure><figure class="reference-example">
+      <figcaption>Join regions and display selected rows</figcaption>
+      <pre><code>=TABLE(FILTER(LET($with_region = JOIN($root.$reports.$my_data, $root.$reports.$supplier_regions, &quot;right.ID&quot;, &quot;Supplier_Code&quot;, {keepHeader: true})), $with_region.GETVALUE($_row, $Region) == $root.$reports.$selected_region, {keepHeader: true}), {headerRow: true})</code></pre>
+      <p><strong>Result</strong> South shows Bracket and its supplier Beacon.</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-join">JOIN</a> <a href="#reference-fn-let">LET</a> <a href="#reference-fn-filter">FILTER</a> <a href="#reference-fn-choice">CHOICE</a></div></div>
+    </details><details id="reference-budget-formula">
+      <summary>Guard a formula and format the result<span>Build a readable utilization calculation with a local variable and a zero-divisor check.</span></summary>
+      <div class="lesson-body"><p>Create a parent named budget. Under it, name one numeric pill spent and another limit. Start with 30 spent and a limit of 80. Put the expression in the budget’s body.</p><p>LET assigns used once. IF returns a message for a zero or negative limit. Only a valid divisor reaches the formatting branch.</p><p>FORMAT prints one decimal place and a percent sign. Use the numeric expression without FORMAT if the result will drive a chart or 3D dimension.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=IF($limit &gt; 0, FORMAT(&quot;{:.1f}% used&quot;, LET($used = $spent / $limit) * 100), &quot;Set a positive limit&quot;)</code></pre>
+      <p><strong>Result</strong> 37.5% used. If limit is 0, the result is Set a positive limit.</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-if">IF</a> <a href="#reference-fn-format">FORMAT</a> <a href="#reference-fn-let">LET</a></div></div>
+    </details><details id="reference-form-results">
+      <summary>Calculate a form column and link a note<span>Use a named table schema, ROWVALUE, and a Create Node Link action in one submission.</span></summary>
+      <div class="lesson-body"><p>Under an Optimization log node, name the results table results. Use the headings Stage, Throughput, Runtime, and Description. Create a folded Descriptions branch and give it the name descriptions.</p><p>Choose Add entry form on the Optimization log. Select $results. The designer reads the table headings for the column labels. Use Record Entry for the first three fields and choose number validation for Throughput and Runtime.</p><p>Set Description to Create Node Link and use $descriptions as the parent. The form then asks for a title and rich-text content and writes the resulting link into that column.</p><p>Add a fifth column named Rate if you want it calculated on submit. Set its action to Formula. ROWVALUE reads the values in the proposed row by column name.</p><figure class="reference-example">
+      <figcaption>Try it</figcaption>
+      <pre><code>=IF(ROWVALUE(&quot;Runtime&quot;) &gt; 0, ROUND(ROWVALUE(&quot;Throughput&quot;) / ROWVALUE(&quot;Runtime&quot;), 2), 0)</code></pre>
+      <p><strong>Result</strong> For Throughput 112 and Runtime 7.2, Rate is 15.56.</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-rowvalue">ROWVALUE</a> <a href="#reference-table-data">Name a table, its rows, and its columns</a></div></div>
+    </details></div>
+      </section><section class="reference-section" id="reference-numbers">
+        <h3>Arithmetic and statistics</h3><div class="lesson-list"><details id="reference-fn-sum">
+      <summary>SUM<span>SUM(value, …)</span></summary>
+      <div class="lesson-body"><p>Adds numbers and the numbers in nested lists.</p><p>SUM and ADD accept a mix of individual values and nested lists. Numeric strings can be used in the calculation. Use DEC when you want to discard the input base in the result.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=SUM(2, LIST(3, 4))</code></pre>
+      <p><strong>Result</strong> 9</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-numbers-and-bases">Numbers, bases, and rounding</a></div></div>
+    </details><details id="reference-fn-add">
+      <summary>ADD<span>ADD(value, …)</span></summary>
+      <div class="lesson-body"><p>Adds numbers or lists, just like SUM.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=ADD(2, 3, 4)</code></pre>
+      <p><strong>Result</strong> 9</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-avg">
+      <summary>AVG<span>AVG(value, …)</span></summary>
+      <div class="lesson-body"><p>Divides the sum by the number of entries.</p><p>Each flattened element counts toward the average. Filter out empty or nonnumeric entries first if they should be excluded. An empty list averages to zero.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=AVG(2, 4, 9)</code></pre>
+      <p><strong>Result</strong> 5</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-var">
+      <summary>VAR<span>VAR(value, …)</span></summary>
+      <div class="lesson-body"><p>Returns sample variance. Supply at least two numeric values.</p><p>Uses the sample denominator n − 1. Blank and nonnumeric entries are excluded. Fewer than two numeric observations produce an invalid-number result.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=VAR(2, 4, 6)</code></pre>
+      <p><strong>Result</strong> 4</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-min">
+      <summary>MIN<span>MIN(value, …)</span></summary>
+      <div class="lesson-body"><p>Returns the smallest number in the arguments or lists.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=MIN(LIST(3, 7, 2))</code></pre>
+      <p><strong>Result</strong> 2</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-max">
+      <summary>MAX<span>MAX(value, …)</span></summary>
+      <div class="lesson-body"><p>Returns the largest number in the arguments or lists.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=MAX(3, 7, 2)</code></pre>
+      <p><strong>Result</strong> 7</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-sub">
+      <summary>SUB<span>SUB(left, right)</span></summary>
+      <div class="lesson-body"><p>Subtracts the second number from the first. The - operator does the same.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=SUB(9, 4)</code></pre>
+      <p><strong>Result</strong> 5</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-mul">
+      <summary>MUL<span>MUL(left, right)</span></summary>
+      <div class="lesson-body"><p>Multiplies two numbers. The * operator does the same.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=MUL(3, 4)</code></pre>
+      <p><strong>Result</strong> 12</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-div">
+      <summary>DIV<span>DIV(dividend, divisor)</span></summary>
+      <div class="lesson-body"><p>Divides and keeps any fractional part, like /. Use // to truncate the quotient toward zero.</p><p>Dividing by zero produces #NUM. Guard on the divisor in IF before dividing.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=DIV(7, 2)</code></pre>
+      <p><strong>Result</strong> 3.5</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-budget-formula">Guard a formula and format the result</a> <a href="#reference-operators">Operators and evaluation order</a></div></div>
+    </details><details id="reference-fn-mod">
+      <summary>MOD<span>MOD(dividend, divisor)</span></summary>
+      <div class="lesson-body"><p>Returns the remainder after division, just like %. The remainder follows the dividend’s sign.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=MOD(-7, 3)</code></pre>
+      <p><strong>Result</strong> -1</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-operators">Operators and evaluation order</a></div></div>
+    </details><details id="reference-fn-int">
+      <summary>INT<span>INT(value)</span></summary>
+      <div class="lesson-body"><p>Drops the fractional part by truncating toward zero.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=INT(-3.8)</code></pre>
+      <p><strong>Result</strong> -3</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-round">
+      <summary>ROUND<span>ROUND(value, [digits])</span></summary>
+      <div class="lesson-body"><p>Rounds to the given number of decimal places. Omit digits to round to a whole number.</p><p>Use ROUND for numeric rounding. Use FORMAT when the result must be text with a fixed number of displayed digits.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=ROUND(3.146, 2)</code></pre>
+      <p><strong>Result</strong> 3.15</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-format">FORMAT</a></div></div>
+    </details><details id="reference-fn-abs">
+      <summary>ABS<span>ABS(value)</span></summary>
+      <div class="lesson-body"><p>Returns distance from zero. Vertical bars around a value do the same.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=ABS(-7)</code></pre>
+      <p><strong>Result</strong> 7</p>
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=|-7|</code></pre>
+      <p><strong>Result</strong> 7</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-neg">
+      <summary>NEG<span>NEG(value)</span></summary>
+      <div class="lesson-body"><p>Changes the sign of the number, like unary minus.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=NEG(4)</code></pre>
+      <p><strong>Result</strong> -4</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-sqr">
+      <summary>SQR<span>SQR(value)</span></summary>
+      <div class="lesson-body"><p>Multiplies a number by itself.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=SQR(-4)</code></pre>
+      <p><strong>Result</strong> 16</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-sqrt">
+      <summary>SQRT<span>SQRT(value)</span></summary>
+      <div class="lesson-body"><p>Returns the nonnegative square root. Use a value of zero or greater.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=SQRT(9)</code></pre>
+      <p><strong>Result</strong> 3</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-power">
+      <summary>POWER<span>POWER(base, exponent)</span></summary>
+      <div class="lesson-body"><p>Raises base to a power. POW and ** do the same.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=POWER(2, 3)</code></pre>
+      <p><strong>Result</strong> 8</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-pow">
+      <summary>POW<span>POW(base, exponent)</span></summary>
+      <div class="lesson-body"><p>Raises base to a power. POWER and ** do the same.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=POW(2, 3)</code></pre>
+      <p><strong>Result</strong> 8</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-exp">
+      <summary>EXP<span>EXP(exponent)</span></summary>
+      <div class="lesson-body"><p>Raises the natural number e to the exponent.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=EXP(0)</code></pre>
+      <p><strong>Result</strong> 1</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-ln">
+      <summary>LN<span>LN(value)</span></summary>
+      <div class="lesson-body"><p>Returns the natural logarithm of a positive value.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=LN(1)</code></pre>
+      <p><strong>Result</strong> 0</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-log">
+      <summary>LOG<span>LOG(value, [base])</span></summary>
+      <div class="lesson-body"><p>Returns a logarithm of a positive value. Base defaults to 10 and must be positive and different from 1.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=LOG(8, 2)</code></pre>
+      <p><strong>Result</strong> 3</p>
+    </figure>
+      </div>
+    </details></div>
+      </section><section class="reference-section" id="reference-logic">
+        <h3>Comparisons and logic</h3><div class="lesson-list"><details id="reference-fn-gt">
+      <summary>GT<span>GT(left, right)</span></summary>
+      <div class="lesson-body"><p>Tests whether left is greater than right, like &gt;.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=GT(7, 5)</code></pre>
+      <p><strong>Result</strong> true</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-ge">
+      <summary>GE<span>GE(left, right)</span></summary>
+      <div class="lesson-body"><p>Tests whether left is greater than or equal to right, like &gt;=.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=GE(5, 5)</code></pre>
+      <p><strong>Result</strong> true</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-lt">
+      <summary>LT<span>LT(left, right)</span></summary>
+      <div class="lesson-body"><p>Tests whether left is less than right, like &lt;.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=LT(4, 7)</code></pre>
+      <p><strong>Result</strong> true</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-le">
+      <summary>LE<span>LE(left, right)</span></summary>
+      <div class="lesson-body"><p>Tests whether left is less than or equal to right, like &lt;=.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=LE(5, 5)</code></pre>
+      <p><strong>Result</strong> true</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-eq">
+      <summary>EQ<span>EQ(left, right)</span></summary>
+      <div class="lesson-body"><p>Tests equality, like ==. Use === for equality that also requires matching types.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=EQ(5, 0x5)</code></pre>
+      <p><strong>Result</strong> true</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-ne">
+      <summary>NE<span>NE(left, right)</span></summary>
+      <div class="lesson-body"><p>Tests inequality, like !=. Use !== to include differences in type.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=NE(&quot;Red&quot;, &quot;Blue&quot;)</code></pre>
+      <p><strong>Result</strong> true</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-if">
+      <summary>IF<span>IF(condition, ifTrue, ifFalse)</span></summary>
+      <div class="lesson-body"><p>Evaluates only the result for the condition that holds.</p><p>The branches can return different kinds of values. An invalid reference or divide by zero in the unused branch does not affect the result.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=IF(5 &gt; 3, &quot;pass&quot;, &quot;retry&quot;)</code></pre>
+      <p><strong>Result</strong> pass</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-budget-formula">Guard a formula and format the result</a> <a href="#reference-errors">Diagnose formula errors</a></div></div>
+    </details><details id="reference-fn-and">
+      <summary>AND<span>AND(condition, …)</span></summary>
+      <div class="lesson-body"><p>Returns true if every condition is true. Stops at the first false condition.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=AND(3 &gt; 2, 5 &lt;= 5)</code></pre>
+      <p><strong>Result</strong> true</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-or">
+      <summary>OR<span>OR(condition, …)</span></summary>
+      <div class="lesson-body"><p>Returns true if any condition is true. Stops at the first true condition.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=OR(3 &lt; 2, 5 == 5)</code></pre>
+      <p><strong>Result</strong> true</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-xor">
+      <summary>XOR<span>XOR(condition, …)</span></summary>
+      <div class="lesson-body"><p>Returns true when an odd number of conditions are true. For two values, use ^.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=XOR(true, true, false)</code></pre>
+      <p><strong>Result</strong> false</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-not">
+      <summary>NOT<span>NOT(condition)</span></summary>
+      <div class="lesson-body"><p>Reverses a Boolean condition. The ! operator does the same.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=NOT(true)</code></pre>
+      <p><strong>Result</strong> false</p>
+    </figure>
+      </div>
+    </details></div>
+      </section><section class="reference-section" id="reference-text">
+        <h3>Text and number bases</h3><div class="lesson-list"><details id="reference-fn-len">
+      <summary>LEN<span>LEN(text)</span></summary>
+      <div class="lesson-body"><p>Counts the characters in the supplied text.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=LEN(&quot;MindNote&quot;)</code></pre>
+      <p><strong>Result</strong> 8</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-upper">
+      <summary>UPPER<span>UPPER(text)</span></summary>
+      <div class="lesson-body"><p>Converts letters to uppercase.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=UPPER(&quot;draft&quot;)</code></pre>
+      <p><strong>Result</strong> DRAFT</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-lower">
+      <summary>LOWER<span>LOWER(text)</span></summary>
+      <div class="lesson-body"><p>Converts letters to lowercase.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=LOWER(&quot;DRAFT&quot;)</code></pre>
+      <p><strong>Result</strong> draft</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-trim">
+      <summary>TRIM<span>TRIM(text)</span></summary>
+      <div class="lesson-body"><p>Removes spaces and other whitespace at the beginning and end.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=TRIM(&quot;  ready  &quot;)</code></pre>
+      <p><strong>Result</strong> ready</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-concat">
+      <summary>CONCAT<span>CONCAT(value, …)</span></summary>
+      <div class="lesson-body"><p>Joins text and values without a separator. Include any spaces or punctuation you want between values.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=CONCAT(&quot;Part &quot;, 14)</code></pre>
+      <p><strong>Result</strong> Part 14</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-format">
+      <summary>FORMAT<span>FORMAT(template, value, …)</span></summary>
+      <div class="lesson-body"><p>Use {} for the next argument, {0} for the first, or {name} for a named field. Use {:.2f} for two decimals and {:04d} to zero-pad to four digits.</p><p>The result is text. {} consumes the next positional argument and {0} starts explicit positions at zero. Named keys come from records such as {total: 3.5}. Missing values leave the placeholder visible.</p><p>The supported formats are .Nf for N decimal places, d for a rounded integer, and widths such as 04d for zero padding.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=FORMAT(&quot;{0:.2f}, {1:04d}&quot;, 3.5, 7)</code></pre>
+      <p><strong>Result</strong> 3.50, 0007</p>
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=FORMAT(&quot;{item}: ${price:.2f}&quot;, {item: &quot;Coffee&quot;, price: 3.5})</code></pre>
+      <p><strong>Result</strong> Coffee: $3.50</p>
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=FORMAT(&quot;Total: {total:.2f}&quot;, {total: $amount})</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-budget-formula">Guard a formula and format the result</a></div></div>
+    </details><details id="reference-fn-left">
+      <summary>LEFT<span>LEFT(text_or_reference, [count])</span></summary>
+      <div class="lesson-body"><p>Returns characters from the start of text or moves a cell or column reference left. Count defaults to one.</p><p>On a named table, use $table.LEFT(row, column, [count]) or $table.LEFT($table.COLUMN(column), [count]).</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=LEFT(&quot;MindNote&quot;, 4)</code></pre>
+      <p><strong>Result</strong> Mind</p>
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=LEFT($_, 2)</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-relative-cells">Read nearby cells and bands</a></div></div>
+    </details><details id="reference-fn-right">
+      <summary>RIGHT<span>RIGHT(text_or_reference, [count])</span></summary>
+      <div class="lesson-body"><p>Returns characters from the end of text or moves a cell or column reference right. Count defaults to one.</p><p>On a named table, use $table.RIGHT(row, column, [count]) or $table.RIGHT($table.COLUMN(column), [count]).</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=RIGHT(&quot;MindNote&quot;, 4)</code></pre>
+      <p><strong>Result</strong> Note</p>
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=RIGHT($_, 2)</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-relative-cells">Read nearby cells and bands</a></div></div>
+    </details><details id="reference-fn-contains">
+      <summary>CONTAINS<span>CONTAINS(text, substring)</span></summary>
+      <div class="lesson-body"><p>Tests whether text contains a case-sensitive substring.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=CONTAINS(&quot;MindNote&quot;, &quot;Note&quot;)</code></pre>
+      <p><strong>Result</strong> true</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-dec">
+      <summary>DEC<span>DEC(value)</span></summary>
+      <div class="lesson-body"><p>Reads a decimal or prefixed binary, octal, or hexadecimal value as a decimal number.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=DEC(&quot;0x10&quot;)</code></pre>
+      <p><strong>Result</strong> 16</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-oct">
+      <summary>OCT<span>OCT(value)</span></summary>
+      <div class="lesson-body"><p>Formats a whole number as text with an octal 0o prefix.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=OCT(8)</code></pre>
+      <p><strong>Result</strong> 0o10</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-bin">
+      <summary>BIN<span>BIN(value)</span></summary>
+      <div class="lesson-body"><p>Formats a whole number as text with a binary 0b prefix.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=BIN(5)</code></pre>
+      <p><strong>Result</strong> 0b101</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-hex">
+      <summary>HEX<span>HEX(value)</span></summary>
+      <div class="lesson-body"><p>Formats a whole number as text with a hexadecimal 0x prefix.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=HEX(15)</code></pre>
+      <p><strong>Result</strong> 0xf</p>
+    </figure>
+      </div>
+    </details></div>
+      </section><section class="reference-section" id="reference-dates">
+        <h3>Dates and time</h3><div class="lesson-list"><details id="reference-fn-date">
+      <summary>DATE<span>DATE(year, month, day)</span></summary>
+      <div class="lesson-body"><p>Creates a calendar date. Use a year from 1 to 9999, a month from 1 to 12, and a day that exists in that month.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=DATE(2026, 12, 30)</code></pre>
+      <p><strong>Result</strong> 2026-12-30</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-today">
+      <summary>TODAY<span>TODAY()</span></summary>
+      <div class="lesson-body"><p>Returns today’s date in UTC. Calendar functions with an omitted date use this value.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=TODAY()</code></pre>
+
+    </figure>
+      </div>
+    </details><details id="reference-fn-now">
+      <summary>NOW<span>NOW()</span></summary>
+      <div class="lesson-body"><p>Returns the current UTC date and time to the minute.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=NOW()</code></pre>
+
+    </figure>
+      </div>
+    </details><details id="reference-fn-year">
+      <summary>YEAR<span>YEAR([date])</span></summary>
+      <div class="lesson-body"><p>Returns the year. Accepts a Date value or ISO date text. Omit the date for this year.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=YEAR(&quot;2026-04-15&quot;)</code></pre>
+      <p><strong>Result</strong> 2026</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-month">
+      <summary>MONTH<span>MONTH([date])</span></summary>
+      <div class="lesson-body"><p>Returns the month number from 1 to 12. Omit the date for this month.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=MONTH(&quot;2026-04-15&quot;)</code></pre>
+      <p><strong>Result</strong> 4</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-dayofmonth">
+      <summary>DAYOFMONTH<span>DAYOFMONTH([date])</span></summary>
+      <div class="lesson-body"><p>Returns the day of the month. Omit the date for today.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=DAYOFMONTH(DATE(2026, 4, 15))</code></pre>
+      <p><strong>Result</strong> 15</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-day">
+      <summary>DAY<span>DAY([date])</span></summary>
+      <div class="lesson-body"><p>Returns the day of the month, just like DAYOFMONTH. Omit the date for today.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=DAY(&quot;2026-04-15&quot;)</code></pre>
+      <p><strong>Result</strong> 15</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-dayofweek">
+      <summary>DAYOFWEEK<span>DAYOFWEEK([date], [firstDay])</span></summary>
+      <div class="lesson-body"><p>Returns the weekday number from 1 to 7. Sunday is day 1 by default. Set firstDay to a weekday name or its usual number (1 = Sunday through 7 = Saturday). Omit the date for today.</p><p>The optional firstDay changes the returned numbering. It does not change the date.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=DAYOFWEEK(DATE(2026, 12, 27))</code></pre>
+      <p><strong>Result</strong> 1</p>
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=DAYOFWEEK(DATE(2026, 12, 27), &quot;Monday&quot;)</code></pre>
+      <p><strong>Result</strong> 7</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-dates-in-formulas">Choose dates and measure elapsed days</a></div></div>
+    </details><details id="reference-fn-weekofyear">
+      <summary>WEEKOFYEAR<span>WEEKOFYEAR([date], [firstDay])</span></summary>
+      <div class="lesson-body"><p>Returns the week number of a UTC date. January 1 is in week 1. Each subsequent week starts on Sunday by default. Pass a weekday name or a number from 1 (Sunday) to 7 (Saturday). Omit the date for today.</p><p>This uses the week containing January 1 as week 1, including when the first weekday is Monday.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=WEEKOFYEAR(DATE(2027, 1, 3))</code></pre>
+      <p><strong>Result</strong> 2</p>
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=WEEKOFYEAR(DATE(2027, 1, 3), &quot;Monday&quot;)</code></pre>
+      <p><strong>Result</strong> 1</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-dates-in-formulas">Choose dates and measure elapsed days</a></div></div>
+    </details><details id="reference-fn-nextday">
+      <summary>NEXTDAY<span>NEXTDAY([date], [count])</span></summary>
+      <div class="lesson-body"><p>Moves forward by count calendar days. Count defaults to 1. A count by itself starts from today.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=NEXTDAY(DATE(2026, 12, 30), 2)</code></pre>
+      <p><strong>Result</strong> 2027-01-01</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-prevday">
+      <summary>PREVDAY<span>PREVDAY([date])</span></summary>
+      <div class="lesson-body"><p>Moves back one calendar day. Omit the date for yesterday.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=PREVDAY(DATE(2027, 1, 1))</code></pre>
+      <p><strong>Result</strong> 2026-12-31</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-nextmonth">
+      <summary>NEXTMONTH<span>NEXTMONTH([date], [count])</span></summary>
+      <div class="lesson-body"><p>Moves forward by count months, defaulting to 1. Uses the last day if the target month is shorter. A count by itself starts from today.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=NEXTMONTH(DATE(2024, 1, 31))</code></pre>
+      <p><strong>Result</strong> 2024-02-29</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-prevmonth">
+      <summary>PREVMONTH<span>PREVMONTH([date])</span></summary>
+      <div class="lesson-body"><p>Moves back one month, using the last day if the target month is shorter. Omit the date to start from today.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=PREVMONTH(DATE(2026, 3, 31))</code></pre>
+      <p><strong>Result</strong> 2026-02-28</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-nextyear">
+      <summary>NEXTYEAR<span>NEXTYEAR([date], [count])</span></summary>
+      <div class="lesson-body"><p>Moves forward by count years, defaulting to 1. A count by itself starts from today. Uses February 28 when the target year has no February 29.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=NEXTYEAR(DATE(2024, 2, 29))</code></pre>
+      <p><strong>Result</strong> 2025-02-28</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-prevyear">
+      <summary>PREVYEAR<span>PREVYEAR([date])</span></summary>
+      <div class="lesson-body"><p>Moves back one year. Uses February 28 when the target year has no February 29. Omit the date to start from today.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=PREVYEAR(DATE(2024, 2, 29))</code></pre>
+      <p><strong>Result</strong> 2023-02-28</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-datediff">
+      <summary>DATEDIFF<span>DATEDIFF(start, end)</span></summary>
+      <div class="lesson-body"><p>Returns the signed number of UTC calendar days from start to end. Times within a day are ignored.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=DATEDIFF(DATE(2026, 12, 30), DATE(2027, 1, 1))</code></pre>
+      <p><strong>Result</strong> 2</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-datedif">
+      <summary>DATEDIF<span>DATEDIF(start, end)</span></summary>
+      <div class="lesson-body"><p>Counts days from start to end, rounded to the nearest whole day.</p><p>This older two-argument form does not take an Excel-style unit argument. Use DATEDIFF for the signed difference in UTC calendar days.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=DATEDIF(&quot;2026-04-12&quot;, &quot;2026-04-15&quot;)</code></pre>
+      <p><strong>Result</strong> 3</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-datediff">DATEDIFF</a></div></div>
+    </details><details id="reference-fn-dateadd">
+      <summary>DATEADD<span>DATEADD(date, days)</span></summary>
+      <div class="lesson-body"><p>Adds or subtracts days and returns a date as YYYY-MM-DD.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=DATEADD(&quot;2026-04-15&quot;, -2)</code></pre>
+      <p><strong>Result</strong> 2026-04-13</p>
+    </figure>
+      </div>
+    </details></div>
+      </section><section class="reference-section" id="reference-lists">
+        <h3>Lists and ranges</h3><div class="lesson-list"><details id="reference-fn-list">
+      <summary>LIST<span>LIST(value, …)</span></summary>
+      <div class="lesson-body"><p>Creates a list. Square brackets also create lists and can be nested. A single RANGE argument to LIST expands to its items.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=[[1,2],[3]]</code></pre>
+
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=LIST(RANGE(1, 4))</code></pre>
+      <p><strong>Result</strong> [1,2,3]</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-count">
+      <summary>COUNT<span>COUNT(value, …)</span></summary>
+      <div class="lesson-body"><p>Counts entries, including text and blank values, after expanding nested lists.</p><p>COUNT counts items, regardless of their type. Use COUNT(FILTER(items, condition)) to count only matching items.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=COUNT(LIST(2, 4), &quot;x&quot;)</code></pre>
+      <p><strong>Result</strong> 3</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-task-report">Build a report from a tree</a></div></div>
+    </details><details id="reference-fn-head">
+      <summary>HEAD<span>HEAD(list, [count])</span></summary>
+      <div class="lesson-body"><p>Keeps the first count items. Count defaults to one, and the result is a list.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=HEAD(LIST(4, 5, 6), 2)</code></pre>
+      <p><strong>Result</strong> [4,5]</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-tail">
+      <summary>TAIL<span>TAIL(list, [from])</span></summary>
+      <div class="lesson-body"><p>Keeps items from a zero-based index onward. The default skips the first item. Negative indexes count back from the end.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=TAIL(LIST(4, 5, 6), 1)</code></pre>
+      <p><strong>Result</strong> [5,6]</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-first">
+      <summary>FIRST<span>FIRST(list)</span></summary>
+      <div class="lesson-body"><p>Returns the first item in a list or range. An empty list returns #REF!.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=FIRST([4, 5, 6])</code></pre>
+      <p><strong>Result</strong> 4</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-last">
+      <summary>LAST<span>LAST(list)</span></summary>
+      <div class="lesson-body"><p>Returns the last item in a list or range. An empty list returns #REF!.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=LAST([4, 5, 6])</code></pre>
+      <p><strong>Result</strong> 6</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-elementat">
+      <summary>ELEMENTAT<span>ELEMENTAT(list, index) or list[index]</span></summary>
+      <div class="lesson-body"><p>Returns one item. Index 0 is the first item, and -1 is the last. An index outside the list returns #REF!.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=ELEMENTAT([4, 5, 6], 1)</code></pre>
+      <p><strong>Result</strong> 5</p>
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=[4, 5, 6][-1]</code></pre>
+      <p><strong>Result</strong> 6</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-lists-and-records">Lists, indexes, slices, and records</a> <a href="#reference-fn-subrange">SUBRANGE</a></div></div>
+    </details><details id="reference-fn-subrange">
+      <summary>SUBRANGE<span>SUBRANGE(list, from, [end], [step]) or list[from:end:step]</span></summary>
+      <div class="lesson-body"><p>Takes a slice using zero-based indexes. End is excluded. Omit a bound in brackets for an open end. A negative step goes backward.</p><p>Omitted or null bounds let a slice run to the appropriate end. A zero step is invalid.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=SUBRANGE(RANGE(0, 7), 1, 6, 2)</code></pre>
+      <p><strong>Result</strong> [1,3,5]</p>
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=RANGE(7)[1:6:2]</code></pre>
+      <p><strong>Result</strong> [1,3,5]</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-lists-and-records">Lists, indexes, slices, and records</a></div></div>
+    </details><details id="reference-fn-reverse">
+      <summary>REVERSE<span>REVERSE(list)</span></summary>
+      <div class="lesson-body"><p>Returns the items in reverse order.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=REVERSE(LIST(1, 2, 3))</code></pre>
+      <p><strong>Result</strong> [3,2,1]</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-flatten">
+      <summary>FLATTEN<span>FLATTEN(list)</span></summary>
+      <div class="lesson-body"><p>Removes nested list levels while keeping item order.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=FLATTEN(LIST(1, LIST(2, 3)))</code></pre>
+      <p><strong>Result</strong> [1,2,3]</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-sort">
+      <summary>SORT<span>SORT(list, [descending])</span></summary>
+      <div class="lesson-body"><p>Sorts comparable items in ascending order. Pass true to sort in descending order.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=SORT(LIST(3, 1, 2), true)</code></pre>
+      <p><strong>Result</strong> [3,2,1]</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-unique">
+      <summary>UNIQUE<span>UNIQUE(list)</span></summary>
+      <div class="lesson-body"><p>Removes duplicate values and keeps the first occurrence in its original order.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=UNIQUE(LIST(2, 1, 2))</code></pre>
+      <p><strong>Result</strong> [2,1]</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-range">
+      <summary>RANGE<span>RANGE(start, end, [step])</span></summary>
+      <div class="lesson-body"><p>Creates a range of whole numbers up to but excluding end. Step defaults to 1. With one argument, start is 0.</p><p>Use a negative step for a descending range. Step cannot be zero. A range is accepted by list functions without writing LIST first.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=LIST(RANGE(2, 8, 2))</code></pre>
+      <p><strong>Result</strong> [2,4,6]</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-lists-and-records">Lists, indexes, slices, and records</a></div></div>
+    </details><details id="reference-fn-collect">
+      <summary>COLLECT<span>COLLECT(list, [expression])</span></summary>
+      <div class="lesson-body"><p>Evaluates an expression for each item. $_ is the current item. With a table or JOIN result, $_row is its original one-based row number.</p><p>Use this to transform each item while preserving its order. In a nested callback $_ is the item of the innermost callback.</p><p>COLLECT visits all input rows, including a header if present. Use $_row to handle the first row separately, or pass only data rows.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=COLLECT(RANGE(1, 4), SQR($_))</code></pre>
+      <p><strong>Result</strong> [1,4,9]</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-task-report">Build a report from a tree</a> <a href="#reference-table-data">Name a table, its rows, and its columns</a></div></div>
+    </details><details id="reference-fn-filter">
+      <summary>FILTER<span>FILTER(list, condition, [options])</span></summary>
+      <div class="lesson-body"><p>Keeps items whose condition is true. Use $_ for the item and $_row for the original one-based row of a table or JOIN result. {keepHeader: true} keeps the first row without testing it.</p><p>The predicate runs once per data row. Keep the header explicitly when you intend to pass the rows on to TABLE. Filtered results from named tables preserve their column names.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=FILTER(RANGE(1, 6), MOD($_, 2) == 0)</code></pre>
+      <p><strong>Result</strong> [2,4]</p>
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=TABLE(FILTER($parts, $parts.GETVALUE($_row, $Cost) &gt;= 100, {keepHeader: true}), {headerRow: true})</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-table-data">Name a table, its rows, and its columns</a> <a href="#reference-supplier-report">Join tables and filter a live report</a></div></div>
+    </details></div>
+      </section><section class="reference-section" id="reference-tables">
+        <h3>Table and cell access</h3><div class="lesson-list"><details id="reference-fn-getrow">
+      <summary>GETROW<span>$table.GETROW(row)</span></summary>
+      <div class="lesson-body"><p>Returns the row’s values as a list. Use its name or one-based row number.</p><p>The heading row counts as row 1 when present. This reads data, while ROW creates a reference you can move.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=$parts.GETROW($Bolt)</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-table-data">Name a table, its rows, and its columns</a> <a href="#reference-relative-cells">Read nearby cells and bands</a></div></div>
+    </details><details id="reference-fn-getcolumn">
+      <summary>GETCOLUMN<span>$table.GETCOLUMN(column)</span></summary>
+      <div class="lesson-body"><p>Returns the column’s values as a list. Use its name or one-based column number.</p><p>The returned list includes the header value when present. TAIL skips it before using the list as numeric data or dropdown options.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=$parts.GETCOLUMN($Cost)</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-table-data">Name a table, its rows, and its columns</a> <a href="#reference-supplier-report">Join tables and filter a live report</a></div></div>
+    </details><details id="reference-fn-row">
+      <summary>ROW<span>$table.ROW(row)</span></summary>
+      <div class="lesson-body"><p>Creates a row reference you can pass to UP or DOWN. As a result it displays the row’s values.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=$parts.UP($parts.ROW($Bolt))</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-relative-cells">Read nearby cells and bands</a></div></div>
+    </details><details id="reference-fn-column">
+      <summary>COLUMN<span>$table.COLUMN(column)</span></summary>
+      <div class="lesson-body"><p>Creates a column reference you can pass to LEFT or RIGHT. As a result it displays the column’s values.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=$parts.LEFT($parts.COLUMN($Cost))</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-relative-cells">Read nearby cells and bands</a></div></div>
+    </details><details id="reference-fn-rowvalue">
+      <summary>ROWVALUE<span>ROWVALUE(column)</span></summary>
+      <div class="lesson-body"><p>Reads another column in the same table row. Use its name in quotes or its one-based column number.</p><p>Use this inside an existing table-cell formula or a form column configured with Formula. In a form, it reads the proposed row being submitted. Avoid formulas that refer back to their own column.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=ROWVALUE(&quot;Quantity&quot;)</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-table-data">Name a table, its rows, and its columns</a> <a href="#reference-form-results">Calculate a form column and link a note</a></div></div>
+    </details><details id="reference-fn-up">
+      <summary>UP<span>UP(reference, [count])</span></summary>
+      <div class="lesson-body"><p>Moves a cell or row reference up. Use $_ for the current table cell. Count defaults to one.</p><p>On a named table, use $table.UP(row, column, [count]) or $table.UP($table.ROW(row), [count]).</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=UP($_, 2)</code></pre>
+
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=$parts.UP($parts.ROW($Bolt))</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-relative-cells">Read nearby cells and bands</a></div></div>
+    </details><details id="reference-fn-down">
+      <summary>DOWN<span>DOWN(reference, [count])</span></summary>
+      <div class="lesson-body"><p>Moves a cell or row reference down. Count defaults to one.</p><p>On a named table, use $table.DOWN(row, column, [count]) or $table.DOWN($table.ROW(row), [count]).</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=DOWN($_)</code></pre>
+
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=$parts.DOWN($parts.ROW($Bolt))</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-relative-cells">Read nearby cells and bands</a></div></div>
+    </details></div>
+      </section><section class="reference-section" id="reference-reports">
+        <h3>Reports and selections</h3><div class="lesson-list"><details id="reference-fn-table">
+      <summary>TABLE<span>TABLE(rows, [options])</span></summary>
+      <div class="lesson-body"><p>Renders a list of lists as a read-only table. Options include headerRow, headerColumn, color, headerColor, and widths in pixels.</p><p>TABLE is for display. Use the underlying list of rows as the input to another expression. Set headerRow to true to style the first row and headerColumn to true to style the first column. These options do not insert a row or column.</p><p>widths is a list of pixel widths, one per column. color and headerColor accept CSS colors. A rendered table can contain at most 10,000 cells.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=TABLE($parts, {headerRow: true, widths: [120, 80]})</code></pre>
+
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=TABLE([[&quot;Part&quot;, &quot;Cost&quot;], [&quot;Bolt&quot;, 40]], {headerRow: true})</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-table-data">Name a table, its rows, and its columns</a> <a href="#reference-supplier-report">Join tables and filter a live report</a></div></div>
+    </details><details id="reference-fn-join">
+      <summary>JOIN<span>JOIN(left, right, leftKey, rightKey, [options])</span></summary>
+      <div class="lesson-body"><p>Matches rows using column names or one-based column numbers. The type option controls which rows are kept.</p><p>inner (default) keeps matching rows only.</p><p>left keeps all left rows. Unmatched right cells are blank.</p><p>right keeps all right rows. Unmatched left cells are blank.</p><p>full keeps all rows from both sides. Cells on the missing side are blank.</p><p>Use order_by to sort, descending to reverse the order, and keepHeader for column headings. Set leftHeader or rightHeader when an input list starts with a header row. JOIN and FILTER preserve named columns so you can reuse the rows as inputs to another JOIN or save them with LET and query them with GETVALUE.</p><p>For plain lists of lists, set leftHeader or rightHeader when row 1 contains headings. Named tables and saved query results retain their header metadata.</p><p>A repeated key can return multiple rows. Columns from the left input come first. Use a quoted qualified name like &quot;right.ID&quot; when a heading occurs on both sides.</p><p>order_by also accepts a list of keys for sorting by more than one column. descending reverses the sort direction.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=JOIN($parts, $suppliers, &quot;Supplier_ID&quot;, &quot;ID&quot;, {type: &quot;left&quot;, keepHeader: true})</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-supplier-report">Join tables and filter a live report</a> <a href="#reference-table-data">Name a table, its rows, and its columns</a></div></div>
+    </details><details id="reference-fn-choice">
+      <summary>CHOICE<span>CHOICE(options, [default])</span></summary>
+      <div class="lesson-body"><p>Shows a dropdown when used as the whole formula. Use a list of text, numbers, or Boolean values. References to the pill or cell read its selected value. If the selection disappears, the default is used when available, then the first option.</p><p>Start a pill or cell with the entire CHOICE formula. To drive other formulas, give the pill a variable name or read the selected cell by its table coordinates.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=CHOICE([&quot;North&quot;, &quot;South&quot;, &quot;West&quot;], &quot;South&quot;)</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-supplier-report">Join tables and filter a live report</a></div></div>
+    </details><details id="reference-fn-choose">
+      <summary>CHOOSE<span>CHOOSE(options, [default])</span></summary>
+      <div class="lesson-body"><p>An existing formula using CHOOSE behaves like CHOICE. Use CHOICE in new formulas.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=CHOICE([&quot;North&quot;, &quot;South&quot;], &quot;South&quot;)</code></pre>
+
+    </figure>
+      </div>
+    </details><details id="reference-fn-multiple-choice">
+      <summary>MULTIPLE_CHOICE<span>MULTIPLE_CHOICE(options, [defaults])</span></summary>
+      <div class="lesson-body"><p>Lets you select several options when used as the whole formula. Pass defaults as a list. References to the pill or cell return the selected values as a list in option order.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=MULTIPLE_CHOICE([&quot;Email&quot;, &quot;Chat&quot;, &quot;Review&quot;], [&quot;Email&quot;, &quot;Review&quot;])</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-fn-choice">CHOICE</a> <a href="#reference-lists-and-records">Lists, indexes, slices, and records</a></div></div>
+    </details></div>
+      </section><section class="reference-section" id="reference-nodes">
+        <h3>Nodes and variables</h3><div class="lesson-list"><details id="reference-fn-let">
+      <summary>LET<span>LET($name = value)</span></summary>
+      <div class="lesson-body"><p>Assigns a value and returns it. Use the variable in the same formula or another formula in the node’s scope. Use $@name for canvas-wide scope. A comma also works as the separator.</p><p>The returned value can be consumed immediately, even inside another expression. Both LET($name = value) and LET($name, value) are valid.</p><p>A forward reference can resolve a reachable LET assignment later in the same formula. Repeated or ambiguous assignments and circular references require changing the names or expressions.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=SUM(LET($width = 5), $width)</code></pre>
+      <p><strong>Result</strong> 10</p>
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=TABLE(LET($my_data = JOIN($parts, $suppliers, &quot;Supplier_ID&quot;, &quot;ID&quot;, {keepHeader: true})), {headerRow: true})</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-scopes">Variable names and scope</a> <a href="#reference-supplier-report">Join tables and filter a live report</a></div></div>
+    </details><details id="reference-fn-ref">
+      <summary>REF<span>REF(name_text)</span></summary>
+      <div class="lesson-body"><p>Looks up a variable by its name as text using the normal scope rules. You can build the name with CONCAT.</p><p>The text can be a simple name, a qualified path, or a canvas-wide reference. It accepts a reference without its initial $, because that prefix is inserted automatically.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=REF(CONCAT(&quot;tile_&quot;, 2))</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-scopes">Variable names and scope</a></div></div>
+    </details><details id="reference-fn-children">
+      <summary>CHILDREN<span>CHILDREN([node])</span></summary>
+      <div class="lesson-body"><p>Returns the direct children of a named node or the current note in map order, including folded branches. Each item is a node reference. Use CHILDREN($_) inside COLLECT to descend one more level.</p><p>With no argument, uses the formula owner. $branch.CHILDREN() is the equivalent method form for a named branch. Use COLLECT and a second CHILDREN call to read grandchildren.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=COLLECT(CHILDREN($projects), GETVALUE($_, &quot;title&quot;))</code></pre>
+
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=FLATTEN(COLLECT(CHILDREN($projects), CHILDREN($_)))</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-task-report">Build a report from a tree</a> <a href="#reference-scopes">Variable names and scope</a></div></div>
+    </details><details id="reference-fn-getvalue">
+      <summary>GETVALUE<span>GETVALUE(node, field) or $table.GETVALUE(row, column)</span></summary>
+      <div class="lesson-body"><p>For a node, use fields such as title, value, body, body_type, checked, tags, and models. A field starting with $ looks up a scoped variable on that node. For a table, use row and column names or one-based numbers. Use &quot;left.ID&quot; or &quot;right.ID&quot; to disambiguate JOIN columns.</p><p>Node fields are case-sensitive. Supported fields are id, title, value, name, body, body_type, checked, tags, and models. title is plain pill text, value is the evaluated value, and models returns records with id and feature_count.</p><p>Use a field such as &quot;$owner&quot; to resolve a scoped value from the node. In table syntax the first argument identifies a row and the second a column.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=COLLECT(CHILDREN($projects), GETVALUE($_, &quot;$owner&quot;))</code></pre>
+
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=$parts.GETVALUE($_row, $Cost)</code></pre>
+
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=$root.$reports.$my_data.GETVALUE(&quot;Bracket&quot;, &quot;right.Name&quot;)</code></pre>
+      <p><strong>Result</strong> Beacon</p>
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-table-data">Name a table, its rows, and its columns</a> <a href="#reference-task-report">Build a report from a tree</a></div></div>
+    </details><details id="reference-fn-checked">
+      <summary>CHECKED<span>CHECKED(node)</span></summary>
+      <div class="lesson-body"><p>Returns true if the node is checked and false otherwise. A shadow reads the original node’s checkmark.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=CHECKED($task)</code></pre>
+
+    </figure><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=FILTER(CHILDREN(), !CHECKED($_))</code></pre>
+
+    </figure>
+      <div class="reference-related"><strong>See also</strong> <a href="#reference-task-report">Build a report from a tree</a> <a href="#reference-queries">Find tasks across maps with a Query node</a></div></div>
+    </details><details id="reference-fn-current">
+      <summary>$_<span>$_</span></summary>
+      <div class="lesson-body"><p>The current item inside FILTER or COLLECT. In a table cell formula it refers to the current cell.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=FILTER(LIST(1, 2, 3), $_ &gt; 1)</code></pre>
+      <p><strong>Result</strong> [2,3]</p>
+    </figure>
+      </div>
+    </details><details id="reference-fn-current-row">
+      <summary>$_row<span>$_row</span></summary>
+      <div class="lesson-body"><p>In FILTER or COLLECT over a table or query result, this is the original one-based row number, counting the header if present. In a cell formula it is the cell’s row number.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=$parts.GETVALUE($_row, $Cost)</code></pre>
+
+    </figure>
+      </div>
+    </details><details id="reference-fn-current-column">
+      <summary>$_column<span>$_column</span></summary>
+      <div class="lesson-body"><p>One-based column number of the table cell containing the formula.</p><figure class="reference-example">
+      <figcaption>Example</figcaption>
+      <pre><code>=$_column == 1</code></pre>
+
+    </figure>
+      </div>
+    </details></div>
+      </section>
     </article></section>
     <noscript><p>JavaScript is required for search and branch navigation. All lessons are listed below the map.</p></noscript>
   </main>
-  <footer class="page-footer"><div class="wrap"><span>MindNote Field Guide</span><span>Reviewed for MindNote 1.0.195</span></div></footer>
+  <footer class="page-footer"><div class="wrap"><span>MindNote Field Guide</span><span>Reviewed for MindNote 1.0.196</span></div></footer>
 </body>
 </html>
