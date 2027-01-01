@@ -88,6 +88,9 @@ h1 { font-size: clamp(3rem, 6vw, 5.15rem); line-height: .98; letter-spacing: -.0
 .walkthrough > summary small { margin-left: .8em; color: var(--muted); white-space: nowrap; font-weight: 500; }
 .walkthrough-content { padding: 15px 17px 17px; }
 .walkthrough-summary { color: var(--muted); margin-bottom: 13px; }
+.walkthrough-starter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 14px; font-size: .87rem; }
+.walkthrough-starter a { display: inline-block; padding: 6px 10px; background: var(--tint); border: 1px solid var(--line); border-radius: 6px; font-weight: 710; }
+.walkthrough-starter p { color: var(--muted); }
 .walkthrough-grid { display: grid; gap: 20px; grid-template-columns: minmax(0,1.5fr) minmax(0,1fr); align-items: start; }
 .walkthrough-media video, .quick-demo video { display: block; width: 100%; background: #212d36; border-radius: 7px; }
 .walkthrough-media video { aspect-ratio: 1120/742; }
