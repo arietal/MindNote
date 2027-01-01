@@ -3153,6 +3153,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .node.selected.rolled.has-body > .titlebar { border-bottom-color: var(--pill-outline-color, var(--node-depth-color, #4CAF50)); }
   .node.dragging { z-index: 8; }
   .node.reparent-drag-source { opacity: 0 !important; }
+  .node.clipboard-cut > .titlebar { opacity: .5; }
   .reparent-drag-preview { position: fixed; z-index: 350; transform-origin: 0 0; }
   .reparent-drag-preview, .reparent-drag-preview * { pointer-events: none !important; }
   .node.multi-reparenting > :is(.titlebar, .compact-note, .body.open) { outline-color: #e1a923; }
@@ -6795,6 +6796,7 @@ function removeLiveNodes(removed) {
 }
 
 function clearLiveNodes() {
+  clearNodeClipboard();
   document.querySelector('.calendar-reminders')?.remove();
   nodes.length = 0;
   shadowsBySource = new WeakMap();
@@ -9742,6 +9744,7 @@ function pressMenuTarget(event, selectWord = false) {
 async function copyEditorSelection(editor, range, cut) {
   if (editor !== tiptapEditor || range.collapsed || !editor.view.dom.contains(range.commonAncestorContainer)
       || !editor.focusSelection(range)) return;
+  clearNodeClipboard();
   if (document.execCommand(cut ? 'cut' : 'copy')) return;
   const text = range.toString();
   try {
@@ -9863,13 +9866,17 @@ document.addEventListener('contextmenu', event => {
   }
   if (event.button !== 2 || event.pointerType === 'touch' || mode !== 'select'
       || editorAnnotating || resizing || crossEdgeSource) return;
-  const label = event.target.closest('.node');
-  if (!label?.matches('.text-label:not(.editing)')) return;
-  const node = nodes.find(item => item.el === label);
+  const element = event.target.closest('.node');
+  if (!element || element.classList.contains('editing')) return;
+  const titlebar = event.target.closest('.titlebar');
+  const onTitle = titlebar?.parentElement === element
+    && !titlebar.contains(event.target.closest(NOTE_GESTURE_CONTROLS));
+  if (!onTitle && !element.classList.contains('text-label')) return;
+  const node = nodes.find(item => item.el === element);
   if (!node) return;
   event.preventDefault();
   clearCreationHold();
-  select(node);
+  if (selected !== node && !(selectingNodes && multi.has(node))) select(node, { part: onTitle ? 'title' : null });
   const anchor = { getBoundingClientRect: () => new DOMRect(event.clientX, event.clientY, 0, 0) };
   showNodeMenu(node, anchor);
 });
@@ -10435,6 +10442,20 @@ function showNodeMenu(n, anchor) {
   const create = nodeSubmenuButton('Create', '<path d="M12 4v16M4 12h16"/>');
   create.onclick = () => showNodeCreationMenu(n, create);
   menu.append(create);
+  for (const { label, icon, key, enabled, action } of [
+    { label: 'Copy node', icon: MENU_ICONS.copy, key: 'C', enabled: true, action: () => copyNodeToClipboard(n) },
+    { label: 'Cut node', icon: MENU_ICONS.cut, key: 'X', enabled: canReparentSelectedNode(n),
+      action: () => copyNodeToClipboard(n, true) },
+    { label: 'Paste node', icon: MENU_ICONS.paste, key: 'V', enabled: nodeClipboard && !isReadingNote(n) && !queryShadowOwner(n),
+      action: () => pasteClipboardNode(n) }
+  ]) {
+    const button = menuAction(label, icon);
+    button.disabled = !enabled;
+    button.title = `${label} (Ctrl+${key} or ⌘${key} on Mac)`;
+    button.setAttribute('aria-keyshortcuts', `Control+${key} Meta+${key}`);
+    button.onclick = () => { hideMenu(); action(); };
+    menu.append(button);
+  }
   const layerOptions = MindMap.objectLayerOptions(n);
   if (layerOptions.length) {
     const layerButton = nodeSubmenuButton('Move to layer', '<path d="m3 8 9-5 9 5-9 5zM3 12l9 5 9-5M3 16l9 5 9-5"/>');
@@ -13972,27 +13993,37 @@ function placementForDrop(node, target) {
   };
 }
 
-function copyDroppedBranch(root) {
-  const originals = collectSubtree(root);
+function snapshotNodeBranch(root) {
+  return collectSubtree(root).map(node => ({
+    id: node.id, parentId: node.parent?.id, x: node.x, y: node.y, side: node.side,
+    inBody: node._inBody, nestedRoot: node.isNestedMapRoot, rolledUp: node.rolledUp,
+    shadowSource: node._isShadow ? node._source : null, convertible: node._convertible,
+    content: MindMap.snapshotNodeCopy(node)
+  }));
+}
+
+function copyDroppedBranch(originals) {
   const copies = new Map();
   for (const source of originals) {
-    const parent = copies.get(source.parent);
-    const copy = createNode(source.titleHtml || '', source.x, source.y, parent || null, source.type);
-    MindMap.copyNodeContent(source, copy);
+    const parent = copies.get(source.parentId);
+    const { titleHtml, type } = source.content;
+    const copy = createNode(titleHtml || '', source.x, source.y, parent || null, type);
+    MindMap.copyNodeContent(source.content, copy);
     copy.side = source.side;
-    copy._inBody = source._inBody;
-    copy.isNestedMapRoot = source.isNestedMapRoot;
-    if (source._isShadow && nodes.includes(source._source)) {
+    copy._inBody = source.inBody;
+    copy.isNestedMapRoot = source.nestedRoot;
+    copies.set(source.id, copy);
+  }
+  const remap = id => copies.get(Number(id))?.id ?? id;
+  for (const source of originals) {
+    const copy = copies.get(source.id);
+    const shadowSource = source.shadowSource;
+    if (shadowSource && nodes.includes(shadowSource)) {
       copy._isShadow = true;
-      setShadowSource(copy, source._source);
-      copy._convertible = source._convertible;
+      setShadowSource(copy, shadowSource);
+      copy._convertible = source.convertible;
       copy.el.classList.add('shadow');
     }
-    copies.set(source, copy);
-  }
-  const idMap = new Map([...copies].map(([source, copy]) => [source.id, copy.id]));
-  const remap = id => idMap.get(Number(id)) ?? id;
-  for (const [source, copy] of copies) {
     if (copy.nodeLinkId != null) copy.nodeLinkId = remap(copy.nodeLinkId);
     if (copy.taskSchedule?.calendarId != null) copy.taskSchedule.calendarId = remap(copy.taskSchedule.calendarId);
     if (copy.calendarSources) copy.calendarSources = copy.calendarSources.map(link => ({ ...link, id: remap(link.id) }));
@@ -14005,15 +14036,69 @@ function copyDroppedBranch(root) {
       (_, prefix, id) => prefix + remap(id));
     copy.bodyHtml = remapReferences(copy.bodyHtml);
     copy.titleHtml = copy.html = remapReferences(copy.titleHtml);
+    copy.pages?.forEach(page => { page.html = remapReferences(page.html); });
+    copy.contentElements.forEach(element => { element.content = remapReferences(element.content); });
     copy.el.querySelector(':scope > .titlebar > .title').innerHTML = copy.titleHtml;
     copy.updatePillWidth();
     if (!source.rolledUp) copy.setRolled(false, { animate: false });
     copy.updateFoldBtn();
     fadeIn(copy);
   }
-  if (originals.some(node => node.taskSchedule)) scheduledTasksByDate = null;
-  if (originals.some(node => node.calendar || node.calendarEvent)) invalidateCalendarEvents();
-  return copies.get(root);
+  if (originals.some(({ content }) => content.taskSchedule)) scheduledTasksByDate = null;
+  if (originals.some(({ content }) => content.calendar || content.calendarEvent)) invalidateCalendarEvents();
+  return copies.get(originals[0].id);
+}
+
+let nodeClipboard = null;
+function clearNodeClipboard() {
+  nodeClipboard?.cut?.el.classList.remove('clipboard-cut');
+  nodeClipboard = null;
+}
+
+function copyNodeToClipboard(node, cut = false) {
+  if (!nodes.includes(node) || (cut && !canReparentSelectedNode(node))) return;
+  const clipboard = cut ? { cut: node } : { branch: snapshotNodeBranch(node) };
+  clearNodeClipboard();
+  nodeClipboard = clipboard;
+  if (cut) node.el.classList.add('clipboard-cut');
+  announceNoteAction(cut ? 'Cut node. Paste it under another node to move it.'
+    : 'Node copied. Choose a destination and paste.');
+}
+
+function pasteClipboardNode(parent) {
+  if (!nodeClipboard || !nodes.includes(parent)
+      || isReadingNote(parent) || queryShadowOwner(parent)) return;
+  const { cut, branch } = nodeClipboard;
+  if (cut && (!nodes.includes(cut) || !canReparentSelectedNode(cut))) {
+    clearNodeClipboard();
+    announceNoteAction('The cut node is no longer available to move.');
+    return;
+  }
+  const cycle = cut ? dependencyReaches(cut, parent) : branch.some(({ shadowSource }) =>
+    shadowSource && nodes.includes(shadowSource) && dependencyReaches(shadowSource, parent));
+  if (cycle) {
+    announceNoteAction('This paste would create a circular branch or shadow reference.');
+    return;
+  }
+  const rect = parent.el.getBoundingClientRect();
+  const target = { parent, type: isMatrixColumn(parent) ? 'matrix' : 'title',
+    point: { x: parent.side === 'left' ? rect.left : rect.right, y: rect.top } };
+  if (cut) {
+    if (!applyDropAction('move', cut, target)) return;
+    clearNodeClipboard();
+  } else {
+    const copy = copyDroppedBranch(branch);
+    attachDroppedNode(copy, placementForDrop(copy, target), { keepFolded: true });
+    recordAdd(copy);
+    finishDropLayout(copy);
+  }
+  MindMap.saveLibraryEdit?.();
+}
+
+for (const type of ['copy', 'cut']) {
+  document.addEventListener(type, event => {
+    if (event.target.closest?.('.ProseMirror, input, textarea, [contenteditable="true"]')) clearNodeClipboard();
+  }, true);
 }
 function makeDropLink(source) {
   const title = escapeHtml(source.text || 'Untitled');
@@ -14123,7 +14208,7 @@ function applyDropAction(action, source, target) {
     target.type !== 'body' && !target.parent._inBody && !target.parent._isShadow
     ? captureMoveState(source) : null;
   let node = source;
-  if (action === 'copy') node = copyDroppedBranch(source);
+  if (action === 'copy') node = copyDroppedBranch(snapshotNodeBranch(source));
   else if (action === 'link') node = makeDropLink(source._source || source);
   else if (action === 'shadow') {
     if (source._isShadow) return;
@@ -27354,22 +27439,22 @@ function guardedObserver(name, callback, maxCalls = 50) {
     jmmInput.click();
   }
   window.loadJsonData = loadJsonData;
-  window.MindMap.copyNodeContent = (source, copy) => {
-    const { id, parentId, inBody, boardInk, ...fields } = sanitizeMapNode({
+  window.MindMap.snapshotNodeCopy = source => {
+    const { id, parentId, inBody, ...fields } = sanitizeMapNode({
       ...source, ...detachedShadowAppearance(source)
     });
+    return { ...fields, bodyW: source.bodyW, bodyH: source.bodyH, pillW: source.pillW,
+      boardW: source.boardW, boardH: source.boardH, boardInk: source.layer ? boardInkFromNode(source) : null };
+  };
+  window.MindMap.copyNodeContent = (source, copy) => {
+    const { boardInk, ...fields } = structuredClone(source);
     Object.assign(copy, fields);
     if (copy.calendarEvents) copy.calendarEvents = copy.calendarEvents.map(event => ({ ...event, id: createJmmId() }));
     if (copy.calendarEvent) copy.calendarEvent = { ...copy.calendarEvent, id: createJmmId() };
-    copy.bodyW = source.bodyW;
-    copy.bodyH = source.bodyH;
-    copy.pillW = source.pillW;
-    copy.boardW = source.boardW;
-    copy.boardH = source.boardH;
     copy.el.classList.replace('shape-rectangle', 'shape-' + copy.pillShape);
     if (copy.type === 'board') { copy.el.classList.add('board'); addBoardHandle(copy); }
     if (copy.background) applyBoardBackground(copy);
-    if (source.layer) restoreBoardInk(copy, boardInkFromNode(source));
+    if (boardInk) restoreBoardInk(copy, boardInk);
     updateCheckDisplay(copy);
     updateNodeAppearance(copy);
   };
@@ -27593,7 +27678,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 21;
-  const MINDNOTE_VERSION = '1.0.205';
+  const MINDNOTE_VERSION = '1.0.206';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -28161,6 +28246,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   const NODE_REFERENCE_CLIPBOARD = 'mindnote-node-reference-v1';
   let copiedReference = null;
   MindMap.copyNodeReference = (node, kind) => {
+    clearNodeClipboard();
     const source = node._source || node;
     activeJmmId ??= createJmmId();
     copiedReference = sanitizeExternalReference({
@@ -40646,6 +40732,11 @@ document.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (inkClipboardMenu?.el.classList.contains('open')) inkClipboardMenu.close();
     else if (attachmentPlacement) cancelAttachmentPlacement();
+    else if (nodeClipboard?.cut && !isEditing()) {
+      clearNodeClipboard();
+      hideMenu();
+      announceNoteAction('Cut canceled.');
+    }
     else if (selectingNodes) { hideMenu(); select(null); }
     else if (tiptapEditor) finishTiptapEditor();
     else if (pointerAnnotation) setPointerAnnotation(null);
@@ -40682,6 +40773,25 @@ document.addEventListener('keydown', (e) => {
   }
 
   if (!n) return;
+
+  if (ctrl && !shift && !e.altKey && !e.defaultPrevented && mode === 'select'
+      && !editorAnnotating && !pointerAnnotation && !document.querySelector('dialog[open]')
+      && !e.target.closest?.('select, [contenteditable="true"]') && hasNodeBox(n)) {
+    const key = e.key.toLowerCase();
+    if (key === 'c' || (key === 'x' && canReparentSelectedNode(n))
+        || (key === 'v' && !isReadingNote(n) && !queryShadowOwner(n))) {
+      e.preventDefault();
+      if (!e.repeat) {
+        hideMenu();
+        closeTypeMenu();
+        if (key === 'v') {
+          if (nodeClipboard) pasteClipboardNode(n);
+          else MindMap.pasteContent(n);
+        } else copyNodeToClipboard(n, key === 'x');
+      }
+      return;
+    }
+  }
 
   if (e.key === 'Delete' && !e.defaultPrevented && !ctrl && !shift && !e.altKey && mode === 'select' && !isReadingNote(n)
       && !editorAnnotating && !pointerAnnotation && !document.querySelector('dialog[open]')
