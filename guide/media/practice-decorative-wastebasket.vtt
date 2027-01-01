@@ -1,118 +1,61 @@
 WEBVTT
 
-00:00:00.400 --> 00:00:05.320
+00:00:00.300 --> 00:00:05.220
 For the studio open house, let’s make a decorative wastebasket with four raised bands.
 
-00:00:21.400 --> 00:00:25.370
+00:00:12.950 --> 00:00:16.920
 Open the Decorative wastebasket note and choose 3D modeling.
 
-00:00:28.200 --> 00:00:31.450
+00:00:17.850 --> 00:00:21.100
 Under Model tools, open Solids and coordinates.
 
-00:00:34.750 --> 00:00:37.500
-Start with the first band. Add a cylinder
+00:00:26.900 --> 00:00:34.780
+Start with the first band. Add a cylinder with radius 83, height 4, and Z position minus 60.
 
-00:00:45.850 --> 00:00:47.450
-with radius 83,
-
-00:00:51.350 --> 00:00:52.260
-height 4,
-
-00:00:58.050 --> 00:01:00.490
-and Z position minus 60.
-
-00:01:03.600 --> 00:01:05.840
+00:00:41.300 --> 00:00:43.540
 Give it an amber shading color.
 
-00:01:11.050 --> 00:01:12.380
-Add an inner cylinder
+00:00:47.800 --> 00:00:56.120
+Add an inner cylinder with radius 79 and height 8. Give it the same Z position so it cuts all the way through the band.
 
-00:01:18.250 --> 00:01:19.710
-with radius 79
+00:01:09.450 --> 00:01:16.320
+Select the band in the solids list. Choose the inner cylinder as the second solid, then tap Subtract.
 
-00:01:21.900 --> 00:01:22.970
-and height 8.
-
-00:01:26.700 --> 00:01:28.410
-Give it the same Z position
-
-00:01:31.900 --> 00:01:34.330
-so it cuts all the way through the band.
-
-00:01:37.100 --> 00:01:39.460
-Select the band in the solids list.
-
-00:01:42.800 --> 00:01:45.370
-Choose the inner cylinder as the second solid,
-
-00:01:48.000 --> 00:01:49.680
-then tap Subtract.
-
-00:01:53.450 --> 00:01:58.920
+00:01:18.200 --> 00:01:23.670
 Look through the middle. We have one open ring, and its cutter remains editable.
 
-00:02:05.950 --> 00:02:09.280
-With the band selected, open Linear replication.
+00:01:29.550 --> 00:01:34.450
+With the band selected, open Linear replication. Use World axes.
 
-00:02:10.650 --> 00:02:12.000
-Use World axes.
+00:01:36.550 --> 00:01:43.140
+Set the X and Y counts to 1, the Z count to 4, and Z spacing to 48.
 
-00:02:13.650 --> 00:02:16.070
-Set the X and Y counts to 1,
-
-00:02:17.850 --> 00:02:19.420
-the Z count to 4,
-
-00:02:22.250 --> 00:02:24.750
-and Z spacing to 48.
-
-00:02:27.650 --> 00:02:31.920
+00:01:49.450 --> 00:01:53.720
 Choose Create pattern to stack four copies of the same ring.
 
-00:02:35.600 --> 00:02:37.920
-Now build the bin inside the bands.
+00:01:59.400 --> 00:02:03.820
+Now build the bin inside the bands. Add a cylinder with radius 80,
 
-00:02:46.750 --> 00:02:48.690
-Add a cylinder with radius 80
+00:02:06.400 --> 00:02:10.570
+and height 180, centered at zero. Make it teal.
 
-00:02:52.900 --> 00:02:54.550
-and height 180,
+00:02:15.950 --> 00:02:18.820
+Add another cylinder with radius 75,
 
-00:02:57.750 --> 00:02:58.960
-centered at zero.
+00:02:20.300 --> 00:02:23.780
+and the same height. Set its Z position to 6.
 
-00:03:01.800 --> 00:03:02.990
-Make it teal.
+00:02:29.850 --> 00:02:33.310
+Select the bin body and subtract the inner cylinder.
 
-00:03:09.250 --> 00:03:10.610
-Add another cylinder
-
-00:03:17.020 --> 00:03:18.490
-with radius 75
-
-00:03:22.450 --> 00:03:23.590
-and the same height.
-
-00:03:27.530 --> 00:03:29.700
-Set its Z position to 6.
-
-00:03:33.600 --> 00:03:35.060
-Select the bin body
-
-00:03:38.500 --> 00:03:40.450
-and subtract the inner cylinder.
-
-00:03:41.120 --> 00:03:46.260
+00:02:35.650 --> 00:02:40.790
 The raised cutter leaves a 6-millimeter floor and a 5-millimeter wall.
 
-00:03:50.100 --> 00:03:52.620
+00:02:48.750 --> 00:02:51.270
 Choose Fit and orbit the model.
 
-00:03:54.600 --> 00:03:57.590
-Look down through the open top to check the floor,
+00:02:53.000 --> 00:02:59.290
+Look down through the open top to check the floor, and turn it sideways to count the four bands.
 
-00:04:00.850 --> 00:04:03.970
-and turn it sideways to count the four bands.
-
-00:04:07.300 --> 00:04:11.400
+00:03:02.700 --> 00:03:06.800
 Choose Done to keep the editable model in your notebook.
