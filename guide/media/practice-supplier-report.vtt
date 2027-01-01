@@ -1,0 +1,25 @@
+WEBVTT
+
+00:00:00.460 --> 00:00:03.110
+We’ve logged the parts and their supplier codes.
+
+00:00:03.860 --> 00:00:07.910
+Open the Parts table to see the hinge, spacers, and panel.
+
+00:00:08.860 --> 00:00:14.870
+The Suppliers table uses the same codes and gives each supplier a name and a region.
+
+00:00:16.900 --> 00:00:20.150
+The report joins the two tables by supplier code.
+
+00:00:21.140 --> 00:00:27.270
+It filters the joined rows by the Region choice and uses Table to display them.
+
+00:00:28.820 --> 00:00:34.870
+Here the South selection shows the parts supplied from that region.
+
+00:00:36.900 --> 00:00:43.710
+Open the region dropdown and choose North. The report now shows the parts from the northern supplier.
+
+00:00:45.100 --> 00:00:50.870
+Try switching back to South to confirm the original rows are still in the source table.

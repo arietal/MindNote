@@ -1,0 +1,22 @@
+WEBVTT
+
+00:00:00.540 --> 00:00:03.230
+Before we order hinges, let’s check the cost.
+
+00:00:03.940 --> 00:00:09.710
+This table has one row for each part, with columns for quantity, unit price, and total.
+
+00:00:10.660 --> 00:00:14.190
+Tap the first Total cell, then tap it again to edit.
+
+00:00:16.379 --> 00:00:23.390
+Enter this formula. The first Left starts at the current cell and looks two columns back for Quantity.
+
+00:00:24.540 --> 00:00:32.870
+The second Left uses the default of one to read Unit price. Two times six is twelve.
+
+00:00:35.020 --> 00:00:40.470
+Change the hinge quantity from two to three. The same formula now gives eighteen.
+
+00:00:42.380 --> 00:00:47.990
+Check the total after changing a different input to make sure it follows the values in this row.

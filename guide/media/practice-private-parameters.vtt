@@ -1,0 +1,22 @@
+WEBVTT
+
+00:00:00.420 --> 00:00:05.950
+We need two sizes of the same stand. Both branches use a variable named width.
+
+00:00:07.100 --> 00:00:13.950
+Open the child’s Node properties, then Data, and check its variable name in the Standard stand branch.
+
+00:00:15.900 --> 00:00:18.670
+The parent calculates twice its own width.
+
+00:00:20.260 --> 00:00:26.150
+In the Wide stand branch, open the width title for editing and change eighty to ninety.
+
+00:00:28.300 --> 00:00:30.990
+Choose Done and watch the result in that branch.
+
+00:00:32.900 --> 00:00:39.230
+The wide result changes to one hundred and eighty. The standard result stays at one hundred and forty.
+
+00:00:40.060 --> 00:00:45.990
+Each parent reads the width inside its own branch, even though both variables use the same name.
