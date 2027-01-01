@@ -10208,6 +10208,7 @@ function showNodeMenu(n, anchor) {
   if (true) {
     const delBtn = menuAction('Delete node', MENU_ICONS.delete);
     delBtn.dataset.action = 'delete';
+    delBtn.setAttribute('aria-keyshortcuts', 'Delete');
     delBtn.onclick = (e) => {
       e.stopPropagation();
       e.preventDefault();
@@ -23944,10 +23945,14 @@ function restoreSubtree(subtree, parent, idx) {
 function deleteNodeWithUndo(n) {
   const subtree = collectSubtree(n);
   dbg('deleteNodeWithUndo: ' + n.id + ' subtree=' + subtree.length);
-  const snapshot = removeNode(n);
+  const remove = () => {
+    while (editorSaved && (editorSaved.node === n || isDescendantOf(editorSaved.node, n))) setMaximized(false);
+    return removeNode(n);
+  };
+  const snapshot = remove();
   pushHistory({
     undo: () => { dbg('undo delete'); restoreSubtree(snapshot.subtree, snapshot.parent, snapshot.idx); },
-    redo: () => { dbg('redo delete'); removeNode(n); }
+    redo: () => { dbg('redo delete'); remove(); }
   });
   dbg('history length: ' + history.undo.length);
   if (nodes[0]) layoutHierarchical(nodes[0]);
@@ -26146,7 +26151,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 16;
-  const MINDNOTE_VERSION = '1.0.187';
+  const MINDNOTE_VERSION = '1.0.188';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -37129,6 +37134,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
 // Keyboard Shortcuts
 // =============================================================================
 // Tab: insert child. Enter: add sibling after. Shift+Enter: add sibling before.
+// Enter in the pill title editor accepts the title.
 // Matrix column: Enter adds a card, Tab adds the next column.
 // Shift+Up/Down: reorder among siblings. Shift+Left (right node) / Shift+Right (left node): reparent to grandparent.
 // Ctrl+Z / Ctrl+Shift+Z: undo / redo.
@@ -37243,14 +37249,34 @@ function navSibling(n, delta) {
   if (next) selectAndPan(next);
 }
 
+function navMatrixCard(node, key) {
+  const column = node.parent;
+  const rows = sameSideSiblings(node);
+  const row = rows.indexOf(node);
+  if (row < 0) return;
+  let target;
+  if (key === 'ArrowUp') target = rows[row - 1] || column;
+  else if (key === 'ArrowDown') target = rows[row + 1];
+  else {
+    const columns = sameSideSiblings(column);
+    const adjacent = columns[columns.indexOf(column) + (key === 'ArrowLeft' ? -1 : 1)];
+    if (!adjacent) return;
+    const adjacentRows = adjacent.children.filter(card => isMatrixRow(card) && hasNodeBox(card));
+    target = adjacentRows[Math.min(row, adjacentRows.length - 1)] || adjacent;
+  }
+  if (target) selectAndPan(target);
+}
+
 function handleNodeCreationShortcut(event, node, { titleEditor = false, key = event.key } = {}) {
   if (!node || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return false;
   const category = isMatrixColumn(node);
-  const child = !event.shiftKey && key === (category ? 'Enter' : 'Tab');
-  const sibling = !!node.parent && key === (event.shiftKey || !category ? 'Enter' : 'Tab');
+  const acceptTitle = titleEditor && key === 'Enter' && !event.shiftKey;
+  const child = !acceptTitle && !event.shiftKey && key === (category ? 'Enter' : 'Tab');
+  const sibling = !acceptTitle && !!node.parent && key === (event.shiftKey || !category ? 'Enter' : 'Tab');
   if (!child && !sibling && !(titleEditor && key === 'Enter')) return false;
   event.preventDefault();
   event.stopPropagation();
+  if (event.repeat) return true;
   if (titleEditor) {
     const fullscreen = editorSaved?.node;
     const keepFullScreen = fullscreen && ((!child && !sibling) ||
@@ -37261,6 +37287,13 @@ function handleNodeCreationShortcut(event, node, { titleEditor = false, key = ev
   else if (sibling) addSiblingOfType('normal', node, null, { before: !!event.shiftKey });
   return true;
 }
+
+document.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+}, true);
 
 document.addEventListener('keydown', (e) => {
   if (document.getElementById('mapLibrary').open) return;
@@ -37307,6 +37340,17 @@ document.addEventListener('keydown', (e) => {
 
   if (!n) return;
 
+  if (e.key === 'Delete' && !e.defaultPrevented && !ctrl && !shift && !e.altKey && mode === 'select' && !isReadingNote(n)
+      && !editorAnnotating && !pointerAnnotation && !document.querySelector('dialog[open]')
+      && !e.target.closest?.('button, select, [data-popup-menu]') && hasNodeBox(n)) {
+    e.preventDefault();
+    if (!e.repeat) {
+      hideMenu();
+      closeTypeMenu();
+      deleteNodeWithUndo(n);
+    }
+    return;
+  }
   if (handleNodeCreationShortcut(e, n)) return;
   // Shift+Up/Down: reorder
   if (shift && !ctrl && e.key === 'ArrowUp') { e.preventDefault(); moveSibling(n, -1); return; }
@@ -37344,8 +37388,12 @@ document.addEventListener('keydown', (e) => {
   }
 
   // Arrow navigation (no modifiers)
-  // Arrow navigation (no modifiers)
-  if (!ctrl && !shift) {
+  if (!ctrl && !shift && !e.altKey) {
+    if (isMatrixRow(n) && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+      e.preventDefault();
+      navMatrixCard(n, e.key);
+      return;
+    }
     if (isMatrixColumn(n) && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
       e.preventDefault();
       if (e.key === 'ArrowUp') navParent(n);
