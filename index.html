@@ -10485,6 +10485,7 @@ function showShareMenu(n, anchor) {
   const items = [
     { icon: MENU_ICONS.document, label: 'JMM archive', fn: () => MindMap.showJmmExport(n) },
     { icon: MENU_ICONS.document, label: 'HTML Document', fn: () => expandToDocument(n) },
+    { icon: MENU_ICONS.document, label: 'Read-only snapshot', fn: () => MindMap.showReadOnlySnapshot(n) },
     { icon: MENU_ICONS.pdf, label: 'PDF', fn: () => MindMap.sharePdf(n) },
     { icon: MENU_ICONS.markdown, label: 'Markdown', fn: () => expandToMarkdown(n) },
     { icon: MENU_ICONS.latex, label: 'LaTeX', fn: () => expandToLatex(n) },
@@ -26864,7 +26865,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 19;
-  const MINDNOTE_VERSION = '1.0.197';
+  const MINDNOTE_VERSION = '1.0.198';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -32454,6 +32455,594 @@ function guardedObserver(name, callback, maxCalls = 50) {
       if (files.length) linkDocumentAttachments(entry, files);
       return entry.outerHTML;
     }).join('\n');
+  }
+
+  function snapshotBody(node, names, included) {
+    const source = node._source || node;
+    const body = document.createElement('template');
+    body.innerHTML = normalizeFormulaHtml(sanitizeNoteHtml(source.bodyHtml || ''), source, names);
+    const evaluate = createFormulaEvaluator(names).expression;
+    decorateInlineFormulas(body.content, expression => evaluate(expression, source));
+    refreshTableFormulaValues(body.content, (expression, report, cell) => evaluate(expression, source, report, cell));
+    body.innerHTML = sanitizeNoteHtml(body.innerHTML);
+    for (const element of body.content.querySelectorAll('*')) {
+      element.removeAttribute('contenteditable');
+      if (element.hasAttribute('data-formula')) element.removeAttribute('title');
+      for (const { name } of [...element.attributes]) {
+        if (name.startsWith('data-formula') || name === 'data-table-variable') element.removeAttribute(name);
+      }
+    }
+    for (const anchor of body.content.querySelectorAll('a')) {
+      const target = jmmAnchorTarget(anchor);
+      const href = anchor.getAttribute('href') || '';
+      const isNodeLink = target !== null || anchor.hasAttribute('data-jmm-document') || /^#(?:node-|jmm-)/.test(href);
+      if (isNodeLink) {
+        if (included.has(target)) {
+          anchor.setAttribute('href', '#node-' + target);
+          anchor.dataset.nodeId = target;
+          anchor.removeAttribute('data-node-ref');
+        } else {
+          const label = document.createElement('span');
+          label.className = 'snapshot-excluded';
+          label.append(...anchor.childNodes, ' (outside this snapshot)');
+          anchor.replaceWith(label);
+        }
+      } else if (/^(?:https?:|mailto:)/i.test(href)) {
+        anchor.target = '_blank';
+        anchor.rel = 'noopener noreferrer';
+      } else {
+        anchor.removeAttribute('href');
+      }
+    }
+    for (const image of body.content.querySelectorAll('img')) {
+      if (!/^data:image\//i.test(image.getAttribute('src') || '')) image.replaceWith(image.alt || 'External image');
+    }
+    return renderNoteReferences(body.innerHTML, JMM_WIKI_REFERENCE, (doc, [raw, name, label]) => {
+      if (/^p\d+$/i.test(name.trim())) return doc.createTextNode(raw);
+      const matches = nodes.filter(candidate => candidate.name === name.trim());
+      const destination = matches.length === 1 && included.has(matches[0].id) ? matches[0].id : null;
+      const reference = doc.createElement(destination === null ? 'span' : 'a');
+      reference.textContent = label || name;
+      if (destination === null) {
+        reference.className = 'snapshot-excluded';
+        reference.append(' (outside this snapshot)');
+      } else reference.href = '#node-' + destination;
+      return reference;
+    });
+  }
+
+  const SNAPSHOT_VIEWER_CSS = `
+    :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; color: #203044; background: #f7f9fc; }
+    *, *::before, *::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
+    header, footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 16px; }
+    header { border-bottom: 1px solid #d2dce7; background: white; }
+    h1 { margin: 0 auto 0 0; font-size: 1.16rem; overflow-wrap: anywhere; }
+    h2, h3 { margin: 0; overflow-wrap: anywhere; }
+    button, .file-link { font: inherit; color: #174674; background: #fff; border: 1px solid #b5c8dc;
+      border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    button:focus-visible, a:focus-visible { outline: 3px solid #28679c; outline-offset: 2px; }
+    #stage { position: relative; flex: 1; overflow: hidden; touch-action: none; outline-offset: -4px; cursor: grab; }
+    #stage.dragging { cursor: grabbing; }
+    #plane, #edges { position: absolute; inset: 0; transform-origin: top left; overflow: visible; }
+    #edges { width: 1px; height: 1px; pointer-events: none; }
+    .note { display: flex; gap: 3px; position: absolute; align-items: center; }
+    .note button { background: var(--pill-bg, white); border: 2px solid var(--pill, #6992b3);
+      color: var(--pill-text, #203044); border-radius: 9px; line-height: 1.28; overflow-wrap: anywhere; }
+    .note .pill { flex: 1; min-height: 32px; max-height: 44px; overflow: hidden; }
+    .note .fold { flex: none; background: white; color: #214968; border: 1px solid #b5c8dc; padding: 4px 7px; }
+    .note[data-shape=ellipse] .pill { border-radius: 50%; }
+    .note[data-shape=sharp] .pill { border-radius: 2px; }
+    .note[data-shape=underline] .pill { border-width: 0 0 2px; border-radius: 0; }
+    .note[data-shape=unframed] .pill { border-color: transparent; }
+    .note .pill[aria-current=true] { box-shadow: 0 0 0 3px #2c6fa6; }
+    .edge { stroke: #879fb3; stroke-width: 1.6; fill: none; }
+    .connection { stroke: #74559a; stroke-dasharray: 4 3; }
+    dialog { color: inherit; border: 1px solid #b5c8dc; border-radius: 12px;
+      padding: 0; width: min(800px, calc(100% - 24px)); max-height: 90dvh; background: white; }
+    dialog::backdrop { background: #12203188; }
+    dialog header { position: sticky; top: 0; z-index: 1; justify-content: space-between; }
+    .content { padding: 18px; overflow-wrap: anywhere; }
+    .content img, .content video { max-width: 100%; height: auto; }
+    .content audio { width: min(100%, 540px); }
+    .content object { display: block; width: 100%; height: min(65vh, 720px); border: 1px solid #c8d5e3; }
+    figure { margin: 14px 0; }
+    figcaption { margin-bottom: 6px; }
+    .model-previews { display: flex; flex-wrap: wrap; gap: 10px; }
+    .content table { border-collapse: collapse; max-width: 100%; }
+    .content :is(td,th) { border: 1px solid #b9c4ce; padding: 4px 8px; }
+    .content :is(td,th) p { margin: 0; }
+    .formula-table-result { display: inline-table; border-collapse: collapse; }
+    .formula-table-row { display: table-row; }
+    .formula-table-cell { display: table-cell; border: 1px solid #b9c4ce; padding: 4px 8px; }
+    .snapshot-excluded { color: #505c69; }
+    .snapshot-ink { position: relative; }
+    .snapshot-ink svg.body-ink { max-width: 100%; pointer-events: none; }
+    .note-links { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+    #presentation footer { justify-content: space-between; border-top: 1px solid #d2dce7; }
+    #presentation:fullscreen { display: flex; flex-direction: column; width: 100%; max-width: none;
+      height: 100%; max-height: none; border: 0; border-radius: 0; }
+    #presentation:fullscreen .content { flex: 1; overflow: auto; }
+    @media (max-width: 560px) { header, footer { padding: 8px; } body > header h1 { flex-basis: 100%; } .content { padding: 12px; } }
+  `;
+
+  async function readOnlySnapshotFile(start, allowExport) {
+    const included = new Map();
+    const pending = [start];
+    while (pending.length) {
+      const note = pending.pop();
+      if (included.has(note.id) || (note !== start && hiddenPresentationSlide(note))) continue;
+      included.set(note.id, note);
+      for (let i = note.children.length - 1; i >= 0; i--) pending.push(note.children[i]);
+    }
+    const { map } = snapshotJmmMap({ finishEditing: false });
+    const records = map.nodes.filter(record => included.has(record.id));
+    const recordById = new Map(records.map(record => [record.id, record]));
+    const names = namedFormulaNodes(nodes);
+    const title = visiblePdfNodeTitle(start) || 'MindNote snapshot';
+    const filename = attachmentName(title + '.html');
+    const exportEntries = [...included.values()].map(node => {
+      const owner = node._source || node;
+      const audio = (owner.audioTape || []).map(segment => segment.file);
+      return { owner, body: snapshotBody(node, names, included),
+        attachments: [owner.attachment, ...owner.inlineAttachments || [], ...audio].filter(Boolean) };
+    });
+    const attachments = await branchExportAttachments(exportEntries);
+    const files = [];
+    const pages = [];
+    const positions = new Map();
+    for (const [index, node] of [...included.values()].entries()) {
+      const source = node._source || node;
+      const record = recordById.get(node.id);
+      const parent = included.has(node.parent?.id) ? node.parent.id : null;
+      const label = isTitleHidden(node) ? '' : (node._formulaValue || source._formulaValue || noteText(node.titleHtml || node.text || ''));
+      const x = node.x - start.x, y = node.y - start.y;
+      const peers = node.parent?.children || [];
+      // Body objects use coordinates local to their containing note.
+      const parentPosition = positions.get(parent);
+      const position = parentPosition && (node._inBody || !node.el.isConnected)
+        ? { x: parentPosition.x + (nodeW(node.parent) || 160) + 60,
+          y: parentPosition.y + (peers.indexOf(node) + 1) * 52 }
+        : { x, y };
+      positions.set(node.id, position);
+      const body = exportEntries[index].body;
+      const nodeFiles = [];
+      for (const file of attachments.get(index) || []) {
+        nodeFiles.push(files.length);
+        files.push({ name: file.filename, type: file.mimeType, data: jmmBase64(file.bytes) });
+      }
+      let visual = '';
+      if (source.bodyType === 'chart') visual = MindNoteCharts.excerpt(node, false)?.outerHTML || '';
+      else if (canvasModelRecords(node).some(model => model.model.solids.length)) {
+        const excerpt = await documentModelExcerpt(node, false);
+        const images = [...excerpt?.querySelectorAll('img') || []].map(image => image.outerHTML);
+        if (images.length) visual = '<div class="model-previews">' + images.join('') + '</div>';
+      }
+      const links = (record?.crossEdges || []).flatMap(edge => included.has(edge.to) ? [edge.to] : []);
+      const originalLink = source.nodeLinkId;
+      pages.push({
+        id: node.id, parent, title: label, body, visual, files: nodeFiles, links, ...position,
+        width: Math.max(105, Math.min(340, nodeW(node) || 132)), folded: !!node.folded,
+        shape: pillShapeFor(node), color: pillColorFor(node, 'outline') || node.depthColor || '#6992b3',
+        background: pillColorFor(node, 'background'), textColor: pillColorFor(node, 'text'),
+        role: source.presentationRole, originalLink: included.has(originalLink) ? originalLink : null,
+        outside: !!record?.crossEdges?.some(edge => !included.has(edge.to))
+          || !!originalLink && !included.has(originalLink) || !!record?.externalReferences?.length
+      });
+    }
+    let archive;
+    if (allowExport) {
+      const pageById = new Map(pages.map(page => [page.id, page]));
+      const sourceById = new Map(map.nodes.map(record => [record.id, record]));
+      const frozen = records.map(record => {
+        const page = pageById.get(record.id);
+        const inherited = sourceById.get(record.shadowSourceId);
+        const copy = inherited ? { ...record,
+          attachment: inherited.attachment, inlineAttachments: inherited.inlineAttachments,
+          canvasModels: inherited.canvasModels, chart: inherited.chart,
+          audioTape: inherited.audioTape, bodyType: inherited.bodyType } : record;
+        // The download is a new editable map containing the frozen note values.
+        delete copy.shadowSourceId;
+        delete copy.externalReferences;
+        delete copy.query;
+        delete copy.shadowView;
+        delete copy.referenceEdges;
+        delete copy.softLinks;
+        delete copy.pages;
+        delete copy.contentElements;
+        delete copy.name;
+        if (copy.audioTape) copy.audioTape = copy.audioTape.map(segment => ({
+          ...segment, frames: [], assets: []
+        }));
+        copy.nodeLinkId = page.originalLink ?? undefined;
+        copy.parentId = page.parent;
+        if (page.parent === null) {
+          copy.inBody = false;
+          delete copy.parentEdge;
+        }
+        copy.crossEdges = copy.crossEdges?.filter(edge => included.has(edge.to));
+        copy.text = page.title;
+        copy.titleHtml = escapeHtml(page.title);
+        copy.bodyHtml = page.body;
+        return copy;
+      });
+      const exported = prepareJmmArchive({ filename: jmmFilename(title),
+        map: { ...map, name: title, documentId: createJmmId(), nodes: frozen, mapInk: [] } });
+      archive = { name: exported.filename, type: exported.mimeType, data: jmmBase64(exported.bytes) };
+    }
+    const payload = JSON.stringify({ pages, files, archive, background: canvasBackground?.color })
+      .replace(/</g, '\\u003c');
+    const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; object-src blob:; base-uri 'none'; form-action 'none'">
+<title>${escapeHtml(title)}</title><style>${SNAPSHOT_VIEWER_CSS}\n${document.getElementById('tablePresets').textContent}</style></head>
+<body><header><h1>${escapeHtml(title)}</h1><button id="zoom-in" aria-label="Zoom in">Zoom in</button>
+<button id="zoom-out" aria-label="Zoom out">Zoom out</button><button id="fit">Fit map</button>
+${allowExport ? '<button id="save-map">Download JMM</button>' : ''}</header>
+<main id="stage" aria-label="Read-only mind map" tabindex="0"><div id="plane"><svg id="edges" aria-hidden="true"></svg></div></main>
+<dialog id="note" aria-labelledby="note-title"><header><h2 id="note-title"></h2><button id="close-note" autofocus>Close</button></header><div id="note-content" class="content"></div></dialog>
+<dialog id="presentation" aria-labelledby="deck-title"><header><h2 id="deck-title"></h2><button id="close-deck" autofocus>Exit presentation</button></header>
+<div id="slide-content" class="content"></div><footer><button id="previous">Previous slide</button><output id="slide-number" aria-live="polite"></output><button id="next">Next slide</button></footer></dialog>
+<script type="application/json" id="snapshot">${payload}<\/script><script>(${startSnapshotViewer.toString()})();<\/script>
+</body></html>`;
+    return { filename, mimeType: 'text/html', bytes: fflate.strToU8(html) };
+  }
+
+  window.MindMap.showReadOnlySnapshot = node => {
+    const { dialog, section, footer } = makeJmmDialog('snapshotExport', 'Share read-only snapshot');
+    const root = getMapRoot(node);
+    section.innerHTML = `
+      <label>Scope <select name="scope"><option value="branch">Selected branch</option><option value="map">Whole map</option></select></label>
+      <label>Recipients <select name="download"><option value="view">View only</option><option value="export">View and export</option></select></label>
+      <p>Open the HTML offline to browse the map and play included presentations. Displayed values are captured when you export.</p>`;
+    const scope = section.querySelector('[name=scope]');
+    if (node === root) {
+      scope.value = 'map';
+      scope.options[0].disabled = true;
+    }
+    const exportChoice = section.querySelector('[name=download]');
+    const save = share => {
+      const start = scope.value === 'map' ? root : node;
+      const allowExport = exportChoice.value === 'export';
+      dialog.close();
+      return runFileExport(node, () => readOnlySnapshotFile(start, allowExport), share);
+    };
+    jmmDialogButton(footer, 'Cancel', () => dialog.close());
+    jmmDialogButton(footer, 'Save HTML snapshot', () => save(false));
+    if (nativeFileShare) jmmDialogButton(footer, 'Share HTML snapshot', () => save(true));
+    dialog.showModal();
+  };
+
+  function startSnapshotViewer() {
+    const { pages, files, archive, background } = JSON.parse(document.getElementById('snapshot').textContent);
+    const byId = new Map(pages.map(page => [page.id, page]));
+    const children = new Map();
+    for (const page of pages) {
+      if (!children.has(page.parent)) children.set(page.parent, []);
+      children.get(page.parent).push(page);
+    }
+    const folded = new Set(pages.filter(page => page.folded).map(page => page.id));
+    const stage = document.getElementById('stage');
+    const plane = document.getElementById('plane');
+    const edges = document.getElementById('edges');
+    const noteDialog = document.getElementById('note');
+    const presentation = document.getElementById('presentation');
+    const visible = new Set();
+    const cards = new Map();
+    const urls = new Map();
+    let current = null;
+    let scale = 1, x = 0, y = 0;
+    if (background) stage.style.backgroundColor = background;
+
+    function element(tag, text) {
+      const item = document.createElement(tag);
+      if (text) item.textContent = text;
+      return item;
+    }
+    function button(text, action) {
+      const control = element('button', text);
+      control.type = 'button';
+      control.addEventListener('click', action);
+      return control;
+    }
+    function caption(page) {
+      return page.title || 'Untitled note';
+    }
+    function transform() {
+      plane.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')';
+    }
+    function zoomAt(factor, targetX, targetY) {
+      const nextScale = Math.min(4, Math.max(.15, scale * factor));
+      const ratio = nextScale / scale;
+      x = targetX - (targetX - x) * ratio;
+      y = targetY - (targetY - y) * ratio;
+      scale = nextScale;
+      transform();
+    }
+    function fit() {
+      let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+      for (const id of visible) {
+        const page = byId.get(id);
+        left = Math.min(left, page.x);
+        right = Math.max(right, page.x + page.width + 32);
+        top = Math.min(top, page.y);
+        bottom = Math.max(bottom, page.y + 44);
+      }
+      if (!visible.size) return;
+      const width = stage.clientWidth, height = stage.clientHeight;
+      scale = Math.max(.15, Math.min(1.25, (width - 40) / (right - left), (height - 40) / (bottom - top)));
+      x = (width - (left + right) * scale) / 2;
+      y = (height - (top + bottom) * scale) / 2;
+      transform();
+    }
+    function edge(from, to, cross = false) {
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      const ax = from.x + from.width / 2, ay = from.y + 16;
+      const bx = to.x + to.width / 2, by = to.y + 16;
+      const middle = (ax + bx) / 2;
+      line.setAttribute('d', 'M ' + ax + ' ' + ay + ' C ' + middle + ' ' + ay + ' ' + middle + ' ' + by + ' ' + bx + ' ' + by);
+      line.setAttribute('class', cross ? 'edge connection' : 'edge');
+      line.setAttribute('vector-effect', 'non-scaling-stroke');
+      edges.append(line);
+    }
+    function renderMap() {
+      visible.clear();
+      edges.replaceChildren();
+      const pending = [...children.get(null) || []];
+      while (pending.length) {
+        const page = pending.pop();
+        visible.add(page.id);
+        if (!folded.has(page.id)) pending.push(...children.get(page.id) || []);
+      }
+      for (const page of pages) {
+        const { card, disclosure, pill } = cards.get(page.id);
+        card.hidden = !visible.has(page.id);
+        pill.toggleAttribute('aria-current', current === page.id);
+        if (current === page.id) pill.setAttribute('aria-current', 'true');
+        if (disclosure) {
+          const expanded = !folded.has(page.id);
+          disclosure.textContent = expanded ? '▾' : '▸';
+          disclosure.setAttribute('aria-expanded', String(expanded));
+          disclosure.setAttribute('aria-label', (expanded ? 'Fold ' : 'Unfold ') + caption(page));
+        }
+        if (card.hidden) continue;
+        if (visible.has(page.parent)) edge(byId.get(page.parent), page);
+        for (const to of page.links) {
+          if (visible.has(to)) edge(page, byId.get(to), true);
+        }
+      }
+    }
+    for (const page of pages) {
+      const card = element('div');
+      card.className = 'note';
+      card.dataset.shape = page.shape;
+      Object.assign(card.style, { left: page.x + 'px', top: page.y + 'px', width: page.width + 32 + 'px' });
+      card.style.setProperty('--pill', page.color);
+      card.style.setProperty('--pill-bg', page.background || 'white');
+      card.style.setProperty('--pill-text', page.textColor || '#203044');
+      const pill = button(caption(page), () => select(page));
+      pill.className = 'pill';
+      pill.title = caption(page);
+      card.append(pill);
+      let disclosure;
+      if (children.has(page.id)) {
+        disclosure = button('', () => {
+          if (!folded.delete(page.id)) folded.add(page.id);
+          renderMap();
+        });
+        disclosure.className = 'fold';
+        card.append(disclosure);
+      }
+      cards.set(page.id, { card, pill, disclosure });
+      plane.append(card);
+    }
+    function select(page, center = false) {
+      if (!page) return;
+      for (let parent = byId.get(page.parent); parent; parent = byId.get(parent.parent)) folded.delete(parent.id);
+      current = page.id;
+      renderMap();
+      if (center) {
+        x = stage.clientWidth / 2 - (page.x + page.width / 2) * scale;
+        y = stage.clientHeight / 2 - (page.y + 16) * scale;
+        transform();
+      }
+      document.getElementById('note-title').textContent = caption(page);
+      const content = document.getElementById('note-content');
+      showContent(content, page);
+      if (page.role === 'deck') content.prepend(button('Present', () => showDeck(page)));
+      if (!noteDialog.open) noteDialog.showModal();
+    }
+    function fileUrl(file) {
+      if (!urls.has(file)) {
+        const bytes = Uint8Array.from(atob(file.data), value => value.charCodeAt(0));
+        urls.set(file, URL.createObjectURL(new Blob([bytes], { type: file.type })));
+      }
+      return urls.get(file);
+    }
+    function download(file) {
+      const link = element('a');
+      link.href = fileUrl(file);
+      link.download = file.name;
+      link.click();
+    }
+    function addAttachment(container, file) {
+      const figure = element('figure');
+      const label = element('figcaption', file.name);
+      figure.append(label);
+      if (archive) {
+        const link = element('a', 'Download ' + file.name);
+        link.className = 'file-link';
+        link.href = fileUrl(file);
+        link.download = file.name;
+        figure.append(link);
+      }
+      if (/^image\/(png|jpeg|gif|webp|avif|bmp)$/.test(file.type)) {
+        const image = element('img');
+        image.src = fileUrl(file);
+        image.alt = file.name;
+        figure.append(image);
+      } else if (/^(?:audio|video)\/[a-z\d.+-]+$/i.test(file.type)) {
+        const media = element(file.type.startsWith('audio/') ? 'audio' : 'video');
+        media.src = fileUrl(file);
+        media.controls = true;
+        media.playsInline = true;
+        media.preload = 'metadata';
+        if (!archive) media.setAttribute('controlslist', 'nodownload');
+        figure.append(media);
+      } else if (file.type === 'application/pdf') {
+        const pdf = element('object');
+        pdf.data = fileUrl(file) + '#toolbar=0';
+        pdf.type = file.type;
+        pdf.setAttribute('aria-label', file.name);
+        pdf.textContent = 'PDF preview is unavailable in this browser.';
+        figure.append(pdf);
+      }
+      container.append(figure);
+    }
+    function showContent(container, page, navigation = true) {
+      container.querySelectorAll('audio, video').forEach(media => media.pause());
+      container.innerHTML = page.visual + '<div class="snapshot-ink">' + page.body + '</div>';
+      for (const fileId of page.files) addAttachment(container, files[fileId]);
+      if (!navigation) return;
+      const links = element('nav');
+      links.className = 'note-links';
+      links.setAttribute('aria-label', 'Related notes');
+      const related = new Set([...children.get(page.id) || []].map(child => child.id));
+      for (const id of [page.originalLink, ...page.links]) if (id != null) related.add(id);
+      for (const linkId of related) {
+        const linked = byId.get(linkId);
+        links.append(button(caption(linked), () => select(linked, true)));
+      }
+      if (page.outside) links.append(element('span', 'Some references point outside this snapshot.'));
+      if (links.childNodes.length) container.append(links);
+    }
+    function followLink(event) {
+      const anchor = event.target.closest('a[href^="#node-"]');
+      if (!anchor) return;
+      const page = byId.get(Number(anchor.hash.slice(6)));
+      if (!page) return;
+      event.preventDefault();
+      if (presentation.open) presentation.close();
+      select(page, true);
+    }
+    let slides = [], slideIndex = 0, fullScreen = false;
+    const previous = document.getElementById('previous');
+    const next = document.getElementById('next');
+    function renderSlide() {
+      const page = slides[slideIndex];
+      const body = document.getElementById('slide-content');
+      showContent(body, page, false);
+      if (page.title) body.prepend(element('h3', page.title));
+      document.getElementById('slide-number').textContent = (slideIndex + 1) + ' / ' + slides.length;
+      previous.disabled = slideIndex === 0;
+      next.disabled = slideIndex === slides.length - 1;
+    }
+    function changeSlide(offset) {
+      if (!slides[slideIndex + offset]) return;
+      slideIndex += offset;
+      renderSlide();
+    }
+    function showDeck(deck) {
+      slides = [];
+      const queue = [...children.get(deck.id) || []].reverse();
+      while (queue.length) {
+        const note = queue.pop();
+        if (note.role === 'slide') slides.push(note);
+        else if (note.role !== 'deck') queue.push(...[...children.get(note.id) || []].reverse());
+      }
+      if (!slides.length) {
+        document.getElementById('note-content').prepend(element('p', 'This deck has no included slides.'));
+        return;
+      }
+      slideIndex = 0;
+      noteDialog.close();
+      document.getElementById('deck-title').textContent = caption(deck);
+      presentation.showModal();
+      renderSlide();
+      if (presentation.requestFullscreen) {
+        presentation.requestFullscreen().then(() => {
+          fullScreen = true;
+          if (!presentation.open) document.exitFullscreen().catch(() => {});
+        }).catch(() => {});
+      }
+    }
+    previous.onclick = () => changeSlide(-1);
+    next.onclick = () => changeSlide(1);
+    presentation.addEventListener('keydown', event => {
+      if (['ArrowLeft', 'PageUp', 'ArrowRight', 'PageDown'].includes(event.key)) {
+        event.preventDefault();
+        changeSlide(['ArrowLeft', 'PageUp'].includes(event.key) ? -1 : 1);
+      }
+    });
+    presentation.addEventListener('close', () => {
+      if (fullScreen && document.fullscreenElement === presentation) document.exitFullscreen().catch(() => {});
+      fullScreen = false;
+      const content = document.getElementById('slide-content');
+      content.querySelectorAll('audio, video').forEach(media => media.pause());
+      content.replaceChildren();
+    });
+    noteDialog.addEventListener('close', () => {
+      if (noteDialog.open) return;
+      const content = document.getElementById('note-content');
+      content.querySelectorAll('audio, video').forEach(media => media.pause());
+      content.replaceChildren();
+    });
+    noteDialog.addEventListener('click', followLink);
+    presentation.addEventListener('click', followLink);
+    document.getElementById('close-deck').onclick = () => presentation.close();
+    document.getElementById('close-note').onclick = () => noteDialog.close();
+    document.getElementById('fit').onclick = fit;
+    document.getElementById('zoom-in').onclick = () => zoomAt(1.25, stage.clientWidth / 2, stage.clientHeight / 2);
+    document.getElementById('zoom-out').onclick = () => zoomAt(.8, stage.clientWidth / 2, stage.clientHeight / 2);
+    if (archive) document.getElementById('save-map').onclick = () => download(archive);
+
+    const pointers = new Map();
+    stage.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || (event.target.closest('button') && event.pointerType !== 'touch')) return;
+      pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, start: event.target });
+      if (!event.target.closest('button')) stage.setPointerCapture(event.pointerId);
+    });
+    stage.addEventListener('pointermove', event => {
+      const from = pointers.get(event.pointerId);
+      if (!from) return;
+      const to = { x: event.clientX, y: event.clientY, start: from.start };
+      const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+      pointers.set(event.pointerId, to);
+      if (other) {
+        const before = Math.hypot(from.x - other.x, from.y - other.y);
+        const after = Math.hypot(to.x - other.x, to.y - other.y);
+        const rect = stage.getBoundingClientRect();
+        if (before > 0) zoomAt(after / before, (to.x + other.x) / 2 - rect.left, (to.y + other.y) / 2 - rect.top);
+      } else if (!from.start.closest('button')) {
+        x += to.x - from.x;
+        y += to.y - from.y;
+        stage.classList.add('dragging');
+        transform();
+      }
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      stage.addEventListener(type, event => {
+        pointers.delete(event.pointerId);
+        if (!pointers.size) stage.classList.remove('dragging');
+      });
+    }
+    stage.addEventListener('wheel', event => {
+      event.preventDefault();
+      const rect = stage.getBoundingClientRect();
+      zoomAt(Math.exp(-event.deltaY * .002), event.clientX - rect.left, event.clientY - rect.top);
+    }, { passive: false });
+    stage.addEventListener('keydown', event => {
+      const movement = { ArrowLeft: [45,0], ArrowRight: [-45,0], ArrowUp: [0,45], ArrowDown: [0,-45] }[event.key];
+      if (!movement || event.target !== stage) return;
+      event.preventDefault();
+      x += movement[0];
+      y += movement[1];
+      transform();
+    });
+    renderMap();
+    fit();
   }
 
   function documentExportFile(node, entries, assets) {
