@@ -3414,6 +3414,27 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .entry-form-fields [role="alert"] { margin: 0; color: #a12c28; }
   .entry-form-fields [role="alert"]:empty, .entry-form-fields output:empty { display: none; }
   .entry-form-fields output { display: block; margin-top: 6px; font-size: 14px; overflow-wrap: anywhere; }
+  .entry-form-dialog footer [role="alert"] { width: 100%; margin: 0; color: #a12c28; }
+  .entry-form-dialog footer [role="alert"]:empty { display: none; }
+  .entry-variable-choices { max-height: 156px; overflow-y: auto; border: 1px solid #b8c6d4; border-radius: 5px; }
+  .entry-variable-choices [role="option"] { padding: 7px 10px; cursor: pointer; overflow-wrap: anywhere; }
+  .entry-variable-choices [role="option"]:hover, .entry-variable-choices [aria-selected="true"] { background: #e3f2fd; }
+  .entry-variable-choices small { color: #42596e; margin-inline-start: 8px; }
+  #entryFormSetup { width: min(620px, calc(100vw - 24px)); overflow: hidden; }
+  #entryFormSetup[open], #entryFormSetup form { display: flex; flex-direction: column; }
+  #entryFormSetup form { min-height: 0; }
+  #entryFormSetup section { overflow: auto; overscroll-behavior: contain; padding-bottom: 8px; }
+  #entryFormSetup footer { border-top: 1px solid #d6dee6; }
+  .entry-form-columns, .entry-form-column { display: grid; gap: 10px; min-width: 0; }
+  .entry-form-columns { padding-top: 4px; }
+  .entry-form-columns:empty { display: none; }
+  .entry-form-column { margin: 0; padding: 9px 12px 12px; border: 1px solid #d6dee6; border-radius: 6px; }
+  .entry-form-column legend { padding-inline: 5px; font-weight: 600; overflow-wrap: anywhere; }
+  .entry-form-column details { padding: 8px 10px; border: 1px solid #e0e7ef; border-radius: 5px; }
+  .entry-form-column summary { cursor: pointer; color: #20405c; font-weight: 600; }
+  .entry-form-column details[open] > summary { margin-bottom: 8px; }
+  .entry-form-fields .entry-form-check { display: flex; align-items: center; gap: 7px; }
+  .entry-form-column [hidden] { display: none; }
   body.editing-entry-draft :is(#mapTaskbar, #breadcrumbBar, #tbMinimap, #tbCanvasBg),
   body.editing-entry-draft .entry-draft > .titlebar :is(.dots, .rollup) { display: none !important; }
   #audioInputPicker { width: min(380px, calc(100vw - 24px)); }
@@ -4891,6 +4912,7 @@ const formulaGuides = {
   GETCOLUMN: ['$table.GETCOLUMN(column)', 'Returns the column’s values as a list. Use its name or one-based column number.', '$parts.GETCOLUMN($Cost)'],
   ROW: ['$table.ROW(row)', 'Creates a row reference you can pass to UP or DOWN. As a result it displays the row’s values.', '$parts.UP($parts.ROW($Bolt))'],
   COLUMN: ['$table.COLUMN(column)', 'Creates a column reference you can pass to LEFT or RIGHT. As a result it displays the column’s values.', '$parts.LEFT($parts.COLUMN($Cost))'],
+  ROWVALUE: ['ROWVALUE(column)', 'Reads another column in the same table row. Use its name in quotes or its one-based column number.', 'ROWVALUE("Quantity")'],
   '$_': ['$_', 'The current item inside FILTER or COLLECT. In a table cell formula it refers to the current cell.', 'FILTER(LIST(1, 2, 3), $_ > 1) → [2,3]'],
   '$_row': ['$_row', 'In FILTER or COLLECT over a table or query result, this is the original one-based row number, counting the header if present. In a cell formula it is the cell’s row number.', '$parts.GETVALUE($_row, $Cost)'],
   '$_column': ['$_column', 'One-based column number of the table cell containing the formula.', '$_column == 1']
@@ -4899,7 +4921,7 @@ const formulaGuides = {
 // The rich-text editor and numeric expression fields use the same suggestions and help.
 function createFormulaAssist({ host, named, owner, replace, cell = () => null, visualViewport = false }) {
   const functions = [...Object.keys(formulaFunctions()), ...Object.keys(formulaListArity), ...Object.keys(formulaDateFunctions),
-    'LET', 'REF', 'UP', 'DOWN', 'TABLE', 'JOIN', 'CHOICE', 'MULTIPLE_CHOICE', 'CHILDREN', 'GETVALUE', 'CHECKED'];
+    'LET', 'REF', 'UP', 'DOWN', 'TABLE', 'JOIN', 'CHOICE', 'MULTIPLE_CHOICE', 'CHILDREN', 'GETVALUE', 'CHECKED', 'ROWVALUE'];
   const position = { align: 'left', gap: 4, visualViewport };
   let menu, help, matches, type, index, accept, callGuide, helpAnchor;
 
@@ -5254,16 +5276,18 @@ function createFormulaErrorDisplay(host, visualViewport = false) {
   };
 }
 
-function attachFormulaInputAssist(dialog, named, owner) {
+function attachFormulaInputAssist(dialog, named, owner, { cell = () => null, diagnostics = true } = {}) {
   let field, caret, value;
   const listeners = new AbortController();
   const errors = createFormulaErrorDisplay(dialog, true);
   const selector = 'input[data-formula-dimension], input[data-formula-options], textarea[data-formula-options]';
-  const check = typing => errors.update(field, field.value, field.selectionStart, named(), owner(), {
-    typing, dimension: field.hasAttribute('data-formula-dimension') && !field.hasAttribute('data-formula-text')
-  });
+  const check = typing => {
+    if (diagnostics) errors.update(field, field.value, field.selectionStart, named(), owner(), {
+      typing, cell: cell(field), dimension: field.hasAttribute('data-formula-dimension') && !field.hasAttribute('data-formula-text')
+    });
+  };
   const assist = createFormulaAssist({
-    host: dialog, named, owner, visualViewport: true,
+    host: dialog, named, owner, cell: () => cell(field), visualViewport: true,
     replace(text, start, end) {
       field.setRangeText(text, start, end, 'end');
       field.focus({ preventScroll: true });
@@ -9812,21 +9836,14 @@ function entryDraftNode(node) {
 }
 
 function optimizationEntryForm(table = '$results', parent = '', columns = ['1', '2', '3', '4']) {
-  const values = ['value1', 'value2', 'value3'];
   return {
+    version: 2,
     title: 'Optimization log',
-    fields: [
-      ...values.map((id, index) => ({ id, label: 'Value ' + (index + 1), type: 'text', required: true })),
-      { id: 'title', label: 'Description title', type: 'text', required: true },
-      { id: 'description', label: 'Description', type: 'richtext', required: true }
-    ],
-    actions: [
-      { type: 'createChild', parent, output: 'note' },
-      { type: 'setTitle', target: 'note', field: 'title' },
-      { type: 'setContent', target: 'note', field: 'description' },
-      { type: 'appendRow', table, columns: columns.map((column, index) =>
-        index === 3 ? { column, node: 'note' } : { column, field: values[index] }) }
-    ]
+    table,
+    columns: columns.map((column, index) => index === 3 ? {
+      column, action: 'link', parent, titleLabel: 'Description title', contentLabel: 'Description',
+      includeContent: true, contentRequired: true
+    } : { column, action: 'record', validation: 'auto', required: true })
   };
 }
 
@@ -22656,6 +22673,14 @@ function formulaTableShape(table) {
   return { grid, rows, columns };
 }
 
+function formulaTableColumnInfo(table, shape = formulaTableShape(table)) {
+  const header = table.rows[0] && isTableHeading(table.rows[0]);
+  return {
+    names: shape.columns,
+    labels: shape.columns.map((_, i) => header ? shape.grid[0]?.[i]?.cell.textContent.trim() || '' : '')
+  };
+}
+
 function formulaTablePosition(cell) {
   const table = cell?.closest('table');
   if (!table) return;
@@ -23318,6 +23343,16 @@ function evalAST(node, fns, named, owner, readNode, runtime, observeNumber) {
     case 'call': {
       if (hasOwn(formulaDateFunctions, node.name)) return evaluateFormulaDate(node, named, evaluate);
       if (hasOwn(formulaListArity, node.name)) return evaluateFormulaList(node, named, owner, evaluate, observeNumber);
+      if (node.name === 'ROWVALUE') {
+        if (!node.args.length && !node.closed) throw FORMULA_PENDING;
+        if (node.args.length !== 1) throw new FormulaProblem('#ERR', 'ROWVALUE takes one column name or number.', node);
+        const table = named.cell?.closest('table');
+        if (!table) throw new FormulaProblem('#REF!', 'ROWVALUE is available inside a table cell formula.', node);
+        const shape = formulaTableShape(table);
+        const column = formulaJoinColumn(formulaScalar(resolve(evaluate(node.args[0]))), formulaTableColumnInfo(table, shape), node.args[0]);
+        const cell = shape.grid[named.cell.parentElement.rowIndex]?.[column]?.cell;
+        return cell ? named.readCell(cell, owner) : '';
+      }
       if (node.name === 'CHILDREN') {
         if (node.args.length > 1) throw new FormulaProblem('#ERR', 'CHILDREN takes at most one node.', node);
         return formulaNodeChildren(formulaNodeArgument(node.args[0], named, owner, evaluate), named, node);
@@ -26223,8 +26258,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
-  const SCHEMA_VERSION = 17;
-  const MINDNOTE_VERSION = '1.0.191';
+  const SCHEMA_VERSION = 18;
+  const MINDNOTE_VERSION = '1.0.193';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -26291,6 +26326,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
 
   function jmmSchemaVersion(records) {
+    if (records.some(node => node.entryForm?.version === 2)) return 18;
     if (records.some(node => node.entryForm)) return 17;
     if (records.some(node => node.bodyType === 'audio')) return 16;
     if (records.some(node => node.bodyType === 'chart' && (node.chart?.series || node.chart?.seriesDefaults))) return 15;
@@ -26886,6 +26922,22 @@ function guardedObserver(name, callback, maxCalls = 50) {
       const reference = action.table || action.parent;
       if (reference) addFormula('=' + reference);
     }
+    if (record.entryForm?.version === 2) {
+      const form = record.entryForm;
+      addFormula('=' + form.table);
+      let tableOwner = owner;
+      try { tableOwner = resolveFormulaPath(parsedFormula(form.table).path, context, owner)?.owner || owner; }
+      catch { /* Keep the saved reference even if it is unresolved. */ }
+      for (const column of form.columns) {
+        if (column.parent) addFormula('=' + column.parent);
+        if (column.formula) {
+          for (const path of jmmFormulaReferences(column.formula)) {
+            try { add('formula', resolveFormulaPath(path, context, tableOwner)?.id, formulaPathText(path).slice(1)); }
+            catch { /* Unresolved expressions have no export target. */ }
+          }
+        }
+      }
+    }
     const scan = (html, title) => {
       if (!html) return html;
       const template = document.createElement('template');
@@ -27139,12 +27191,44 @@ function guardedObserver(name, callback, maxCalls = 50) {
     return button;
   }
 
+  const entryValidationTypes = [
+    ['auto', 'Automatic'], ['text', 'Text'], ['number', 'Number'], ['integer', 'Whole number'], ['boolean', 'True or false']
+  ];
+
+  function entryFormRef(value) {
+    return typeof value === 'string' && value.length <= 512 && /^\$@?[a-z]\w*(?:\.{1,2}\$@?[a-z]\w*)*$/i.test(value);
+  }
+
+  function sanitizeColumnEntryForm(raw) {
+    if (!entryFormRef(raw.table) || !Array.isArray(raw.columns) || !raw.columns.length) return null;
+    const label = value => mapString(value).trim().slice(0, 160);
+    const seen = new Set();
+    const columns = [];
+    for (const item of raw.columns) {
+      const column = label(item?.column);
+      if (!column || seen.has(column)) return null;
+      seen.add(column);
+      const action = item.action;
+      if (action === 'record' && entryValidationTypes.some(([id]) => id === item.validation)) {
+        columns.push({ column, action, validation: item.validation, required: item.required === true });
+      } else if (action === 'formula' && typeof item.formula === 'string' && item.formula.startsWith('=') && item.formula.length <= 4097) {
+        columns.push({ column, action, formula: item.formula });
+      } else if (action === 'link' && (item.parent === '' || entryFormRef(item.parent))) {
+        const includeContent = item.includeContent !== false;
+        columns.push({ column, action, parent: item.parent, titleLabel: label(item.titleLabel),
+          contentLabel: label(item.contentLabel), includeContent, contentRequired: includeContent && item.contentRequired === true });
+      } else if (action === 'skip') columns.push({ column, action });
+      else return null;
+    }
+    return { version: 2, title: label(raw.title) || 'Entry form', table: raw.table, columns };
+  }
+
   function sanitizeEntryForm(raw) {
+    if (isMapRecord(raw) && raw.version === 2) return sanitizeColumnEntryForm(raw);
     if (!isMapRecord(raw) || !Array.isArray(raw.fields) || !Array.isArray(raw.actions) ||
         !raw.fields.length || raw.fields.length > 32 || !raw.actions.length || raw.actions.length > 64) return null;
     const name = value => typeof value === 'string' && /^[a-z][a-z\d_]{0,63}$/i.test(value);
     const text = (value, max = 160) => mapString(value).trim().slice(0, max);
-    const validRef = value => /^\$@?[a-z]\w*(?:\.{1,2}\$@?[a-z]\w*)*$/i.test(value);
     const fields = [];
     const fieldIds = new Set();
     for (const field of raw.fields) {
@@ -27158,7 +27242,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       switch (action?.type) {
         case 'createChild': {
           const parent = text(action.parent, 512);
-          if ((parent && !validRef(parent)) || !name(action.output) || outputs.has(action.output)) return null;
+          if ((parent && !entryFormRef(parent)) || !name(action.output) || outputs.has(action.output)) return null;
           outputs.add(action.output);
           actions.push({ type: action.type, parent, output: action.output });
           break;
@@ -27171,7 +27255,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
         }
         case 'appendRow': {
           const table = text(action.table, 512);
-          if (!validRef(table) || !Array.isArray(action.columns) || !action.columns.length || action.columns.length > 64) return null;
+          if (!entryFormRef(table) || !Array.isArray(action.columns) || !action.columns.length || action.columns.length > 64) return null;
           const columns = [];
           for (const binding of action.columns) {
             const column = text(binding?.column);
@@ -27194,6 +27278,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   }
 
   function formReference(reference, owner, scope) {
+    if (!entryFormRef(reference)) throw new Error('Choose a variable, such as $results.');
     return resolveFormulaPath(parsedFormula(reference).path, scope, owner);
   }
 
@@ -27206,13 +27291,38 @@ function guardedObserver(name, callback, maxCalls = 50) {
   }
 
   function formColumns(table, bindings) {
-    const { columns, grid } = formulaTableShape(table);
-    const header = table.rows[0] && isTableHeading(table.rows[0]);
-    const labels = columns.map((_, i) => header ? grid[0]?.[i]?.cell.textContent.trim() : '');
+    const { names: columns, labels } = formulaTableColumnInfo(table);
     const indexes = bindings.map(({ column }) =>
       formulaJoinColumn(/^\d+$/.test(column) ? Number(column) : column, { names: columns, labels }));
     if (new Set(indexes).size !== indexes.length) throw new Error('Choose a different table column for each form value.');
     return { indexes, columns, labels };
+  }
+
+  function entryFormProgram(definition, labels) {
+    if (definition.version !== 2) return definition;
+    const fields = [], actions = [], columns = [];
+    definition.columns.forEach((item, index) => {
+      const { column, action } = item;
+      const label = labels?.get(column) || column;
+      const id = 'column' + index;
+      if (action === 'record') {
+        fields.push({ id, label, type: 'text', required: item.required, validation: item.validation });
+        columns.push({ column, field: id, validation: item.validation });
+      } else if (action === 'formula') columns.push({ column, formula: item.formula });
+      else if (action === 'link') {
+        const title = id + '_title', content = id + '_content';
+        fields.push({ id: title, label: item.titleLabel || label + ' title', type: 'text', required: true });
+        actions.push({ type: 'createChild', parent: item.parent, output: id },
+          { type: 'setTitle', target: id, field: title });
+        if (item.includeContent) {
+          fields.push({ id: content, label: item.contentLabel || label + ' content', type: 'richtext', required: item.contentRequired });
+          actions.push({ type: 'setContent', target: id, field: content });
+        }
+        columns.push({ column, node: id });
+      }
+    });
+    actions.push({ type: 'appendRow', table: definition.table, columns });
+    return { fields, actions };
   }
 
   function formDraftEditor(owner, draft, returnToForm) {
@@ -27260,13 +27370,14 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const index = [...storedFormulaBody(entry.owner).querySelectorAll('table[data-table-variable]')].indexOf(entry.table);
     const table = change.markup.content.querySelectorAll('table[data-table-variable]')[index];
     if (!table) throw new Error('The destination table changed. Reopen the form and try again.');
-    const { indexes, columns } = formColumns(table, bindings);
+    const { indexes, columns, labels } = formColumns(table, bindings);
     const oldGroup = table.tBodies[table.tBodies.length - 1];
     // Use a new row group if extending the old one would extend a merged cell into the new row.
     const spanExtends = oldGroup && [...oldGroup.rows].some((row, i) =>
       [...row.cells].some(cell => cell.rowSpan === 0 || cell.rowSpan > oldGroup.rows.length - i));
     const row = (oldGroup && !spanExtends ? oldGroup : table.createTBody()).insertRow();
     const cells = columns.map(() => insertEmptyTableCell(row, null, false));
+    const formulas = [];
     for (const [i, binding] of bindings.entries()) {
       const cell = cells[indexes[i]];
       if (binding.node) {
@@ -27277,11 +27388,24 @@ function guardedObserver(name, callback, maxCalls = 50) {
         link.dataset.nodeId = String(child.id);
         link.textContent = child.title;
         cell.replaceChildren(link);
+      } else if (binding.formula) {
+        cell.dataset.formula = binding.formula;
+        formulas.push({ cell, name: labels[indexes[i]] || binding.column });
       } else {
         const value = values.get(binding.field);
         if (typeof value !== 'string') throw new Error('Use a text field as the value of a table cell.');
         cell.textContent = value;
-        if (value.startsWith('=')) cell.dataset.tableLiteral = value;
+        if (binding.validation === 'text' || value.startsWith('=')) cell.dataset.tableLiteral = value;
+        if (binding.validation === 'boolean' && value) cell.dataset.tableType = 'boolean';
+      }
+    }
+    if (formulas.length) {
+      const evaluator = createFormulaEvaluator(namedFormulaNodes(nodes, entry.owner, undefined, change.markup.content));
+      for (const { cell, name } of formulas) {
+        let problem;
+        const value = evaluator.expression(cell.dataset.formula.slice(1), entry.owner, error => { problem = error; }, cell);
+        if (problem) throw new Error('Check the formula for “' + name + '”. ' + problem);
+        cell.replaceChildren(formulaDisplayContent(value));
       }
     }
     if (entry.owner.tableSchema?.length && table === change.markup.content.querySelector('table')) {
@@ -27289,23 +27413,24 @@ function guardedObserver(name, callback, maxCalls = 50) {
       const result = Object.fromEntries(entry.owner.tableSchema.map((column, i) => {
         const value = cells[i].textContent;
         if (column.type !== 'number' || !value) return [column.name, value];
-        if (cells[i].querySelector('a') || !Number.isFinite(Number(value))) {
+        const number = parseFormulaNumber(value);
+        if (cells[i].querySelector('a') || !Number.isFinite(number)) {
           throw new Error('Column “' + column.name + '” requires a number.');
         }
-        return [column.name, Number(value)];
+        return [column.name, number];
       }));
       change.rowsAfter = [...(change.rowsAfter ?? []), result];
     }
     if (table.dataset.tableSizing === 'content') applyContentTableWidths(table);
   }
 
-  function submitEntryForm(owner, definition, values) {
+  function submitEntryForm(owner, definition, program, values) {
     if (!writableFormNode(owner) || owner.entryForm !== definition) throw new Error('The form changed. Reopen it and try again.');
     const scope = namedFormulaNodes(nodes);
     const outputs = new Map();
     const changes = new Map();
     let newId = nextId;
-    for (const action of definition.actions) {
+    for (const action of program.actions) {
       if (action.type === 'createChild') {
         const parent = action.parent ? formReference(action.parent, owner, scope) : owner;
         if (!writableFormNode(parent)) throw new Error('Choose a writable node as the parent of the description.');
@@ -27431,49 +27556,323 @@ function guardedObserver(name, callback, maxCalls = 50) {
     return { ...parts, form, status };
   }
 
+  function formReferenceOptions(owner, scope, tables) {
+    const choices = new Map();
+    const targets = tables ? scope.tables : scope.nodeList;
+    for (const target of targets) {
+      const node = tables ? target.owner : target;
+      if (!target.name || !writableFormNode(node) || (tables && target.table.closest('[data-formula]'))) continue;
+      const references = ['$' + target.name];
+      if (!target.name.startsWith('@')) {
+        for (let parent = tables ? node : node.parent; parent; parent = parent.parent) {
+          if (parent.name) references.push('$' + parent.name + '..$' + target.name);
+        }
+      }
+      for (const reference of references) {
+        try {
+          if (formReference(reference, owner, scope) !== target) continue;
+          choices.set(reference, noteText(node.titleHtml).trim());
+          break;
+        } catch { /* Try the next qualified path when a short name is unavailable. */ }
+      }
+    }
+    return [...choices].sort(([a], [b]) => a.localeCompare(b));
+  }
+
+  function entryFormChoices(input, id, options) {
+    const list = document.createElement('div');
+    list.id = id;
+    list.className = 'entry-variable-choices';
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', input.parentElement.textContent.trim() + ' suggestions');
+    input.parentElement.after(list);
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-controls', id);
+    let matches = [], active = -1;
+    const visible = show => {
+      list.hidden = !show;
+      input.setAttribute('aria-expanded', String(show));
+      if (!show) input.removeAttribute('aria-activedescendant');
+    };
+    const choose = index => {
+      input.value = matches[index][0];
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      visible(false);
+    };
+    const suggest = () => {
+      const query = input.value.trim().replace(/^\$/, '').toLowerCase();
+      matches = options.filter(([reference, title]) =>
+        reference.slice(1).toLowerCase().includes(query) || title.toLowerCase().includes(query));
+      active = -1;
+      input.removeAttribute('aria-activedescendant');
+      list.replaceChildren();
+      visible(matches.length > 0 && !(matches.length === 1 && matches[0][0] === input.value.trim()));
+      if (list.hidden) return;
+      matches.forEach(([reference, title], index) => {
+        const option = document.createElement('div');
+        option.id = id + '-' + index;
+        option.setAttribute('role', 'option');
+        option.textContent = reference;
+        if (title && title.toLowerCase() !== reference.slice(1).toLowerCase()) {
+          const context = document.createElement('small');
+          context.textContent = title;
+          option.append(context);
+        }
+        option.onclick = () => choose(index);
+        list.append(option);
+      });
+    };
+    list.onmousedown = event => { if (event.target.closest('[role="option"]')) event.preventDefault(); };
+    input.addEventListener('focus', suggest);
+    input.addEventListener('input', suggest);
+    input.addEventListener('blur', () => visible(false));
+    input.addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (list.hidden) suggest();
+        if (list.hidden) return;
+        event.preventDefault();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        active = (active === -1 && step < 0 ? matches.length - 1 : active + step + matches.length) % matches.length;
+        [...list.children].forEach((option, index) => option.setAttribute('aria-selected', String(active === index)));
+        const option = list.children[active];
+        input.setAttribute('aria-activedescendant', option.id);
+        option.scrollIntoView({ block: 'nearest' });
+      } else if (!list.hidden && (event.key === 'Escape' || (event.key === 'Enter' && active >= 0))) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === 'Enter') choose(active);
+        else visible(false);
+      }
+    });
+    visible(false);
+  }
+
+  function entryFormSelect(container, label, options, value) {
+    const wrapper = document.createElement('label');
+    wrapper.textContent = label;
+    const select = document.createElement('select');
+    for (const [id, text] of options) select.add(new Option(text, id));
+    select.value = value;
+    wrapper.append(select);
+    container.append(wrapper);
+    return select;
+  }
+
+  function entryFormCheck(container, label, checked) {
+    const wrapper = document.createElement('label');
+    wrapper.className = 'entry-form-check';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = !!checked;
+    wrapper.append(input, label);
+    container.append(wrapper);
+    return input;
+  }
+
+  function entryFormVariable(text) {
+    const value = text.trim();
+    return value && (value.startsWith('$') ? value : '$' + value);
+  }
+
+  function entryFormSettings(definition) {
+    if (!definition || definition.version === 2) return definition;
+    const { fields, actions } = definition;
+    const append = actions.find(action => action.type === 'appendRow');
+    if (!append) return null;
+    const columns = append.columns.map(binding => {
+      if (!binding.node) return { column: binding.column, action: 'record', validation: 'auto',
+        required: !!fields.find(field => field.id === binding.field)?.required };
+      const create = actions.find(action => action.type === 'createChild' && action.output === binding.node);
+      const label = type => {
+        const action = actions.find(action => action.type === type && action.target === binding.node);
+        return fields.find(field => field.id === action?.field);
+      };
+      const content = label('setContent');
+      return { column: binding.column, action: 'link', parent: create?.parent || '',
+        titleLabel: label('setTitle')?.label || '', contentLabel: content?.label || '',
+        includeContent: !!content, contentRequired: !!content?.required };
+    });
+    return { version: 2, title: definition.title, table: append.table, columns };
+  }
+
+  function entryColumnsForTable(table) {
+    const { names, labels } = formulaTableColumnInfo(table);
+    return names.map((name, i) => {
+      const unique = name && names.every((other, j) => i === j || (name !== other && name !== labels[j]));
+      const label = labels[i] || name || 'Column ' + (i + 1);
+      const duplicate = labels.some((other, j) => i !== j && (other || names[j]) === label);
+      return { key: unique ? name : String(i + 1), label: duplicate ? label + ' (column ' + (i + 1) + ')' : label };
+    });
+  }
+
+  function entryFormColumnEditor(container, meta, existing, columns, index, parentChoices, formulaCells, previewCell) {
+    const group = document.createElement('fieldset');
+    group.className = 'entry-form-column';
+    const heading = document.createElement('legend');
+    heading.textContent = meta.label;
+    group.append(heading);
+    const action = entryFormSelect(group, 'Action', [
+      ['record', 'Record Entry'], ['formula', 'Formula'], ['link', 'Create Node Link'], ['skip', 'Leave blank']
+    ], existing?.action || 'record');
+    action.setAttribute('aria-label', meta.label + ' action');
+
+    const recordOptions = document.createElement('div');
+    recordOptions.className = 'entry-form-fields';
+    const validation = entryFormSelect(recordOptions, 'Entry type', entryValidationTypes, existing?.validation || 'auto');
+    const required = entryFormCheck(recordOptions, 'Required', existing?.required ?? true);
+
+    const formulaOptions = document.createElement('div');
+    formulaOptions.className = 'entry-form-fields';
+    const expression = entryFormInput(formulaOptions, 'Formula', existing?.formula || '=', 4097);
+    expression.dataset.formulaOptions = '';
+    formulaCells.set(expression, previewCell);
+    const shortcut = entryFormSelect(formulaOptions, 'Insert a column from this row',
+      [['', 'Choose a column'], ...columns.flatMap(({ key, label }, i) => i === index ? [] : [[key, label]])], '');
+    shortcut.onchange = () => {
+      const key = shortcut.value;
+      if (!key) return;
+      const argument = /^\d+$/.test(key) ? key : JSON.stringify(key);
+      const start = Math.max(Number(expression.value.startsWith('=')), expression.selectionStart);
+      expression.setRangeText('ROWVALUE(' + argument + ')', start, Math.max(start, expression.selectionEnd), 'end');
+      shortcut.value = '';
+      expression.focus();
+      expression.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    const linkOptions = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Configure linked node';
+    linkOptions.append(summary);
+    const nodeFields = document.createElement('div');
+    nodeFields.className = 'entry-form-fields';
+    const parent = entryFormInput(nodeFields, 'Parent node variable', existing?.parent || '', 512);
+    parent.placeholder = 'Form owner';
+    entryFormChoices(parent, 'entryFormParentChoices-' + index, parentChoices);
+    const title = entryFormInput(nodeFields, 'Title field label', existing?.titleLabel || '');
+    title.placeholder = meta.label + ' title';
+    const includeContent = entryFormCheck(nodeFields, 'Ask for rich-text content', existing?.includeContent ?? true);
+    const contentOptions = document.createElement('div');
+    contentOptions.className = 'entry-form-fields';
+    const content = entryFormInput(contentOptions, 'Content field label', existing?.contentLabel || '');
+    content.placeholder = meta.label + ' content';
+    const contentRequired = entryFormCheck(contentOptions, 'Require content', existing?.contentRequired ?? false);
+    nodeFields.append(contentOptions);
+    linkOptions.append(nodeFields);
+    group.append(recordOptions, formulaOptions, linkOptions);
+    const update = () => {
+      recordOptions.hidden = action.value !== 'record';
+      formulaOptions.hidden = action.value !== 'formula';
+      linkOptions.hidden = action.value !== 'link';
+      contentOptions.hidden = !includeContent.checked;
+    };
+    action.onchange = () => {
+      update();
+      if (action.value === 'link') linkOptions.open = true;
+    };
+    includeContent.onchange = update;
+    update();
+    container.append(group);
+    return () => {
+      const column = meta.key;
+      switch (action.value) {
+        case 'record': return { column, action: 'record', required: required.checked, validation: validation.value };
+        case 'formula': return { column, action: 'formula', formula: '=' + expression.value.trim().replace(/^=/, '').trim() };
+        case 'link': return { column, action: 'link', parent: entryFormVariable(parent.value), titleLabel: title.value.trim(),
+          contentLabel: content.value.trim(), includeContent: includeContent.checked, contentRequired: contentRequired.checked };
+        default: return { column, action: 'skip' };
+      }
+    };
+  }
+
   MindMap.configureEntryForm = owner => {
     if (!writableFormNode(owner)) return;
     const previous = owner.entryForm;
-    const configuration = previous || optimizationEntryForm();
-    const append = configuration.actions.find(action => action.type === 'appendRow');
-    const create = configuration.actions.find(action => action.type === 'createChild');
-    if (!append) {
-      announceNoteAction('This form has no table action to configure.');
-      return;
-    }
-    const { dialog, section, form, footer, status } = entryFormDialog('entryFormSetup',
-      previous ? 'Configure entry form' : 'Add optimization log form');
-    const table = entryFormInput(section, 'Table variable', append.table, 512);
+    const settings = entryFormSettings(previous);
+    const scope = namedFormulaNodes(nodes);
+    const { dialog, section, form, footer, status } = entryFormDialog('entryFormSetup', previous ? 'Configure entry form' : 'Add entry form');
+    const title = entryFormInput(section, 'Form title', settings?.title || '');
+    title.required = true;
+    const table = entryFormInput(section, 'Table variable', settings?.table || '', 512);
     table.required = true;
-    const parent = entryFormInput(section, 'Description parent variable', create?.parent || '', 512);
-    parent.placeholder = 'Form owner';
-    const columns = append.columns.map(({ column, node }, i) => entryFormInput(section, node ?
-      'Description link column' : 'Value ' + (i + 1) + ' column', column));
-    const submit = jmmDialogButton(footer, 'Save form', null);
-    submit.type = 'submit';
-    submit.className = 'property-button property-primary';
-    section.append(status);
+    table.placeholder = '$results';
+    entryFormChoices(table, 'entryFormTableChoices', formReferenceOptions(owner, scope, true));
+    const parentChoices = formReferenceOptions(owner, scope, false);
+    const columnList = document.createElement('div');
+    columnList.className = 'entry-form-columns';
+    section.append(columnList);
+    footer.prepend(status);
+    const save = jmmDialogButton(footer, 'Save form', null);
+    save.type = 'submit';
+    save.className = 'property-button property-primary';
+    const drafts = new Map();
+    const formulaCells = new WeakMap();
+    let entry, editors = [];
+    if (settings) {
+      try { drafts.set(formTable(settings.table, owner, scope).table, settings.columns); }
+      catch { /* A table can be renamed or removed after saving a form. */ }
+    }
+    attachFormulaInputAssist(dialog, () => scope, () => entry?.owner || owner,
+      { cell: field => formulaCells.get(field), diagnostics: false });
+
+    const showColumns = () => {
+      const reference = entryFormVariable(table.value);
+      let destination;
+      try {
+        if (reference) destination = formTable(reference, owner, scope);
+        status.textContent = destination ? '' : 'Choose a table variable to configure its columns.';
+      } catch (error) {
+        status.textContent = table.getAttribute('aria-expanded') === 'true' ? '' : error.message;
+      }
+      if (destination === entry && columnList.childElementCount) return;
+      if (entry) drafts.set(entry.table, editors.map(read => read()));
+      entry = destination;
+      editors = [];
+      columnList.replaceChildren();
+      const columns = entry ? entryColumnsForTable(entry.table) : [];
+      save.disabled = !columns.length;
+      if (!columns.length) return;
+      const previousColumns = new Map();
+      const draft = drafts.get(entry.table) || [];
+      let missing = false;
+      for (const item of draft) {
+        try { previousColumns.set(formColumns(entry.table, [item]).indexes[0], item); }
+        catch { missing = true; }
+      }
+      if (missing) status.textContent = 'Some saved columns could not be found. Review the mappings before saving.';
+      const preview = document.createElement('table').insertRow();
+      editors = columns.map((column, i) =>
+        entryFormColumnEditor(columnList, column, previousColumns.get(i), columns, i, parentChoices, formulaCells, preview.insertCell()));
+    };
+    table.oninput = showColumns;
+    table.addEventListener('blur', showColumns);
+    showColumns();
     form.onsubmit = event => {
       event.preventDefault();
       try {
         if (!writableFormNode(owner) || previous !== owner.entryForm) throw new Error('This node changed. Reopen the settings.');
-        const draft = structuredClone(configuration);
-        const nextAppend = draft.actions.find(action => action.type === 'appendRow');
-        nextAppend.table = table.value.trim();
-        nextAppend.columns.forEach((binding, i) => { binding.column = columns[i].value.trim(); });
-        if (create) draft.actions.find(action => action.type === 'createChild').parent = parent.value.trim();
-        const definition = sanitizeEntryForm(draft);
-        if (!definition) throw new Error('Enter a table variable such as $results and fill in every column.');
-        const scope = namedFormulaNodes(nodes);
-        const destination = formTable(nextAppend.table, owner, scope).table;
-        const { indexes, columns: names } = formColumns(destination, nextAppend.columns);
-        const bindings = definition.actions.find(action => action.type === 'appendRow').columns;
-        bindings.forEach((binding, i) => {
-          const name = names[indexes[i]];
-          if (name && names.filter(candidate => candidate === name).length === 1) binding.column = name;
-        });
-        if (parent.value.trim() && !writableFormNode(formReference(parent.value.trim(), owner, scope))) {
-          throw new Error('Choose a writable node as the parent of the description.');
+        const draft = { version: 2, title: title.value, table: entryFormVariable(table.value), columns: editors.map(read => read()) };
+        const definition = sanitizeColumnEntryForm(draft);
+        if (!definition) throw new Error('Choose an editable table and valid variables for the linked nodes.');
+        if (definition.columns.every(item => item.action === 'skip')) throw new Error('Choose an action for at least one column.');
+        const current = namedFormulaNodes(nodes);
+        const destination = formTable(definition.table, owner, current);
+        const { indexes, labels, columns } = formColumns(destination.table, definition.columns);
+        for (const [i, item] of definition.columns.entries()) {
+          const label = labels[indexes[i]] || columns[indexes[i]] || item.column;
+          if (item.action === 'formula') {
+            try { parsedFormula(item.formula.slice(1)); }
+            catch (error) { throw new Error('Check the formula for “' + label + '”. ' + error.message); }
+          }
+          if (item.action === 'link' && item.parent && !writableFormNode(formReference(item.parent, owner, current))) {
+            throw new Error(label + ' needs a writable parent node.');
+          }
+          const numeric = destination.table === storedFormulaBody(destination.owner)?.querySelector('table') &&
+            destination.owner.tableSchema?.[indexes[i]]?.type === 'number';
+          if (numeric && (item.action === 'link' ||
+              (item.action === 'record' && ['text', 'boolean'].includes(item.validation)))) {
+            throw new Error(label + ' is a numeric column. Choose a numeric entry or formula.');
+          }
         }
         const set = value => {
           owner.entryForm = value;
@@ -27492,10 +27891,20 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (!writableFormNode(owner) || !owner.entryForm) return;
     const definition = owner.entryForm;
     const { dialog, section, form, footer, status } = entryFormDialog('nodeEntryForm', definition.title);
-    const fields = new Map();
     const labels = new Map();
     let editing = false;
-    for (const action of definition.actions.filter(action => action.type === 'appendRow')) {
+    const fields = new Map();
+    if (definition.version === 2) {
+      try {
+        const table = formTable(definition.table, owner, namedFormulaNodes(nodes)).table;
+        const { indexes } = formColumns(table, definition.columns);
+        const columns = entryColumnsForTable(table);
+        definition.columns.forEach(({ column }, i) => labels.set(column, columns[indexes[i]].label));
+      } catch (error) { status.textContent = error.message; }
+    }
+    const program = entryFormProgram(definition, labels);
+    const legacyActions = definition.version === 2 ? [] : program.actions.filter(action => action.type === 'appendRow');
+    for (const action of legacyActions) {
       try {
         const table = formTable(action.table, owner, namedFormulaNodes(nodes)).table;
         const { indexes, columns, labels: headers } = formColumns(table, action.columns);
@@ -27504,10 +27913,12 @@ function guardedObserver(name, callback, maxCalls = 50) {
         });
       } catch { /* Submit checks current destinations and can report a broken binding. */ }
     }
-    for (const field of definition.fields) {
+    for (const field of program.fields) {
       if (field.type === 'text') {
         const input = entryFormInput(section, labels.get(field.id) || field.label, '', 1500);
         input.required = field.required;
+        if (field.validation === 'number') input.inputMode = 'decimal';
+        if (field.validation === 'integer') input.inputMode = 'numeric';
         fields.set(field.id, input);
       } else {
         const control = document.createElement('div');
@@ -27538,15 +27949,25 @@ function guardedObserver(name, callback, maxCalls = 50) {
       event.preventDefault();
       try {
         const values = new Map();
-        for (const field of definition.fields) {
+        for (const field of program.fields) {
           const input = fields.get(field.id);
-          const value = field.type === 'text' ? input.value.trim() : input;
+          let value = field.type === 'text' ? input.value.trim() : input;
           if (field.required && (field.type === 'text' ? !value : !(value && bodyHasContent(value)))) {
             throw new Error('Fill in ' + field.label.toLowerCase() + '.');
           }
+          if (value && ['number', 'integer'].includes(field.validation)) {
+            const number = parseFormulaNumber(value);
+            if (field.validation === 'integer' ? !Number.isInteger(number) : !Number.isFinite(number)) {
+              throw new Error('Enter ' + (field.validation === 'integer' ? 'a whole number' : 'a number') + ' for “' + field.label + '”.');
+            }
+          }
+          if (value && field.validation === 'boolean') {
+            if (!/^(?:true|false)$/i.test(value)) throw new Error('Enter true or false for “' + field.label + '”.');
+            value = value.toUpperCase();
+          }
           values.set(field.id, value);
         }
-        if (!submitEntryForm(owner, definition, values)) return;
+        if (!submitEntryForm(owner, definition, program, values)) return;
         dialog.close();
         announceNoteAction('Entry submitted.');
       } catch (error) { status.textContent = error.message; }
@@ -34522,6 +34943,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   const libraryDialog = document.getElementById('mapLibrary');
   document.getElementById('mapLibraryVersion').textContent = 'HTML version ' + MINDNOTE_VERSION;
   const libraryUpdate = document.getElementById('mapLibraryUpdate');
+  const libraryClose = document.getElementById('mapLibraryClose');
   const libraryForm = document.getElementById('mapLibraryForm');
   const libraryFolder = document.getElementById('mapLibraryFolder');
   const libraryTag = document.getElementById('mapLibraryTag');
@@ -34538,6 +34960,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   let librarySaved = null;
   let libraryBusy = false;
   let publishedHtmlVersion = null;
+  let publishedHtmlApplying = false;
   let publishedHtmlUpdateRequest = null;
   let publishedHtmlRefreshEnabled = false;
   let publishedHtmlChecking = false;
@@ -37100,8 +37523,10 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     runLibraryTask(refreshLibrary);
   }
   function renderPublishedHtmlUpdate() {
-    libraryUpdate.disabled = libraryBusy || publishedHtmlChecking || (!publishedHtmlVersion && !publishedHtmlRefreshEnabled);
-    libraryUpdate.textContent = publishedHtmlUpdateRequest ? 'Updating…' :
+    libraryUpdate.disabled = publishedHtmlApplying || publishedHtmlChecking ||
+      (!publishedHtmlVersion && (libraryBusy || !publishedHtmlRefreshEnabled));
+    libraryClose.disabled = libraryBusy || publishedHtmlApplying;
+    libraryUpdate.textContent = publishedHtmlApplying ? 'Updating…' :
       publishedHtmlChecking ? 'Checking…' :
       publishedHtmlVersion ? 'Update to ' + publishedHtmlVersion :
       publishedHtmlRefreshEnabled ? 'Check for updates' : 'Update';
@@ -37128,8 +37553,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
   window.MindMap.finishPublishedHtmlUpdate = message => {
     publishedHtmlUpdateRequest?.(new Error(message));
   };
-  libraryUpdate.onclick = () => {
-    if (libraryUpdate.disabled || !libraryDialog.open || driveViewBusy()) return;
+  wireToolbarButton(libraryUpdate, async () => {
     if (!publishedHtmlVersion && publishedHtmlRefreshEnabled) {
       publishedHtmlChecking = true;
       libraryStatus.textContent = '';
@@ -37137,21 +37561,27 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
       location.href = 'mindnote:check-html-update';
       return;
     }
-    runLibraryTask(async () => {
-      if (!libraryDialog.open || !publishedHtmlVersion || driveViewBusy()) return;
-      await saveCurrentLibraryMap();
-      try {
+    // The library queue may be busy with a save or sync. Acknowledge the tap
+    // now and let the existing operation finish before checkpointing the map.
+    publishedHtmlApplying = true;
+    renderPublishedHtmlUpdate();
+    try {
+      await runLibraryTask(async () => {
+        if (!publishedHtmlVersion) throw new Error('The downloaded update is no longer available.');
+        libraryStatus.textContent = 'Saving the working map…';
+        await saveCurrentLibraryMap();
         await new Promise((_, reject) => {
           publishedHtmlUpdateRequest = reject;
-          renderPublishedHtmlUpdate();
           location.href = 'mindnote:apply-html-update';
         });
-      } finally {
-        publishedHtmlUpdateRequest = null;
-      }
-    });
-  };
-  document.getElementById('mapLibraryClose').onclick = () => libraryDialog.close();
+      });
+    } finally {
+      publishedHtmlUpdateRequest = null;
+      publishedHtmlApplying = false;
+      renderPublishedHtmlUpdate();
+    }
+  }, () => !libraryUpdate.disabled && libraryDialog.open);
+  libraryClose.onclick = () => libraryDialog.close();
   document.getElementById('mapLibraryNew').onclick = () => showLibraryForm('map');
   document.getElementById('mapLibraryNewFolder').onclick = () => showLibraryForm('folder');
   document.getElementById('mapLibraryImport').onclick = openJsonPicker;
@@ -37182,7 +37612,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     await refreshLibrary();
   });
   libraryFolder.onchange = libraryTag.onchange = renderLibraryMaps;
-  libraryDialog.oncancel = event => { if (libraryBusy) event.preventDefault(); };
+  libraryDialog.oncancel = event => { if (libraryBusy || publishedHtmlApplying) event.preventDefault(); };
   libraryDialog.addEventListener('keydown', event => event.stopPropagation());
   function isLibraryBackdrop(event) {
     if (event.target !== libraryDialog) return false;
@@ -37195,7 +37625,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     libraryBackdropPressed = event.isPrimary && event.button === 0 && isLibraryBackdrop(event);
   });
   libraryDialog.addEventListener('click', event => {
-    if (libraryBackdropPressed && !libraryBusy && isLibraryBackdrop(event)) libraryDialog.close();
+    if (libraryBackdropPressed && !libraryBusy && !publishedHtmlApplying && isLibraryBackdrop(event)) libraryDialog.close();
     libraryBackdropPressed = false;
   });
   if (!useNativeJmmSave) {
@@ -37235,7 +37665,7 @@ table{border-collapse:collapse}td,th{border:1px solid #b9c4ce;padding:6px}</styl
     const longPress = (e.type === 'touchend' || e.detail > 0) && backHeld;
     backHeld = false;
     if (libraryDialog.open) {
-      if (!libraryBusy) libraryDialog.close();
+      if (!libraryBusy && !publishedHtmlApplying) libraryDialog.close();
       return;
     }
     const modeler = document.getElementById('canvasModeler');
