@@ -1,0 +1,64 @@
+WEBVTT
+
+00:00:00.250 --> 00:00:04.500
+Studio open house · Build a hollow bin with four linked bands.
+
+00:00:04.900 --> 00:00:10.400
+Open Decorative wastebasket, tap its body, and choose 3D modeling.
+
+00:00:11.150 --> 00:00:15.350
+Open Sketch options → Circle → Extrude profile. Use the XY plane.
+
+00:00:15.650 --> 00:00:21.450
+Keep X and Y at 0. Set Diameter to 160 mm and Depth to 180 mm.
+
+00:00:21.650 --> 00:00:25.900
+Extrude, then open Model tools → Solids and coordinates.
+
+00:00:26.050 --> 00:00:30.750
+Name it Bin body. Set Shading color to #386D75 and apply.
+
+00:00:31.200 --> 00:00:36.900
+Start a second circle at X = 0, Y = 0. Set Diameter to 150 mm.
+
+00:00:37.000 --> 00:00:41.850
+Choose Cut intersecting solids. Anchor the cut to Bin body.
+
+00:00:42.000 --> 00:00:47.500
+Set Start offset to 6 mm and fixed Depth to 180 mm.
+
+00:00:47.550 --> 00:00:50.800
+Extrude the cut. The red volume shows what is removed.
+
+00:00:51.220 --> 00:00:57.650
+Start a third circle at X = 0, Y = 0. Set Diameter to 166 mm.
+
+00:00:57.750 --> 00:01:04.200
+Choose Thin wall. Enter Start offset 26 mm and Depth 4 mm.
+
+00:01:04.250 --> 00:01:09.500
+Set Wall thickness to 4 mm. Extrude and open Solids and coordinates.
+
+00:01:09.600 --> 00:01:13.750
+Name the solid Amber band. Set Shading color to #BF8644 and apply.
+
+00:01:14.250 --> 00:01:17.800
+Keep Amber band selected. Open Linear replication and use World axes.
+
+00:01:18.000 --> 00:01:24.850
+Set X and Y counts to 1. Set Z count to 4 and Z spacing to 48 mm.
+
+00:01:25.000 --> 00:01:27.850
+Choose Create pattern. All four bands follow one source.
+
+00:01:28.200 --> 00:01:32.000
+Choose Model tools → Fit. Drag to orbit the model.
+
+00:01:32.150 --> 00:01:37.450
+Check the opening and the four raised bands. Choose Done.
+
+00:01:37.600 --> 00:01:42.150
+The note preview shows the finished geometry without the red cutter.
+
+00:01:42.250 --> 00:01:46.750
+Looking down reveals the solid 6 mm floor and 5 mm wall.

@@ -23,7 +23,7 @@
         <h1 id="page-title">Learn MindNote.</h1>
         <p>Plan a folding display stand for a studio open house. Keep working in the same Studio notebook from the first test to the 3D model, or download the starter map for any lesson.</p>
       </div>
-      <form class="search-panel" id="search" data-index="search-index.json?v=8fc9f0c4edfb" role="search" action="#results">
+      <form class="search-panel" id="search" data-index="search-index.json?v=71dfb9e4afbf" role="search" action="#results">
         <label for="search-input">Search the guide</label>
         <div class="search-field"><span class="magnifier" aria-hidden="true"></span><input id="search-input" type="search" name="q" placeholder="Try calendar, minimap, or JOIN" autocomplete="off" enterkeyhint="search"></div>
         <label class="scope" for="search-scope">Search in <select id="search-scope" name="level"><option value="">All levels and reference</option><option value="basic">Basic</option><option value="intermediate">Intermediate</option><option value="advanced">Advanced</option><option value="power">Power User</option><option value="wizard">Wizard</option><option value="demigod">Demigod</option><option value="reference">Reference</option></select></label>
@@ -363,7 +363,9 @@
 
     </div>
     <details class="transcript"><summary>Video transcript</summary><p>We have two maps on the same canvas.</p><p>Studio notebook holds the stand design, and Open house logistics holds the event plan.</p><p>Use the taskbar along the bottom to switch to the logistics map.</p><p>Tap the highlighted taskbar button again to minimize that map. The notebook stays open.</p><p>Tap the logistics button once more to restore that map and bring it back into view.</p><p>Open the minimap to see where the two maps sit on the canvas. Tap an area in the overview to move there.</p><p>The workspace is ready for our next job, estimating the stand supplies.</p></details></div>
-          <p>The starter opens Studio notebook and Open house logistics on one canvas. Use the taskbar to switch maps, minimize the active map, and restore it. Open the minimap to move around the canvas.</p><p><strong>Check your work</strong> You can switch between planning and notes without closing a map.</p>
+          <p>The starter opens Studio notebook and Open house logistics on one canvas. Use the taskbar to switch maps, minimize the active map, and restore it. Open the minimap to move around the canvas.</p>
+
+          <p><strong>Check your work</strong> You can switch between planning and notes without closing a map.</p>
         </div>
       </details><details id="project-share-project-brief">
         <summary>Turn a meeting brief into a PDF</summary>
@@ -381,7 +383,9 @@
 
     </div>
     <details class="transcript"><summary>Video transcript</summary><p>The hinge test gave us a decision to share.</p><p>Open the Field notes menu and choose Create, then Import document. Choose the prototype review brief.</p><p>It opens as an editable note in the notebook.</p><p>Open the imported note for editing. Add the decision to use a two millimeter spacer, then choose Done.</p><p>The brief now records both what we found and what the team agreed to try.</p><p>Open the brief’s Share menu, choose P D F, and save. Open the exported file to check the spacer decision.</p><p>The studio team can read the brief outside MindNote.</p></details></div>
-          <p>Import the sample Word brief under Field notes. Edit the body, add the spacer decision, choose Done, and export the brief as a PDF. Open the saved PDF and check the decision.</p><p><strong>Check your work</strong> The PDF includes the spacer decision and can be opened outside MindNote.</p>
+          <p>Import the sample Word brief under Field notes. Edit the body, add the spacer decision, choose Done, and export the brief as a PDF. Open the saved PDF and check the decision.</p>
+
+          <p><strong>Check your work</strong> The PDF includes the spacer decision and can be opened outside MindNote.</p>
         </div>
       </details><details id="project-calculate-supply-cost">
         <summary>Calculate a supply estimate</summary>
@@ -399,7 +403,9 @@
 
     </div>
     <details class="transcript"><summary>Video transcript</summary><p>Before we order hinges, let’s check the cost.</p><p>This table has one row for each part, with columns for quantity, unit price, and total.</p><p>Tap the first Total cell, then tap it again to edit.</p><p>Enter this formula. The first Left starts at the current cell and looks two columns back for Quantity.</p><p>The second Left uses the default of one to read Unit price. Two times six is twelve.</p><p>Change the hinge quantity from two to three. The same formula now gives eighteen.</p><p>Check the total after changing a different input to make sure it follows the values in this row.</p></details></div>
-          <p>Start with the estimate table. Enter =MUL(LEFT($_,2),LEFT($_)) in the hinge’s Total cell. Change its quantity from two to three and inspect the total. Then try the formula on the spacer row.</p><p><strong>Check your work</strong> The hinge total changes from 12 to 18. The formula reads the inputs from its own row.</p>
+          <p>Start with the estimate table. Enter =MUL(LEFT($_,2),LEFT($_)) in the hinge’s Total cell. Change its quantity from two to three and inspect the total. Then try the formula on the spacer row.</p>
+
+          <p><strong>Check your work</strong> The hinge total changes from 12 to 18. The formula reads the inputs from its own row.</p>
         </div>
       </details><details id="project-outline-to-presentation">
         <summary>Take a project review from outline to playback</summary>
@@ -417,7 +423,9 @@
 
     </div>
     <details class="transcript"><summary>Video transcript</summary><p>Our review outline has three parts: the stand, the hinge problem, and the spacer recommendation.</p><p>We have a slide deck that follows the same order.</p><p>Open the review branch menu, choose Create, and import the presentation.</p><p>MindNote turns the deck into slide notes under one parent. Open the deck’s menu and choose Present.</p><p>The first slide gives the studio team the context for the review.</p><p>Use Next slide to show the hinge problem, then the spacer recommendation.</p><p>Exit the presentation to return to the map.</p><p>The slide order and the outline are both here for the next revision.</p></details></div>
-          <p>Start with the three-branch review outline. Import the sample PowerPoint under the outline. Open Present from the deck’s menu, move through the slides, then exit to return to the map.</p><p><strong>Check your work</strong> The deck plays the stand, hinge problem, and spacer recommendation in outline order.</p>
+          <p>Start with the three-branch review outline. Import the sample PowerPoint under the outline. Open Present from the deck’s menu, move through the slides, then exit to return to the map.</p>
+
+          <p><strong>Check your work</strong> The deck plays the stand, hinge problem, and spacer recommendation in outline order.</p>
         </div>
       </details></div>
       <p class="level-checkpoint">Before Advanced, try building a small table with a calculated cell and check that changing an input updates the result.</p>
@@ -559,7 +567,9 @@
 
     </div>
     <details class="transcript"><summary>Video transcript</summary><p>We need two sizes of the same stand. Both branches use a variable named width.</p><p>Open the child’s Node properties, then Data, and check its variable name in the Standard stand branch.</p><p>The parent calculates twice its own width.</p><p>In the Wide stand branch, open the width title for editing and change eighty to ninety.</p><p>Choose Done and watch the result in that branch.</p><p>The wide result changes to one hundred and eighty. The standard result stays at one hundred and forty.</p><p>Each parent reads the width inside its own branch, even though both variables use the same name.</p></details></div>
-          <p>Inspect the width variable in Standard stand. Change Wide stand’s width to 90 and see which result changes. As a follow-on, copy a whole branch and give the new width another value.</p><p><strong>Check your work</strong> Wide stand updates to 180. Standard stand stays at 140.</p>
+          <p>Inspect the width variable in Standard stand. Change Wide stand’s width to 90 and see which result changes. As a follow-on, copy a whole branch and give the new width another value.</p>
+
+          <p><strong>Check your work</strong> Wide stand updates to 180. Standard stand stays at 140.</p>
         </div>
       </details><details id="project-supplier-report">
         <summary>Build a live purchasing report</summary>
@@ -577,7 +587,9 @@
 
     </div>
     <details class="transcript"><summary>Video transcript</summary><p>We’ve logged the parts and their supplier codes.</p><p>Open the Parts table to see the hinge, spacers, and panel.</p><p>The Suppliers table uses the same codes and gives each supplier a name and a region.</p><p>The report joins the two tables by supplier code.</p><p>It filters the joined rows by the Region choice and uses Table to display them.</p><p>Here the South selection shows the parts supplied from that region.</p><p>Open the region dropdown and choose North. The report now shows the parts from the northern supplier.</p><p>Try switching back to South to confirm the original rows are still in the source table.</p></details></div>
-          <p>Inspect the named Parts and Suppliers tables. The report joins them by supplier code, filters by the selected region, and displays the result with TABLE. Choose North, then switch back to South.</p><p><strong>Check your work</strong> The northern supplier’s spacer row replaces the southern supplier’s hinge and panel rows. The source tables retain their original data.</p>
+          <p>Inspect the named Parts and Suppliers tables. The report joins them by supplier code, filters by the selected region, and displays the result with TABLE. Choose North, then switch back to South.</p>
+
+          <p><strong>Check your work</strong> The northern supplier’s spacer row replaces the southern supplier’s hinge and panel rows. The source tables retain their original data.</p>
         </div>
       </details><details id="project-publish-technical-illustration">
         <summary>Build and share a 3D technical illustration</summary>
@@ -595,7 +607,9 @@
 
     </div>
     <details class="transcript"><summary>Video transcript</summary><p>Our stand base already has an angle that shows its top and sides.</p><p>Here it sits with the notes about the hinge test.</p><p>Select the model to see the wireframe, hidden line, and rotation lock controls.</p><p>Keep the rotation locked so the view stays steady while you work around it.</p><p>Open the model’s Share menu and choose P D F to make a technical illustration from the view we prepared.</p><p>Open the exported file and check that it shows the top and sides at the angle you chose.</p><p>The studio team can use this reference when they discuss the prototype.</p></details></div>
-          <p>Start with the stand base locked at the view prepared in the modeling lessons. Select the model to inspect its view controls. Use Share → PDF and check the saved drawing.</p><p><strong>Check your work</strong> The exported model shows the top and sides from the locked angle.</p>
+          <p>Start with the stand base locked at the view prepared in the modeling lessons. Select the model to inspect its view controls. Use Share → PDF and check the saved drawing.</p>
+
+          <p><strong>Check your work</strong> The exported model shows the top and sides from the locked angle.</p>
         </div>
       </details></div>
       <p class="level-checkpoint">Change a source value and check that only the intended copy or report updates.</p>
@@ -667,14 +681,18 @@
 
     </div>
     <details class="transcript"><summary>Video transcript</summary><p>The hinge review is on our planning Calendar.</p><p>Open Calendars and select the studio’s logistics Calendar under MindNote calendars.</p><p>Now the month shows entries from both places.</p><p>Open the Calendar view selector and choose Agenda.</p><p>To include the logistics entries here, open Calendars again and turn on Include in Agenda view for that source.</p><p>Now the Agenda shows the work we chose. Holidays and date reference calendars can stay on the month grid.</p><p>Look for the logistics entry and the scheduled hinge task together, in date order.</p></details></div>
-          <p>Open the Planning Calendar in the starter notebook. Link Open house logistics under Calendars → MindNote calendars. Switch to Agenda, then turn on Include in Agenda view for Open house logistics.</p><p><strong>Check your work</strong> Review hinge and Load-in check are listed in date order. Extra calendar sources appear in the Agenda only when you include them.</p>
+          <p>Open the Planning Calendar in the starter notebook. Link Open house logistics under Calendars → MindNote calendars. Switch to Agenda, then turn on Include in Agenda view for Open house logistics.</p>
+
+          <p><strong>Check your work</strong> Review hinge and Load-in check are listed in date order. Extra calendar sources appear in the Agenda only when you include them.</p>
         </div>
       </details><details id="project-working-map-and-handoff">
         <summary>Create a focused handoff from a working map</summary>
         <div class="lesson-body">
 
 
-          <p>Use a query to gather open work. Turn on shadows to build a second view of the matching notes, and change a source note to see the update.</p><p><strong>Check your work</strong> A review branch shows the right work without duplicating it.</p>
+          <p>Use a query to gather open work. Turn on shadows to build a second view of the matching notes, and change a source note to see the update.</p>
+
+          <p><strong>Check your work</strong> A review branch shows the right work without duplicating it.</p>
         </div>
       </details></div>
 
@@ -756,7 +774,29 @@
         <div class="lesson-body">
 
 
-          <p>Model one spacer, use Mirror and Linear replication to lay out a matching set of parts, and edit the source dimension. Compare the resulting pattern in shaded and wireframe views.</p><p><strong>Check your work</strong> The whole pattern updates with one dimension edit.</p>
+          <p>Model one spacer, use Mirror and Linear replication to lay out a matching set of parts, and edit the source dimension. Compare the resulting pattern in shaded and wireframe views.</p>
+
+          <p><strong>Check your work</strong> The whole pattern updates with one dimension edit.</p>
+        </div>
+      </details><details id="project-decorative-wastebasket">
+        <summary>Model a decorative wastebasket</summary>
+        <div class="lesson-body">
+          <div class="walkthrough-starter"><a href="downloads/studio-notebook-decorative-wastebasket.jmm?v=4403e69c2fa2" download="studio-notebook-decorative-wastebasket.jmm">Download Studio notebook (.jmm)</a><a href="downloads/decorative-wastebasket-finished.jmm?v=2da9915fd0f9" download="decorative-wastebasket-finished.jmm">Download the finished model (.jmm)</a>
+            <p>Open <strong>My maps → Import JMM</strong> to start from the state shown in the video.</p>
+          </div>
+          <div class="walkthrough-media"><video controls playsinline preload="none" poster="media/practice-decorative-wastebasket.webp?v=c9f2fc599f19" aria-label="Model a decorative wastebasket">
+      <source src="media/practice-decorative-wastebasket.mp4?v=8c030ba92916" type="video/mp4">
+
+      <track kind="captions" src="media/practice-decorative-wastebasket.vtt?v=780854555e85" srclang="en" label="English">
+    </video>
+    <div class="video-links" aria-label="Video files">
+      <a href="media/practice-decorative-wastebasket.mp4?v=8c030ba92916" target="_blank" rel="noopener">Open MP4</a>
+
+    </div>
+    <details class="transcript"><summary>Video transcript</summary><p>Studio open house · Build a hollow bin with four linked bands.</p><p>Open Decorative wastebasket, tap its body, and choose 3D modeling.</p><p>Open Sketch options → Circle → Extrude profile. Use the XY plane.</p><p>Keep X and Y at 0. Set Diameter to 160 mm and Depth to 180 mm.</p><p>Extrude, then open Model tools → Solids and coordinates.</p><p>Name it Bin body. Set Shading color to #386D75 and apply.</p><p>Start a second circle at X = 0, Y = 0. Set Diameter to 150 mm.</p><p>Choose Cut intersecting solids. Anchor the cut to Bin body.</p><p>Set Start offset to 6 mm and fixed Depth to 180 mm.</p><p>Extrude the cut. The red volume shows what is removed.</p><p>Start a third circle at X = 0, Y = 0. Set Diameter to 166 mm.</p><p>Choose Thin wall. Enter Start offset 26 mm and Depth 4 mm.</p><p>Set Wall thickness to 4 mm. Extrude and open Solids and coordinates.</p><p>Name the solid Amber band. Set Shading color to #BF8644 and apply.</p><p>Keep Amber band selected. Open Linear replication and use World axes.</p><p>Set X and Y counts to 1. Set Z count to 4 and Z spacing to 48 mm.</p><p>Choose Create pattern. All four bands follow one source.</p><p>Choose Model tools → Fit. Drag to orbit the model.</p><p>Check the opening and the four raised bands. Choose Done.</p><p>The note preview shows the finished geometry without the red cutter.</p><p>Looking down reveals the solid 6 mm floor and 5 mm wall.</p></details></div>
+          <p>Build a hollow bin for the studio open house in MindNote’s 3D modeler. The captioned video shows how to cut the opening, give the wall a floor, and pattern an accent band.</p>
+          <ol><li>Import the starter notebook, select Decorative wastebasket, tap the body, and open 3D modeling. Use Sketch options → Circle → Extrude profile. Keep X and Y at 0 on the XY plane for all three circles.</li><li>For the body, set Diameter to 160 mm and Depth to 180 mm, then choose Extrude. In Model tools → Solids and coordinates, name the solid Bin body and set Shading color to #386D75.</li><li>Start a 150 mm circle. Choose Cut intersecting solids and use Bin body as the anchor. Set Start offset to 6 mm and fixed Depth to 180 mm. Extrude to leave a 6 mm floor and 5 mm of wall. The red preview marks the cut before you leave the modeler.</li><li>Start a 166 mm circle. Choose Thin wall and set Start offset to 26 mm, Depth to 4 mm, and Wall thickness to 4 mm. Extrude, then name it Amber band and set Shading color to #BF8644 in Solids and coordinates.</li><li>With Amber band selected, open Linear replication and use World axes. Set X and Y counts to 1, Z count to 4, and Z spacing to 48 mm. Choose Create pattern.</li><li>Use Fit and orbit the model. Choose Done to see the finished geometry in the note. Reopen the model, select Pattern of Amber band in Solids and coordinates, and try Edit linear replication to adjust the spacing.</li></ol>
+          <p><strong>Check your work</strong> The preview shows an open top, a solid bottom, and four evenly spaced amber bands. The cavity cutter and the linked pattern are editable solids.</p>
         </div>
       </details></div>
 
@@ -817,7 +857,9 @@
         <div class="lesson-body">
 
 
-          <p>Record each run through a node-attached form that appends to a named results table. Use a Create Node Link column action for the rich-text description. Filter and chart the results, then use a parameter table to drive an embedded model.</p><p><strong>Check your work</strong> Each run has a row and a clickable description, and its values can feed a report or model.</p>
+          <p>Record each run through a node-attached form that appends to a named results table. Use a Create Node Link column action for the rich-text description. Filter and chart the results, then use a parameter table to drive an embedded model.</p>
+
+          <p><strong>Check your work</strong> Each run has a row and a clickable description, and its values can feed a report or model.</p>
         </div>
       </details></div>
 
