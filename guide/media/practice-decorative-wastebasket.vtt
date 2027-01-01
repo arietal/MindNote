@@ -1,64 +1,100 @@
 WEBVTT
 
-00:00:00.250 --> 00:00:04.500
-Studio open house · Build a hollow bin with four linked bands.
+00:00:00.500 --> 00:00:06.350
+Build a hollow bin with four linked decorative bands.
 
-00:00:04.900 --> 00:00:10.400
-Open Decorative wastebasket, tap its body, and choose 3D modeling.
+00:00:07.000 --> 00:00:12.500
+Open Decorative wastebasket and tap the body of the 3D note.
 
-00:00:11.150 --> 00:00:15.350
-Open Sketch options → Circle → Extrude profile. Use the XY plane.
+00:00:12.600 --> 00:00:18.700
+Choose 3D modeling to open the workbench.
 
-00:00:15.650 --> 00:00:21.450
-Keep X and Y at 0. Set Diameter to 160 mm and Depth to 180 mm.
+00:00:19.250 --> 00:00:27.600
+Choose Sketch options → Circle → Extrude profile. Use the XY plane.
 
-00:00:21.650 --> 00:00:25.900
-Extrude, then open Model tools → Solids and coordinates.
+00:00:27.800 --> 00:00:34.900
+Keep X and Y at 0. Set Diameter to 160 mm.
 
-00:00:26.050 --> 00:00:30.750
-Name it Bin body. Set Shading color to #386D75 and apply.
+00:00:35.100 --> 00:00:40.000
+Set Depth to 180 mm.
 
-00:00:31.200 --> 00:00:36.900
-Start a second circle at X = 0, Y = 0. Set Diameter to 150 mm.
+00:00:40.150 --> 00:00:42.800
+Choose Extrude.
 
-00:00:37.000 --> 00:00:41.850
-Choose Cut intersecting solids. Anchor the cut to Bin body.
+00:00:43.000 --> 00:00:49.250
+Open Model tools → Solids and coordinates. Name it Bin body.
 
-00:00:42.000 --> 00:00:47.500
-Set Start offset to 6 mm and fixed Depth to 180 mm.
+00:00:49.400 --> 00:00:53.750
+Set Shading color to #386D75, then choose Apply changes.
 
-00:00:47.550 --> 00:00:50.800
-Extrude the cut. The red volume shows what is removed.
+00:00:54.400 --> 00:01:03.700
+Start another circle on the same plane. Open Extrude profile.
 
-00:00:51.220 --> 00:00:57.650
-Start a third circle at X = 0, Y = 0. Set Diameter to 166 mm.
+00:01:03.850 --> 00:01:09.550
+Keep X and Y at 0. Set Diameter to 150 mm.
 
-00:00:57.750 --> 00:01:04.200
-Choose Thin wall. Enter Start offset 26 mm and Depth 4 mm.
+00:01:09.700 --> 00:01:17.150
+Choose Cut intersecting solids. Set Anchor to solid to Bin body.
 
-00:01:04.250 --> 00:01:09.500
-Set Wall thickness to 4 mm. Extrude and open Solids and coordinates.
+00:01:17.300 --> 00:01:22.600
+Set Start offset to 6 mm. This leaves the floor intact.
 
-00:01:09.600 --> 00:01:13.750
-Name the solid Amber band. Set Shading color to #BF8644 and apply.
+00:01:22.700 --> 00:01:27.200
+Use Fixed depth and set Depth to 180 mm.
 
-00:01:14.250 --> 00:01:17.800
+00:01:27.300 --> 00:01:34.500
+Choose Extrude. The red volume is the cutter. The wall is 5 mm thick.
+
+00:01:35.300 --> 00:01:44.400
+Start a third centered circle. Open Extrude profile.
+
+00:01:44.600 --> 00:01:50.700
+Set Diameter to 166 mm. The band will stand proud of the body.
+
+00:01:50.900 --> 00:01:55.600
+Choose Thin wall for the extrusion operation.
+
+00:01:55.750 --> 00:02:00.250
+Set Start offset to 26 mm.
+
+00:02:00.400 --> 00:02:04.700
+Set Depth to 4 mm.
+
+00:02:04.850 --> 00:02:09.550
+Set Wall thickness to 4 mm.
+
+00:02:09.699 --> 00:02:16.250
+Extrude the band. Open Model tools → Solids and coordinates.
+
+00:02:16.350 --> 00:02:24.650
+Name it Amber band. Set Shading color to #BF8644 and apply.
+
+00:02:25.300 --> 00:02:31.600
 Keep Amber band selected. Open Linear replication and use World axes.
 
-00:01:18.000 --> 00:01:24.850
-Set X and Y counts to 1. Set Z count to 4 and Z spacing to 48 mm.
+00:02:31.800 --> 00:02:35.950
+Set X count and Y count to 1.
 
-00:01:25.000 --> 00:01:27.850
-Choose Create pattern. All four bands follow one source.
+00:02:36.100 --> 00:02:40.900
+Set Z count to 4. This count includes the first band.
 
-00:01:28.200 --> 00:01:32.000
-Choose Model tools → Fit. Drag to orbit the model.
+00:02:41.100 --> 00:02:46.600
+Set Z spacing to 48 mm.
 
-00:01:32.150 --> 00:01:37.450
-Check the opening and the four raised bands. Choose Done.
+00:02:46.750 --> 00:02:51.700
+Choose Create pattern. All four bands use the same source.
 
-00:01:37.600 --> 00:01:42.150
-The note preview shows the finished geometry without the red cutter.
+00:02:52.400 --> 00:02:59.100
+Choose Model tools → Fit to frame the whole bin.
 
-00:01:42.250 --> 00:01:46.750
-Looking down reveals the solid 6 mm floor and 5 mm wall.
+00:02:59.300 --> 00:03:04.500
+Drag to orbit and look down through the opening.
+
+00:03:04.800 --> 00:03:09.600
+Turn to the side and count the four bands.
+
+00:03:09.800 --> 00:03:15.100
+Choose Done. The note preview shows the final geometry.
+
+00:03:15.300 --> 00:03:20.650
+Check the open top, the solid 6 mm floor, and the 5 mm wall.
