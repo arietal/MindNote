@@ -7492,7 +7492,7 @@ function hasNodeBox(node) {
   return node?.el?.isConnected && node.el.getClientRects().length > 0;
 }
 
-function refreshNodeSelection(fallback) {
+function refreshNodeSelection(fallback, { pan = false } = {}) {
   let changed = false;
   for (const node of multi) {
     if (hasNodeBox(node)) continue;
@@ -7503,7 +7503,8 @@ function refreshNodeSelection(fallback) {
   if (selectingNodes && changed) syncMulti();
   else if (selected && !hasNodeBox(selected)) {
     while (fallback && !hasNodeBox(fallback)) fallback = fallback.parent;
-    select(fallback || null);
+    if (pan && fallback) selectAndPan(fallback);
+    else select(fallback || null);
   } else if (changed) syncMulti();
   else updateNodeButtons();
 }
@@ -23896,7 +23897,7 @@ function collectSubtree(n) {
   (n.children || []).forEach(c => out.push(...collectSubtree(c)));
   return out;
 }
-function removeNode(n, { refreshQueries = true } = {}) {
+function removeNode(n, { refreshQueries = true, nextSelection } = {}) {
   const subtree = collectSubtree(n);
   const ids = new Set(subtree.map(x => x.id));
   // Clean softLinks pointing to deleted nodes
@@ -23914,7 +23915,8 @@ function removeNode(n, { refreshQueries = true } = {}) {
     if (x.el) x.el.remove();
   });
   nodes = nodes.filter(x => !ids.has(x.id));
-  refreshNodeSelection(parent || nodes[0]);
+  const replacement = hasNodeBox(nextSelection) ? nextSelection : null;
+  refreshNodeSelection(replacement || parent || nodes[0], { pan: !!replacement });
   if (!parent) renderMapTaskbar();
   if (refreshQueries) {
     nodes.forEach(q => { if (q.query) q._lastMatchIds = null; });
@@ -23942,12 +23944,16 @@ function restoreSubtree(subtree, parent, idx) {
   if (typeof updateQueryNodes === 'function') updateQueryNodes();
   if (nodes[0]) layoutHierarchical(nodes[0]);
 }
-function deleteNodeWithUndo(n) {
+function deleteNodeWithUndo(n, { selectSibling = false } = {}) {
   const subtree = collectSubtree(n);
   dbg('deleteNodeWithUndo: ' + n.id + ' subtree=' + subtree.length);
   const remove = () => {
     while (editorSaved && (editorSaved.node === n || isDescendantOf(editorSaved.node, n))) setMaximized(false);
-    return removeNode(n);
+    if (!selectSibling) return removeNode(n);
+    const siblings = sameSideSiblings(n).filter(hasNodeBox);
+    const index = siblings.indexOf(n);
+    const nextSelection = index < 0 ? undefined : siblings[index + 1] || siblings[index - 1];
+    return removeNode(n, { nextSelection });
   };
   const snapshot = remove();
   pushHistory({
@@ -26151,7 +26157,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 16;
-  const MINDNOTE_VERSION = '1.0.188';
+  const MINDNOTE_VERSION = '1.0.189';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -37347,7 +37353,7 @@ document.addEventListener('keydown', (e) => {
     if (!e.repeat) {
       hideMenu();
       closeTypeMenu();
-      deleteNodeWithUndo(n);
+      deleteNodeWithUndo(n, { selectSibling: true });
     }
     return;
   }
