@@ -3496,6 +3496,14 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     position: relative;
   }
   .progress-bar .fill { height: 100%; background: var(--pill-color, #4CAF50); border-radius: 5px; transition: width 0.2s; }
+  .titlebar > .task-shortcut {
+    display: grid; place-items: center; width: 24px; height: 24px; padding: 2px;
+    flex: 0 0 24px; margin-right: 5px; border: 1px solid currentColor; border-radius: 5px;
+    color: inherit; background: transparent; cursor: pointer;
+  }
+  .titlebar > .task-shortcut svg { width: 16px; height: 16px; }
+  .titlebar > .kanban-status { border-style: dashed; }
+  .titlebar > .kanban-status[data-complete="true"] { border-style: solid; }
   .progress-popup {
     position: fixed; background: #fff; border: 1px solid #ccc; border-radius: 8px;
     padding: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.2); z-index: 300;
@@ -5002,11 +5010,14 @@ const formulaGuides = {
     'Returns the direct children of a named node or the current note in map order, including folded branches. Each item is a node reference. Use CHILDREN($_) inside COLLECT to descend one more level.',
     'COLLECT(CHILDREN($projects), GETVALUE($_, "title"))',
     'FLATTEN(COLLECT(CHILDREN($projects), CHILDREN($_)))'],
+  GETSHADOWS: ['GETSHADOWS([node]) or $node.GETSHADOWS()',
+    'Returns references to every shadow of the original node on this canvas, including folded cards. Omit the argument to use the current note. Each result has its own parent.',
+    'COLLECT($task.GETSHADOWS(), $_.$_parent.GETVALUE("title"))'],
   GETVALUE: ['GETVALUE(node, field) or $table.GETVALUE(row, column)',
-    'For a node, use fields such as title, value, body, body_type, checked, tags, and models. A field starting with $ looks up a scoped variable on that node. For a table, use row and column names or one-based numbers. Use "left.ID" or "right.ID" to disambiguate JOIN columns.',
+    'For a node, use fields such as title, layout, checked, progress, or lane_progress. Progress is a fraction from zero to one. A field starting with $ looks up a scoped variable on that node. For a table, use row and column names or one-based numbers. Use "left.ID" or "right.ID" to disambiguate JOIN columns.',
     'COLLECT(CHILDREN($projects), GETVALUE($_, "$owner"))',
     '$parts.GETVALUE($_row, $Cost)', '$root.$reports.$my_data.GETVALUE("Bracket", "right.Name") → Beacon'],
-  CHECKED: ['CHECKED(node)', 'Returns true if the node is checked and false otherwise. A shadow reads the original node’s checkmark.',
+  CHECKED: ['CHECKED(node)', 'Returns whether the task is complete. A tracked task uses its Kanban lane, and an untracked task uses its manual state.',
     'CHECKED($task)', 'FILTER(CHILDREN(), !CHECKED($_))'],
   GETROW: ['$table.GETROW(row)', 'Returns the row’s values as a list. Use its name or one-based row number.', '$parts.GETROW($Bolt)'],
   GETCOLUMN: ['$table.GETCOLUMN(column)', 'Returns the column’s values as a list. Use its name or one-based column number.', '$parts.GETCOLUMN($Cost)'],
@@ -5014,6 +5025,8 @@ const formulaGuides = {
   COLUMN: ['$table.COLUMN(column)', 'Creates a column reference you can pass to LEFT or RIGHT. As a result it displays the column’s values.', '$parts.LEFT($parts.COLUMN($Cost))'],
   ROWVALUE: ['ROWVALUE(column)', 'Reads another column in the same table row. Use its name in quotes or its one-based column number.', 'ROWVALUE("Quantity")'],
   '$_': ['$_', 'The current item inside FILTER or COLLECT. In a table cell formula it refers to the current cell.', 'FILTER(LIST(1, 2, 3), $_ > 1) → [2,3]'],
+  '$_parent': ['$_parent', 'Returns the containing node, or the containing table for a cell formula. Use .$_parent to walk up again. A shadow uses its own parent.',
+    '$_parent.GETVALUE("title")', '$_.$_parent.$_parent.GETVALUE("layout")'],
   '$_row': ['$_row', 'In FILTER or COLLECT over a table or query result, this is the original one-based row number, counting the header if present. In a cell formula it is the cell’s row number.', '$parts.GETVALUE($_row, $Cost)'],
   '$_column': ['$_column', 'One-based column number of the table cell containing the formula.', '$_column == 1']
 };
@@ -5021,7 +5034,7 @@ const formulaGuides = {
 // The rich-text editor and numeric expression fields use the same suggestions and help.
 function createFormulaAssist({ host, named, owner, replace, cell = () => null, visualViewport = false }) {
   const functions = [...Object.keys(formulaFunctions()), ...Object.keys(formulaListArity), ...Object.keys(formulaDateFunctions),
-    'LET', 'REF', 'UP', 'DOWN', 'TABLE', 'JOIN', 'CHOICE', 'MULTIPLE_CHOICE', 'CHILDREN', 'GETVALUE', 'CHECKED', 'ROWVALUE'];
+    'LET', 'REF', 'UP', 'DOWN', 'TABLE', 'JOIN', 'CHOICE', 'MULTIPLE_CHOICE', 'CHILDREN', 'GETSHADOWS', 'GETVALUE', 'CHECKED', 'ROWVALUE'];
   const position = { align: 'left', gap: 4, visualViewport };
   let menu, help, matches, type, index, accept, callGuide, helpAnchor;
 
@@ -5109,7 +5122,7 @@ function createFormulaAssist({ host, named, owner, replace, cell = () => null, v
     showHelp(value, anchor, caret);
     const before = value.slice(0, caret);
     if (!before || !/^(?:[^"'\\]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*$/.test(before)) return;
-    const table = formulaTableSuggestions(named, owner(), before);
+    const table = formulaTableSuggestions(named, owner(), before, cell(), functions);
     const variable = !table?.method && before.match(/((?:\$@?\w+\.{1,2})*)\$(@?\w*)$|((?:\$@?\w+\.{1,2})+)$/);
     const call = table?.method || (!variable && before.match(/(?:^|[=(,+*/^<>:!&|%\-])\s*([A-Z][A-Z_]*)$/i));
     if (!variable && !call) return;
@@ -5120,7 +5133,7 @@ function createFormulaAssist({ host, named, owner, replace, cell = () => null, v
         .concat(!qualifier && (cell() || formulaItemScopeAtCaret(before,
           source => formulaIsNamedTable(source, named(), owner()))) ? ['_row'] : [])
         .concat(cell() && !qualifier ? ['_column'] : [])
-        .concat(!qualifier && (cell() || formulaItemScopeAtCaret(before)) ? ['_'] : [])
+        .concat(!qualifier && (cell() || formulaItemScopeAtCaret(before)) ? ['_'] : [], ['_parent'])
       : functions);
     matches = names.filter(name => name.toUpperCase().startsWith(token.toUpperCase()));
     const tail = value.slice(caret);
@@ -6961,6 +6974,85 @@ function isMatrixItem(node) {
   return isMatrixColumn(node) || isMatrixRow(node);
 }
 
+function kanbanCards(node) {
+  const source = node._source || node;
+  return [source, ...nodeShadows(source)].filter(card => isMatrixRow(card) && !queryShadowOwner(card));
+}
+
+function kanbanTrackingCard(node) {
+  const source = node._source || node;
+  const cards = kanbanCards(source);
+  if (cards.includes(source)) return !isMatrixRow(node) ? source : null;
+  // A pre-existing duplicate can arrive through an old archive or another device.
+  return cards.reduce((first, card) => !first || card.id < first.id ? card : first, null);
+}
+
+function defaultLaneProgress(lane) {
+  const name = noteText(lane.titleHtml || lane.text || '').trim().toLowerCase();
+  const defaults = { done: 100, completed: 100, 'in progress': 50, doing: 50, testing: 75, review: 75 };
+  return Object.hasOwn(defaults, name) ? defaults[name] : 0;
+}
+
+function laneProgress(lane) {
+  return lane.laneProgress ?? defaultLaneProgress(lane);
+}
+
+function canMakeKanbanBoard(board) {
+  const sources = new Set();
+  for (const lane of board.children) {
+    if (lane.type === 'floating' || !sharesParentCanvas(lane, board)) continue;
+    for (const card of lane.children) {
+      if (card.type === 'floating' || !sharesParentCanvas(card, lane) || queryShadowOwner(card)) continue;
+      const source = card._source || card;
+      if (sources.has(source) || kanbanCards(source).some(existing => existing !== card)) return false;
+      sources.add(source);
+    }
+  }
+  return true;
+}
+
+function taskLeafProgress(node) {
+  const card = kanbanTrackingCard(node);
+  if (card) return laneProgress(card.parent) / 100;
+  const source = node._source || node;
+  return source.checkProgress ? source._progress ?? source.progress ?? Number(!!source.checked) : Number(!!source.checked);
+}
+
+function taskProgress(node) {
+  const source = node._source || node;
+  if (!source.checkSummary) return taskLeafProgress(node);
+  const tasks = [];
+  let planRollup = false;
+  function collect(parent) {
+    const tracked = kanbanTrackingCard(parent);
+    planRollup ||= !!tracked || parent.taskEffort != null;
+    const before = tasks.length;
+    for (const child of parent.children || []) {
+      if (!child._isShadow && (!isMatrixRoot(child) || isMatrixRoot(source))) collect(child);
+    }
+    if (parent !== source && before === tasks.length && !parent.checkSummary &&
+        (parent.checkEnabled || parent.checkProgress || tracked)) tasks.push(parent);
+  }
+  collect(source);
+  if (!planRollup && !source.checkProgress) {
+    const children = (source.children || []).filter(child => child.checkEnabled);
+    return children.length ? children.filter(child => child.checked).length / children.length : 0;
+  }
+  const maximum = tasks.reduce((size, task) => Math.max(size, task.taskEffort ?? 1), 0);
+  const scale = maximum && (maximum < 1 || maximum > Number.MAX_VALUE / tasks.length) ? maximum : 1;
+  let sum = 0, weights = 0;
+  for (const task of tasks) {
+    const weight = (task.taskEffort ?? 1) / scale;
+    sum += taskLeafProgress(task) * weight;
+    weights += weight;
+  }
+  return weights ? sum / weights : 0;
+}
+
+function isTaskChecked(node) {
+  return taskProgress(node) >= 1;
+}
+
 function pillShapeFor(node) {
   node = node._source || node;
   return isMatrixColumn(node) ? node.matrixColumnShape || 'underline' : node.pillShape || 'rectangle';
@@ -7065,8 +7157,10 @@ function calcPillWidth(n, titleEl, { draft = false } = {}) {
   const formulaText = !draft && editing ? pillFormulaSource(n) ?? undefined : undefined;
   const shape = pillShapeFor(n);
   const frameWidth = shape === 'unframed' ? 16 : shape === 'ellipse' ? 44 : PILL_FRAME_WIDTH;
-  const controlWidth = n.checkProgress ? PILL_PROGRESS_WIDTH : n.checkEnabled ? PILL_CHECKBOX_WIDTH : 0;
-  const chrome = frameWidth + controlWidth;
+  const shortcuts = titleEl.parentElement.querySelectorAll(':scope > .task-shortcut').length;
+  const controlWidth = n.checkProgress ? PILL_PROGRESS_WIDTH
+    : n.checkEnabled && !titleEl.parentElement.querySelector(':scope > .kanban-status') ? PILL_CHECKBOX_WIDTH : 0;
+  const chrome = frameWidth + controlWidth + shortcuts * 29;
   if ((n.choiceOptionsFormula || titleEl.querySelector(':scope > .formula-choice')) && !editing) {
     return Math.max(MIN_PILL, 144 + chrome);
   }
@@ -7518,7 +7612,7 @@ function createNode(text, x, y, parent = null, type = 'normal', id = nextId++) {
     if (crossEdgeSource) return;
     if (mode === 'annotate') return;
     if (n.el.classList.contains('editing')) return;
-    if (e.button !== 0 || e.target.closest('.rollup, .fold, .dots, .chk')) return;
+    if (e.button !== 0 || e.target.closest('.rollup, .fold, .dots, .chk, .task-shortcut')) return;
     if (ptrs.size > 1 || gesture === 'pinch' || resizing) return;
     e.stopPropagation();
     e.preventDefault();
@@ -8194,15 +8288,16 @@ function addBoardHandle(n) {
   };
 }
 function createShadowsForChild(child, sibling, before = false) {
-  return nodeShadows(child.parent).map(parent => {
+  return nodeShadows(child.parent).flatMap(parent => {
     const index = sibling ? parent.children.findIndex(n => n._source === sibling) : -1;
     const shadow = createShadowNode(child, parent);
+    if (!shadow) return [];
     inheritNodeProperties(shadow, child);
     if (index >= 0) {
       parent.children.pop();
       parent.children.splice(index + (before ? 0 : 1), 0, shadow);
     }
-    return shadow;
+    return [shadow];
   });
 }
 
@@ -9762,6 +9857,10 @@ async function pasteEditorText(editor, range) {
       : await navigator.clipboard.readText();
     if (editor !== tiptapEditor || !editor.view.dom.contains(range.commonAncestorContainer)) return;
     if (!text) { alert('There is no text on the clipboard.'); return; }
+    if (isNodeClipboardText(text)) {
+      announceNoteAction('Select a destination node to paste the branch.');
+      return;
+    }
     if (!MindMap.pasteInlineNodeLink(editor, text, range)) editor.runCommand('insertText', text, range);
   } catch {
     alert('MindNote could not read the clipboard.');
@@ -10446,8 +10545,8 @@ function showNodeMenu(n, anchor) {
     { label: 'Copy node', icon: MENU_ICONS.copy, key: 'C', enabled: true, action: () => copyNodeToClipboard(n) },
     { label: 'Cut node', icon: MENU_ICONS.cut, key: 'X', enabled: canReparentSelectedNode(n),
       action: () => copyNodeToClipboard(n, true) },
-    { label: 'Paste node', icon: MENU_ICONS.paste, key: 'V', enabled: nodeClipboard && !isReadingNote(n) && !queryShadowOwner(n),
-      action: () => pasteClipboardNode(n) }
+    { label: 'Paste node', icon: MENU_ICONS.paste, key: 'V', enabled: canPasteNodeUnder(n),
+      action: () => pasteNodeFromSystemClipboard(n) }
   ]) {
     const button = menuAction(label, icon);
     button.disabled = !enabled;
@@ -10817,9 +10916,12 @@ function showNodeSettings(n, { schedule = false } = {}) {
           <button class="property-button" type="button" data-property-action="table">Apply and edit table schema</button>
         </section>
         <section role="tabpanel" id="nsTasks" hidden>
+          ${isMatrixColumn(n) ? `<label>Lane progress (%) <input name="laneProgress" type="number" min="0" max="100" step="any" required></label>
+            <small>Plan items tracked in this lane use this percentage.</small>` : ''}
           <label class="property-check"><input name="checkbox" type="checkbox"> Enable checkbox</label>
           <label class="property-check"><input name="progress" type="checkbox"> Show as progress bar</label>
           <label class="property-check"><input name="summary" type="checkbox"> Summarize children</label>
+          ${n._isShadow ? '' : '<label>Effort weight <input name="taskEffort" type="number" step="any" placeholder="1"></label><small>Leave blank to give this task equal weight in plan progress.</small>'}
           <label>Due date <input name="due" type="date"></label>
           ${n._isShadow || isReadingNote(n) ? '' : `<fieldset name="taskSchedule">
             <legend>Schedule</legend>
@@ -10923,6 +11025,7 @@ function showNodeSettings(n, { schedule = false } = {}) {
   });
   renderCloudColors();
   fields.branchLayout.value = n.branchLayout || '';
+  fields.branchLayout.addEventListener('change', () => fields.branchLayout.setCustomValidity(''));
   fields.branchEdgeStyle.value = n.branchEdgeStyle || '';
   if (!n.parent) {
     fields.branchLayout.options[0].text = 'Default (horizontal flow)';
@@ -10975,6 +11078,12 @@ function showNodeSettings(n, { schedule = false } = {}) {
   fields.checkbox.checked = !!n.checkEnabled || (schedule && isMatrixRow(n));
   fields.progress.checked = fields.checkbox.checked && !!n.checkProgress;
   fields.summary.checked = fields.checkbox.checked && !!n.checkSummary;
+  if (fields.laneProgress) fields.laneProgress.value = laneProgress(n);
+  if (fields.taskEffort) {
+    fields.taskEffort.value = n.taskEffort ?? '';
+    fields.taskEffort.oninput = () => fields.taskEffort.setCustomValidity(
+      fields.taskEffort.value && !(fields.taskEffort.valueAsNumber > 0) ? 'Enter a positive effort weight.' : '');
+  }
   fields.due.value = n.dueDate || '';
   fields.context.value = n.context || '';
   fields.tags.value = (n.tags || []).join(', ');
@@ -11046,6 +11155,12 @@ function showNodeSettings(n, { schedule = false } = {}) {
     }
     const branchLayout = fields.branchLayout.value || undefined;
     const branchLayoutChanged = n.branchLayout !== branchLayout;
+    if (branchLayoutChanged && branchLayout === 'matrix' && !isMatrixColumn(n) && !canMakeKanbanBoard(n)) {
+      selectTab(1);
+      fields.branchLayout.setCustomValidity('This board would duplicate an existing Kanban card. Move the existing card into a lane instead.');
+      fields.branchLayout.reportValidity();
+      return;
+    }
     const edgeStyle = fields.branchEdgeStyle.value || undefined;
     const edgeStyleChanged = n.branchEdgeStyle !== edgeStyle;
     const fontMode = fields.fontSizing.value;
@@ -11081,6 +11196,8 @@ function showNodeSettings(n, { schedule = false } = {}) {
     n.shadowView = fields.shadowView.checked;
     n.context = fields.context.value.trim() || null;
     n.tags = fields.tags.value.split(',').map(tag => tag.trim()).filter(Boolean);
+    if (fields.laneProgress) n.laneProgress = fields.laneProgress.valueAsNumber;
+    if (fields.taskEffort) n.taskEffort = fields.taskEffort.valueAsNumber > 0 ? fields.taskEffort.valueAsNumber : undefined;
     if ((n.taskSchedule || nextSchedule) && (n.checkEnabled !== fields.checkbox.checked ||
         JSON.stringify(n.taskSchedule) !== JSON.stringify(nextSchedule))) {
       scheduledTasksByDate = null;
@@ -13994,15 +14111,27 @@ function placementForDrop(node, target) {
 }
 
 function snapshotNodeBranch(root) {
-  return collectSubtree(root).map(node => ({
-    id: node.id, parentId: node.parent?.id, x: node.x, y: node.y, side: node.side,
-    inBody: node._inBody, nestedRoot: node.isNestedMapRoot, rolledUp: node.rolledUp,
-    shadowSource: node._isShadow ? node._source : null, convertible: node._convertible,
-    content: MindMap.snapshotNodeCopy(node)
-  }));
+  const subtree = collectSubtree(root);
+  const included = new Set(subtree);
+  return subtree.map(node => {
+    const tracked = node !== root && node._isShadow && isMatrixRow(node) && !queryShadowOwner(node);
+    const detach = tracked && !included.has(node._source);
+    return {
+      id: node.id, parentId: node.parent?.id, x: node.x, y: node.y, side: node.side,
+      inBody: node._inBody, nestedRoot: node.isNestedMapRoot, rolledUp: node.rolledUp,
+      shadowSource: node._isShadow && !tracked ? node._source : null,
+      shadowSourceId: tracked && !detach ? node._source.id : undefined,
+      convertible: node._convertible,
+      content: MindMap.snapshotNodeCopy(node, { detachShadow: detach })
+    };
+  });
 }
 
-function copyDroppedBranch(originals) {
+function copyDroppedBranch(root) {
+  return copyNodeBranch(snapshotNodeBranch(root));
+}
+
+function copyNodeBranch(originals) {
   const copies = new Map();
   for (const source of originals) {
     const parent = copies.get(source.parentId);
@@ -14017,7 +14146,7 @@ function copyDroppedBranch(originals) {
   const remap = id => copies.get(Number(id))?.id ?? id;
   for (const source of originals) {
     const copy = copies.get(source.id);
-    const shadowSource = source.shadowSource;
+    const shadowSource = copies.get(source.shadowSourceId) || source.shadowSource;
     if (shadowSource && nodes.includes(shadowSource)) {
       copy._isShadow = true;
       setShadowSource(copy, shadowSource);
@@ -14032,8 +14161,7 @@ function copyDroppedBranch(originals) {
     if (copy.referenceEdges) copy.referenceEdges = Object.fromEntries(
       Object.entries(copy.referenceEdges).map(([id, appearance]) => [remap(id), appearance])
     );
-    const remapReferences = html => html.replace(/(data-node-(?:ref|id)="|href="#node-)(\d+)(?=")/g,
-      (_, prefix, id) => prefix + remap(id));
+    const remapReferences = html => MindMap.remapCopiedNodeLinks(html, remap);
     copy.bodyHtml = remapReferences(copy.bodyHtml);
     copy.titleHtml = copy.html = remapReferences(copy.titleHtml);
     copy.pages?.forEach(page => { page.html = remapReferences(page.html); });
@@ -14041,6 +14169,7 @@ function copyDroppedBranch(originals) {
     copy.el.querySelector(':scope > .titlebar > .title').innerHTML = copy.titleHtml;
     copy.updatePillWidth();
     if (!source.rolledUp) copy.setRolled(false, { animate: false });
+    copy.el.classList.toggle('folded', copy.folded);
     copy.updateFoldBtn();
     fadeIn(copy);
   }
@@ -14049,26 +14178,69 @@ function copyDroppedBranch(originals) {
   return copies.get(originals[0].id);
 }
 
+const NODE_BRANCH_CLIPBOARD_PREFIX = 'mindnote:branch/v1/';
+const NODE_CUT_CLIPBOARD_PREFIX = 'mindnote:branch-cut/v1/';
 let nodeClipboard = null;
+let writingNodeClipboard = false;
+
+function isNodeClipboardText(text) {
+  return text?.startsWith(NODE_BRANCH_CLIPBOARD_PREFIX) || text?.startsWith(NODE_CUT_CLIPBOARD_PREFIX);
+}
+
+function canPasteNodeUnder(parent) {
+  return !!parent && nodes.includes(parent) && !isReadingNote(parent) && !queryShadowOwner(parent);
+}
+
+function canvasClipboardTarget(node, target) {
+  return hasNodeBox(node) && !selectingNodes && !isEditing() && mode === 'select'
+    && !editorAnnotating && !pointerAnnotation && !document.querySelector('dialog[open]')
+    && !target.closest?.('#mapTaskbar, #editBar, #annBar, #penBar, .query-result, input, textarea, select, [contenteditable="true"]');
+}
+
 function clearNodeClipboard() {
   nodeClipboard?.cut?.el.classList.remove('clipboard-cut');
   nodeClipboard = null;
 }
 
-function copyNodeToClipboard(node, cut = false) {
+async function copyNodeToClipboard(node, cut = false) {
   if (!nodes.includes(node) || (cut && !canReparentSelectedNode(node))) return;
   const clipboard = cut ? { cut: node } : { branch: snapshotNodeBranch(node) };
   clearNodeClipboard();
   nodeClipboard = clipboard;
   if (cut) node.el.classList.add('clipboard-cut');
-  announceNoteAction(cut ? 'Cut node. Paste it under another node to move it.'
-    : 'Node copied. Choose a destination and paste.');
+  try {
+    clipboard.text = cut ? NODE_CUT_CLIPBOARD_PREFIX + MindMap.createNodeClipboardId() : MindMap.encodeClipboardBranch(node);
+    let written = false;
+    const write = event => {
+      if (!event.clipboardData) return;
+      event.clipboardData.setData('text/plain', clipboard.text);
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      written = true;
+    };
+    document.addEventListener('copy', write, true);
+    try {
+      writingNodeClipboard = true;
+      written = document.execCommand('copy') && written;
+    } catch { written = false; }
+    finally {
+      writingNodeClipboard = false;
+      document.removeEventListener('copy', write, true);
+    }
+    if (!written) await navigator.clipboard.writeText(clipboard.text);
+    if (nodeClipboard === clipboard) announceNoteAction(cut ? 'Cut node. Paste it on this canvas to move it.'
+      : 'Branch copied to the system clipboard.');
+  } catch {
+    if (nodeClipboard !== clipboard) return;
+    clipboard.localOnly = true;
+    announceNoteAction(cut ? 'Cut node. Paste it on this canvas to move it.'
+      : 'Branch copied on this canvas. Use Export JMM if the system clipboard cannot hold or access it.');
+  }
 }
 
-function pasteClipboardNode(parent) {
-  if (!nodeClipboard || !nodes.includes(parent)
-      || isReadingNote(parent) || queryShadowOwner(parent)) return;
-  const { cut, branch } = nodeClipboard;
+function pasteClipboardNode(parent, clipboard = nodeClipboard, spot = null) {
+  if (!clipboard || !canPasteNodeUnder(parent)) return;
+  const { cut, branch } = clipboard;
   if (cut && (!nodes.includes(cut) || !canReparentSelectedNode(cut))) {
     clearNodeClipboard();
     announceNoteAction('The cut node is no longer available to move.');
@@ -14081,13 +14253,20 @@ function pasteClipboardNode(parent) {
     return;
   }
   const rect = parent.el.getBoundingClientRect();
-  const target = { parent, type: isMatrixColumn(parent) ? 'matrix' : 'title',
-    point: { x: parent.side === 'left' ? rect.left : rect.right, y: rect.top } };
+  const target = { parent, type: spot ? 'body' : isMatrixColumn(parent) ? 'matrix' : 'title',
+    point: spot?.point || { x: parent.side === 'left' ? rect.left : rect.right, y: rect.top } };
   if (cut) {
     if (!applyDropAction('move', cut, target)) return;
     clearNodeClipboard();
   } else {
-    const copy = copyDroppedBranch(branch);
+    const source = branch[0].shadowSource;
+    const existing = source && competingKanbanCard(source, target, 'shadow');
+    if (existing) {
+      if (existing.parent === parent) goToShadowSource(existing, { temporary: true });
+      else offerMoveKanbanCards([existing], target, () => applyDropAction('move', existing, target, { confirmed: true }));
+      return;
+    }
+    const copy = copyNodeBranch(branch);
     attachDroppedNode(copy, placementForDrop(copy, target), { keepFolded: true });
     recordAdd(copy);
     finishDropLayout(copy);
@@ -14095,11 +14274,60 @@ function pasteClipboardNode(parent) {
   MindMap.saveLibraryEdit?.();
 }
 
+function pasteNodeClipboardText(parent, text, spot = null) {
+  if (!isNodeClipboardText(text)) return false;
+  if (!canPasteNodeUnder(parent)) return true;
+  if (nodeClipboard?.text === text) pasteClipboardNode(parent, nodeClipboard, spot);
+  else if (text.startsWith(NODE_CUT_CLIPBOARD_PREFIX)) {
+    announceNoteAction('Cut works on the source canvas. Use Copy to transfer a branch to another map.');
+  } else {
+    try {
+      const branch = MindMap.decodeClipboardBranch(text);
+      pasteClipboardNode(parent, { branch }, spot);
+    } catch {
+      announceNoteAction('MindNote could not read this branch from the clipboard.');
+    }
+  }
+  return true;
+}
+
+async function pasteNodeFromSystemClipboard(parent) {
+  const local = nodeClipboard;
+  if (local?.localOnly) {
+    pasteClipboardNode(parent, local);
+    return;
+  }
+  try {
+    const text = MindMap.readNativeClipboard ? await MindMap.readNativeClipboard() : await navigator.clipboard.readText();
+    if (pasteNodeClipboardText(parent, text)) return;
+    announceNoteAction('The system clipboard does not contain a MindNote branch.');
+  } catch {
+    if (local && local === nodeClipboard) pasteClipboardNode(parent, local);
+    else announceNoteAction('Clipboard access is unavailable. Try Ctrl+V or Command+V on the canvas.');
+  }
+}
+
 for (const type of ['copy', 'cut']) {
   document.addEventListener(type, event => {
-    if (event.target.closest?.('.ProseMirror, input, textarea, [contenteditable="true"]')) clearNodeClipboard();
+    if (!writingNodeClipboard && event.target.closest?.('.ProseMirror, input, textarea, [contenteditable="true"]')) clearNodeClipboard();
   }, true);
 }
+
+document.addEventListener('paste', event => {
+  const data = event.clipboardData;
+  if (event.defaultPrevented || !data) return;
+  if (canvasClipboardTarget(selected, event.target) && canPasteNodeUnder(selected)) {
+    event.preventDefault();
+    hideMenu();
+    closeTypeMenu();
+    MindMap.pasteContent(selected, null, data);
+  } else if (tiptapEditor?.element.contains(event.target) && isNodeClipboardText(data.getData('text/plain'))) {
+    event.preventDefault();
+    event.stopPropagation();
+    announceNoteAction('Select a destination node to paste the branch.');
+  }
+}, true);
+
 function makeDropLink(source) {
   const title = escapeHtml(source.text || 'Untitled');
   const link = createNode(title, source.x, source.y);
@@ -14126,6 +14354,42 @@ function queryShadowOwner(node) {
   return parent?.query && parent.shadowView ? parent : null;
 }
 
+function competingKanbanCard(node, target, action) {
+  if (!isMatrixColumn(target.parent) || target.type === 'body' || (action !== 'shadow' && node.type === 'floating') ||
+      (action === 'copy' && !node._isShadow) || action === 'link') return null;
+  return kanbanCards(node).find(card => action !== 'move' || card !== node) || null;
+}
+
+function offerMoveKanbanCards(cards, target, move) {
+  const lane = noteText(target.parent.titleHtml || 'Untitled lane');
+  const board = noteText(target.parent.parent.titleHtml || 'Kanban');
+  const message = cards.length === 1
+    ? '“' + noteText(cards[0].titleHtml || 'Untitled task') + '” already has a Kanban card.'
+    : 'These tasks already have Kanban cards.';
+  const previous = document.getElementById('moveKanbanCards');
+  previous?.close();
+  previous?.remove();
+  const dialog = document.createElement('dialog');
+  dialog.id = 'moveKanbanCards';
+  dialog.className = 'jmm-export-dialog';
+  dialog.setAttribute('aria-labelledby', 'moveKanbanCardsTitle');
+  dialog.innerHTML = '<header><h2 id="moveKanbanCardsTitle">Move existing Kanban card</h2><p></p></header>' +
+    '<footer><button type="button" autofocus>Cancel</button><button type="button">Move existing card</button></footer>';
+  dialog.querySelector('p').textContent = message + ' Move to ' + board + ' / ' + lane + '?';
+  const [cancel, accept] = dialog.querySelectorAll('button');
+  if (cards.length > 1) accept.textContent = 'Move existing cards';
+  cancel.onclick = () => dialog.close();
+  accept.onclick = () => {
+    dialog.close();
+    if (nodes.includes(target.parent) && isMatrixColumn(target.parent) &&
+        cards.every(card => nodes.includes(card) && isMatrixRow(card))) move();
+  };
+  dialog.addEventListener('keydown', event => event.stopPropagation());
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function canDropSelectedNodes(sources, target) {
   const parent = target?.parent;
   return !!parent && nodes.includes(parent) && !isReadingNote(parent) && !queryShadowOwner(parent)
@@ -14133,7 +14397,24 @@ function canDropSelectedNodes(sources, target) {
       && !(node._isShadow && parent.query && parent.shadowView));
 }
 
-function moveSelectedNodes(sources, target) {
+function moveSelectedNodes(sources, target, { confirmed = false } = {}) {
+  if (!confirmed) {
+    const existing = sources.map(source => competingKanbanCard(source, target, 'move'));
+    if (existing.some(Boolean)) {
+      const cards = [...new Set(existing.filter(Boolean))];
+      const replacements = [...new Set(sources.map((source, index) => existing[index] || source))];
+      offerMoveKanbanCards(cards, target, () => {
+        if (canDropSelectedNodes(replacements, target)) moveSelectedNodes(replacements, target, { confirmed: true });
+      });
+      return;
+    }
+    if (isMatrixColumn(target.parent) && target.type !== 'body' &&
+        new Set(sources.filter(node => node.type !== 'floating').map(node => node._source || node)).size <
+          sources.filter(node => node.type !== 'floating').length) {
+      announceNoteAction('Select one card per original task before moving into a Kanban lane.');
+      return;
+    }
+  }
   const moving = new Set(sources);
   const { parent } = target;
   const before = sources.map(dropNodePlacement);
@@ -14186,9 +14467,15 @@ function moveSelectedNodes(sources, target) {
   if (apply(before, after)) pushHistory({ undo: () => apply(after, before), redo: () => apply(before, after) });
 }
 
-function applyDropAction(action, source, target) {
+function applyDropAction(action, source, target, { confirmed = false, convertibleShadow = false } = {}) {
   if (!nodes.includes(source) || !nodes.includes(target.parent)
       || isReadingNote(target.parent) || dependencyReaches(source, target.parent)) return;
+  const existing = !confirmed && competingKanbanCard(source, target, action);
+  if (existing) {
+    if (existing.parent === target.parent) goToShadowSource(existing, { temporary: true });
+    else offerMoveKanbanCards([existing], target, () => applyDropAction('move', existing, target, { confirmed: true }));
+    return existing;
+  }
   const query = action === 'move' && queryShadowOwner(source);
   if (query && query === queryShadowOwner(target.parent) && target.type !== 'body') {
     const parent = target.parent._source;
@@ -14204,15 +14491,17 @@ function applyDropAction(action, source, target) {
     return moved ? source : undefined;
   }
   const original = dropNodePlacement(source);
-  const originalOrder = action === 'move' && source.parent && !source._inBody && !source._isShadow &&
+  const trackingMove = source._isShadow && isMatrixRow(source) && isMatrixColumn(target.parent) && !queryShadowOwner(source);
+  const originalOrder = action === 'move' && source.parent && !source._inBody && (!source._isShadow || trackingMove) &&
     target.type !== 'body' && !target.parent._inBody && !target.parent._isShadow
     ? captureMoveState(source) : null;
   let node = source;
-  if (action === 'copy') node = copyDroppedBranch(snapshotNodeBranch(source));
+  if (action === 'copy') node = copyDroppedBranch(source);
   else if (action === 'link') node = makeDropLink(source._source || source);
   else if (action === 'shadow') {
     if (source._isShadow) return;
     node = createShadowNode(source, target.parent);
+    if (node && convertibleShadow) node._convertible = true;
   }
   if (!node) return;
   const location = placementForDrop(node, target);
@@ -14220,6 +14509,7 @@ function applyDropAction(action, source, target) {
   const layoutOptions = { reflow: action !== 'shadow' || !location.inBody };
   if (action === 'move' && target.parent === source.parent && location.insertAt > original.insertAt) location.insertAt--;
   attachDroppedNode(node, location, attachmentOptions);
+  if (isMatrixRow(node) && (node._isShadow || nodeShadows(node).length)) node.parent.laneProgress ??= defaultLaneProgress(node.parent);
   finishDropLayout(node, layoutOptions);
 
   if (originalOrder && MindMap.recordMapChange?.({
@@ -14685,7 +14975,7 @@ function layoutHierarchical(root, { savedGeometry, reflow = true, reflowSavedLay
     // Task badges and controls can change pill dimensions. Render them before
     // measuring the new tree, including when a Drive update rebuilds its nodes.
     applyDepthColors();
-    nodes.forEach(updateCheckDisplay);
+    const taskRoots = nodes.filter(updateCheckDisplay).map(layoutRootFor);
     nodes.forEach(updateTaskStatus);
     updateProjectStatus();
     nodes.forEach(nd => { if (nd !== editingNode) nd.updatePillWidth?.(!savedGeometry); });
@@ -14696,7 +14986,7 @@ function layoutHierarchical(root, { savedGeometry, reflow = true, reflowSavedLay
     }))) {
       layoutNodeGeometry(root, isNestedLayout, savedGeometry);
       const otherRoots = savedGeometry ? nodes.filter(n => n._inBody && n.isNestedMapRoot)
-        : new Set([...relatedRoots, ...formulaRoots]);
+        : new Set([...relatedRoots, ...formulaRoots, ...taskRoots]);
       for (const other of otherRoots) {
         if (other !== root) layoutNodeGeometry(other, !!(other._inBody || other.isNestedMapRoot), savedGeometry);
       }
@@ -14705,7 +14995,7 @@ function layoutHierarchical(root, { savedGeometry, reflow = true, reflowSavedLay
     if (savedGeometry) {
       const rebuilt = reflowSavedLayout
         ? [root, ...nodes.filter(node => node.isNestedMapRoot && node._inBody && node.el.isConnected)]
-        : new Set([...changedShadowBranches].map(layoutRootFor));
+        : new Set([...taskRoots, ...[...changedShadowBranches].map(layoutRootFor)]);
       for (const branch of rebuilt) layoutNodeGeometry(branch, !!(branch._inBody || branch.isNestedMapRoot));
     }
     if (anchorStart) {
@@ -14737,6 +15027,7 @@ function renderMapLayout(drawNestedEdges, preserveView) {
   if (drawNestedEdges && typeof drawBodyEdges === 'function') drawBodyEdges();
   updateGTDViews();
   updateTimelineViews();
+  if (document.querySelector('.calendar-month-body.open')) window.MindMap?.refreshCalendarDays?.();
   updateTableNodes();
   updateTableFormulas();
   MindNoteCharts.refresh();
@@ -20403,7 +20694,7 @@ function scheduledCalendarTasks(date, calendars, includeUnlinked) {
   }).map(task => {
     const { time, duration } = task.taskSchedule;
     const title = (task._formulaValue ?? noteText(task.titleHtml)).trim() || 'Untitled task';
-    return { taskId: task.id, mindNoteCalendarId: task.taskSchedule.calendarId, title, checked: !!task.checked,
+    return { taskId: task.id, mindNoteCalendarId: task.taskSchedule.calendarId, title, checked: isTaskChecked(task),
       time: time || 'All day', allDay: !time, start: new Date(date + 'T' + (time || '00:00')).getTime(), duration };
   });
 }
@@ -20610,7 +20901,7 @@ function checkCalendarReminders() {
     .filter(day => day.getUTCFullYear() >= 1 && day.getUTCFullYear() <= 9999).map(calendarDayKey);
   for (const day of dates) {
     for (const task of scheduledTasksOn(day)) {
-      if (!task.checked) add('task/' + task.id, day, task.taskSchedule.time, task.taskSchedule.reminder,
+      if (!isTaskChecked(task)) add('task/' + task.id, day, task.taskSchedule.time, task.taskSchedule.reminder,
         (task._formulaValue ?? noteText(task.titleHtml)).trim() || 'Untitled task', 'Task');
     }
   }
@@ -21208,7 +21499,7 @@ function filterCalendarAgenda(rows, text) {
   const candidates = rows.map((entry, id) => {
     const task = tasks.get(entry.taskId);
     return { id, ...(task && { taskSchedule: task.taskSchedule, checkEnabled: task.checkEnabled,
-      context: task.context, tags: task.tags, checked: task.checked, name: task.name, _taskStatus: task._taskStatus }),
+      context: task.context, tags: task.tags, checked: isTaskChecked(task), name: task.name, _taskStatus: task._taskStatus }),
       type: task ? 'task' : 'event', titleHtml: entry.title, bodyHtml: task?.bodyHtml || entry.notes || '' };
   });
   const matches = new Set(pureMatchQuery(candidates, text));
@@ -23970,7 +24261,12 @@ class FormulaAST {
         const endMethod = this.pos;
         if (method && this.take('(')) {
           const { items: args, closed } = this.list(')');
-          return this.node('tableMethod', start, { path, name: method.toUpperCase(), args, closed,
+          const name = method.toUpperCase();
+          const receiver = { type: 'ref', start, end, path, range: [] };
+          if (!Object.hasOwn(formulaTableMethods, name) || name === 'GETVALUE' && args.length < 2) {
+            return this.node('call', start, { name, nameEnd: endMethod, args: [receiver, ...args], closed });
+          }
+          return this.node('tableMethod', start, { path, name, args, closed,
             methodRange: { start: startMethod, end: endMethod } });
         }
         if (method && this.draft && this.pos === this.input.length) return this.node('pending', start);
@@ -24096,22 +24392,23 @@ function formulaTablePosition(cell) {
   if (track) return { _row: row + 1, _column: track.column + 1 };
 }
 
-function formulaTableSuggestions(named, owner, before) {
+function formulaTableSuggestions(named, owner, before, cell, functions) {
   const method = before.match(/(\$@?\w+(?:\.{1,2}\$@?\w+)*)\.([A-Z]*)$/i);
   const argument = before.match(/(\$@?\w+(?:\.{1,2}\$@?\w+)*)\.([A-Z]+)\(\s*((?:[^(),]+,\s*)?)\$\w*$/i);
   const reference = argument?.[1] || method?.[1];
   if (!reference) return null;
   try {
-    const path = parsedFormula(reference).path;
-    const context = named();
+    const path = reference === '$_' ? [{ name: '_' }] : parsedFormula(reference).path;
+    const context = { ...named(), cell };
     let table;
     try { table = formulaReferencedTable(path, context, owner); }
     catch (error) { if (error.code !== '#REF!') throw error; }
     if (!table) {
       // A bare dot still offers scoped child variables. Letters indicate a method.
-      return !argument && method[2] && 'CHILDREN'.startsWith(method[2].toUpperCase())
-        && resolveFormulaPath(path, context, owner, true)
-        ? { method: true, token: method[2], names: ['CHILDREN'] } : null;
+      const methods = functions.filter(name => !['LET', 'NOW', 'TODAY'].includes(name));
+      return !argument && method?.[2] &&
+        (path[0].name === '_' || resolveFormulaPath(path, context, owner, true))
+        ? { method: true, token: method[2], names: methods } : null;
     }
     if (!argument) return { method: true, token: method[2], names: Object.keys(formulaTableMethods)
       .filter(name => !table.computed || formulaComputedTableMethods.has(name)) };
@@ -24295,14 +24592,14 @@ function evaluateFormulaJoin(node, scope, evaluate) {
 }
 
 function evaluateTableMethod(node, scope, owner, readNode, evaluate) {
-  if (node.name === 'CHILDREN') {
-    if (node.args.length) throw new FormulaProblem('#ERR', 'Call CHILDREN() with no arguments after a node reference.', node);
-    return formulaNodeChildren(resolveFormulaPath(node.path, scope, owner, true), scope, node);
-  }
   const entry = resolveFormulaPath(node.path, scope, owner);
   const axes = formulaTableMethods[node.name];
   if (!axes) throw new FormulaProblem('#ERR', 'Choose a table method such as GETVALUE, ROW, or UP from autocomplete.', node.methodRange, true);
-  const value = readNode(entry);
+  const value = isDirectionalReference(entry) ? entry : readNode(entry);
+  if (isDirectionalReference(value) && Object.hasOwn(formulaDirections, node.name)) {
+    if (node.args.length > 1) throw new FormulaProblem('#ERR', node.name + ' takes one optional offset.', node.methodRange);
+    return shiftFormulaCell(node.name, value, node.args.length ? evaluate(node.args[0]) : 1, scope.readCell, node);
+  }
   const computed = formulaRowLists.get(value);
   if (!(value instanceof FormulaTableValue) && !computed) {
     throw new FormulaProblem('#ERR', 'Use a named table or save JOIN or FILTER results with LET first.', node.path.at(-1), true);
@@ -24549,6 +24846,7 @@ function formulaCandidates(context, owner, anchor, step, qualified) {
   return [...local, ...bindings.filter(binding => scope.has(ownerOf(binding)) && !binding.name.startsWith('@'))];
 }
 function resolveFormulaPath(path, context, owner, scopeOnly = false) {
+  const view = context.formulaView || owner;
   owner = owner?._source || owner;
   if (!scopeOnly && path.length === 1 && context.itemBindings?.has(path[0].name)) {
     return context.itemBindings.get(path[0].name);
@@ -24556,6 +24854,18 @@ function resolveFormulaPath(path, context, owner, scopeOnly = false) {
   const qualified = path.length > 1 || scopeOnly;
   let anchor;
   for (const [index, step] of path.entries()) {
+    if (!index && step.name === '_') {
+      const item = context.item ?? currentFormulaCell(context.cell, view);
+      anchor = item instanceof FormulaNodeReference ? item.node : item;
+      continue;
+    }
+    if (step.name.toLowerCase() === '_parent') {
+      const item = index ? anchor : context.item instanceof FormulaNodeReference ? context.item
+        : currentFormulaCell(context.cell, view) || view;
+      anchor = formulaParentEntry(item?.declaration && context.readNode ? context.readNode(item) : item);
+      continue;
+    }
+    if (index && !anchor) throw new FormulaReferenceError('#REF!', 'This reference has no parent to look up.', step);
     let matches;
     if (!context.nodeList && !anchor) {
       // Explicit dictionaries used by standalone formula callers.
@@ -24567,7 +24877,9 @@ function resolveFormulaPath(path, context, owner, scopeOnly = false) {
       matches = formulaCandidates(context, owner, anchor, step, qualified).filter(node => node.name === step.name);
     }
     // LET values can share a name with a node. Only nodes can contain a scope.
-    if (scopeOnly || index < path.length - 1) matches = matches.filter(node => !node.declaration && !node.table);
+    if ((scopeOnly || index < path.length - 1) && path[index + 1]?.name.toLowerCase() !== '_parent') {
+      matches = matches.filter(node => !node.declaration && !node.table);
+    }
     const reference = formulaPathText(path.slice(0, index + 1));
     if (matches.length > 1) {
       throw new FormulaReferenceError('#AMBIG!', reference + ' matches more than one variable. Rename a variable or qualify it with $parent.$var or $parent..$var. Use $@parent for a global parent.', step);
@@ -24580,6 +24892,16 @@ function resolveFormulaPath(path, context, owner, scopeOnly = false) {
     }
   }
   return anchor;
+}
+
+function formulaParentEntry(item) {
+  if (item instanceof FormulaNodeReference) return item.node.parent ?? null;
+  if (item instanceof FormulaCellReference) {
+    const table = item.cell.closest('table');
+    return table ? { table, owner: item.owner, name: table.dataset.tableVariable } : null;
+  }
+  if (item instanceof FormulaTableValue) return item.entry.owner ?? null;
+  return item?.table ? item.owner ?? null : item?.parent ?? null;
 }
 
 function formulaCompletionNames(context, owner, qualifier, prefix = '') {
@@ -24616,8 +24938,15 @@ function formulaCompletionNames(context, owner, qualifier, prefix = '') {
 }
 
 function formulaReference(node, context, owner, readNode, runtime) {
+  if (node.path.length === 1 && node.path[0].name === '_') {
+    if (Object.hasOwn(context, 'item')) return context.item;
+    return currentFormulaCell(context.cell, owner);
+  }
   const target = resolveFormulaPath(node.path, context, owner, node.incomplete && !node.range);
   if (node.incomplete) throw FORMULA_PENDING;
+  if (node.path.at(-1)?.name.toLowerCase() === '_parent') {
+    return target?.table ? new FormulaTableValue(target) : target ? new FormulaNodeReference(target) : null;
+  }
   const read = item => {
     try { return readNode(item); }
     catch (error) {
@@ -24649,11 +24978,12 @@ class FormulaNodeReference {
 }
 
 function formulaNodeArgument(argument, scope, owner, evaluate) {
-  if (!argument) return owner;
+  if (!argument) return scope.formulaView || owner;
   if (argument.type === 'ref' && !argument.incomplete && !argument.range.length) {
     try {
       const node = resolveFormulaPath(argument.path, scope, owner, true);
-      if (node) return node;
+      if (node && !node.table && !node.declaration && !(node instanceof FormulaCellReference) &&
+          Number.isSafeInteger(node.id)) return node;
     } catch (error) {
       if (error.code !== '#REF!') throw error;
     }
@@ -24664,7 +24994,7 @@ function formulaNodeArgument(argument, scope, owner, evaluate) {
     const node = scope.nodeList?.find(candidate => candidate.id === value);
     if (node) return node;
   }
-  throw new FormulaProblem('#REF!', 'Use a named node or a node reference from CHILDREN.', argument, true);
+  throw new FormulaProblem('#REF!', 'Use a named node or a node reference from CHILDREN or GETSHADOWS.', argument, true);
 }
 
 function formulaNodeChildren(node, scope, range) {
@@ -24690,7 +25020,10 @@ function formulaNodeField(node, field, scope, readNode, range) {
     case 'name': return source.name || '';
     case 'body': return noteText(source.bodyHtml || '').trim();
     case 'body_type': return source.bodyType || 'richtext';
-    case 'checked': return !!source.checked;
+    case 'checked': return isTaskChecked(node);
+    case 'progress': return taskProgress(node);
+    case 'lane_progress': return isMatrixColumn(node) ? laneProgress(node) / 100 : null;
+    case 'layout': return branchLayoutFor(node);
     case 'tags': return source.tags || [];
     case 'models': return (source.canvasModels || []).map(record => Object.assign(Object.create(null), {
       id: record.id, feature_count: record.model?.solids?.length || 0
@@ -24763,6 +25096,15 @@ function evalAST(node, fns, named, owner, readNode, runtime, observeNumber) {
       if (node.name === 'CHILDREN') {
         if (node.args.length > 1) throw new FormulaProblem('#ERR', 'CHILDREN takes at most one node.', node);
         return formulaNodeChildren(formulaNodeArgument(node.args[0], named, owner, evaluate), named, node);
+      }
+      if (node.name === 'GETSHADOWS') {
+        if (node.args.length > 1) throw new FormulaProblem('#ERR', 'GETSHADOWS takes at most one node.', node);
+        const view = formulaNodeArgument(node.args[0], named, owner, evaluate);
+        if (!view) return [];
+        const shadows = nodeShadows(view._source || view);
+        if (shadows.length > MAX_FORMULA_RANGE_ITEMS) throw new FormulaProblem('#NUM', 'GETSHADOWS can return at most 10,000 shadows.', node);
+        named.chargeListWork(shadows.length);
+        return shadows.map(shadow => new FormulaNodeReference(shadow));
       }
       if (node.name === 'GETVALUE') {
         if (node.args.length !== 2) {
@@ -25026,10 +25368,10 @@ function pureMatchQuery(nodeList, query) {
     if (scheduleFilter != null) {
       const date = x.checkEnabled && x.taskSchedule?.date;
       return !!date && (scheduleFilter === 'any' || (scheduleFilter === 'today' && date === today) ||
-        (scheduleFilter === 'upcoming' && date >= today && !x.checked) || scheduleFilter === date);
+        (scheduleFilter === 'upcoming' && date >= today && !isTaskChecked(x)) || scheduleFilter === date);
     }
-    if (q.startsWith('checked')) return !!x.checked;
-    if (q.startsWith('unchecked')) return !x.checked;
+    if (q.startsWith('checked')) return isTaskChecked(x);
+    if (q.startsWith('unchecked')) return !isTaskChecked(x);
     if (q.startsWith('overdue')) return x._taskStatus === 'overdue';
     if (q.startsWith('context:')) return (x.context || '').toLowerCase() === q.slice(8);
     if (q.startsWith('name:')) return (x.name || '').toLowerCase() === q.slice(5);
@@ -25440,7 +25782,7 @@ function removeNode(n, { refreshQueries = true, nextSelection } = {}) {
   }
   return { subtree, parent, idx };
 }
-function restoreSubtree(subtree, parent, idx) {
+  function restoreSubtree(subtree, parent, idx) {
   const ids = new Set(subtree.map(x => x.id));
   // Re-add to nodes array
   subtree.forEach(x => { if (!nodes.includes(x)) addLiveNode(x); });
@@ -25794,7 +26136,7 @@ function updateTaskStatus(n) {
   const now = new Date();
   now.setHours(0, 0, 0, 0);
   const daysLeft = Math.round((due - now) / 86400000);
-  n._taskStatus = n.checked ? 'done' : daysLeft < 0 ? 'overdue' : daysLeft === 0 ? 'today' : 'pending';
+  n._taskStatus = isTaskChecked(n) ? 'done' : daysLeft < 0 ? 'overdue' : daysLeft === 0 ? 'today' : 'pending';
   const badge = n.el.querySelector('.task-badge') || document.createElement('span');
   badge.className = 'task-badge';
   badge.style.cssText = 'font-size:10px;padding:1px 4px;border-radius:3px;margin-left:4px;';
@@ -25807,6 +26149,11 @@ function updateTaskStatus(n) {
 }
 function toggleNodeCheckmark(view) {
   const source = view._source || view;
+  const card = kanbanTrackingCard(view);
+  if (card) {
+    goToShadowSource(card, { temporary: true });
+    return;
+  }
   const checked = !source.checked;
   const shadows = nodeShadows(source);
   for (const node of [source, ...shadows]) {
@@ -25819,10 +26166,53 @@ function toggleNodeCheckmark(view) {
   MindMap.saveLibraryEdit?.();
 }
 
+function updateTaskShortcut(chk, className, label, icon, action) {
+  let button = chk.parentElement.querySelector('.' + className);
+  if (!label) {
+    button?.remove();
+    return !!button;
+  }
+  const added = !button;
+  if (added) {
+    button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'task-shortcut ' + className;
+    chk.after(button);
+  }
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  if (button.dataset.icon !== icon) {
+    button.dataset.icon = icon;
+    button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">' + icon + '</svg>';
+  }
+  button.onclick = event => { event.stopPropagation(); action(); };
+  return added;
+}
+
 function updateCheckDisplay(n) {
-  const chk = n.el.querySelector('.chk');
-  const bar = n.el.querySelector('.progress-bar');
+  const chk = n.el.querySelector(':scope > .titlebar > .chk');
+  const bar = n.el.querySelector(':scope > .titlebar > .progress-bar');
   if (!chk) return;
+  const source = n._source || n;
+  const card = kanbanTrackingCard(n);
+  const progress = taskProgress(n);
+  if (card) card.parent.laneProgress ??= defaultLaneProgress(card.parent);
+  const pct = card && laneProgress(card.parent);
+  const label = card && 'Go to Kanban card · ' + noteText(card.parent.parent.titleHtml || '') +
+    ' / ' + noteText(card.parent.titleHtml || '') + ' · ' + pct + '%';
+  const statusChanged = updateTaskShortcut(chk, 'kanban-status', card && card !== n ? label : null,
+    pct === 100 ? '<path d="m5 12 4 4L19 6"/>' : pct > 0 ? '<path d="M6 12h12"/>' : '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+    () => goToShadowSource(card, { temporary: true }));
+  const status = chk.parentElement.querySelector('.kanban-status');
+  if (status) status.dataset.complete = String(pct === 100);
+  const scheduleChanged = updateTaskShortcut(chk, 'task-schedule-shortcut',
+    source.checkEnabled && source.taskSchedule ? 'Edit task schedule · ' + source.taskSchedule.date : null,
+    '<circle cx="12" cy="13" r="8"/><path d="M9 2h6m-3 6v5l3 2"/>',
+    () => showNodeSettings(source, { schedule: true }));
+  if (n.checkSummary) {
+    n._progress = progress;
+    n.checked = progress >= 1;
+  }
   if (n.checkProgress) {
     chk.style.display = 'none';
     let pb = bar;
@@ -25831,33 +26221,22 @@ function updateCheckDisplay(n) {
       pb.className = 'progress-bar';
       pb.innerHTML = '<div class="fill"></div>';
       chk.parentNode.insertBefore(pb, chk);
-      pb.onclick = (e) => { e.stopPropagation(); if (!n.checkSummary) showProgressPopup(n, pb); };
+      pb.onclick = (e) => {
+        e.stopPropagation();
+        if (!n.checkSummary && !kanbanTrackingCard(n)) showProgressPopup(n, pb);
+      };
     }
-    if (n.checkSummary) {
-      const kids = n.children.filter(c => c.checkEnabled || c.checkProgress);
-      if (kids.length) {
-        const partial = kids.reduce((s, c) => s + (c.checkProgress ? (c._progress || 0) : (c.checked ? 1 : 0)), 0);
-        n._progress = partial / kids.length;
-      } else {
-        n._progress = 0;
-      }
-      n.checked = n._progress >= 1;
-    }
-    pb.querySelector('.fill').style.width = ((n._progress || 0) * 100) + '%';
+    pb.querySelector('.fill').style.width = (progress * 100) + '%';
     pb.querySelector('.fill').style.background = n.depthColor || '#4CAF50';
+    pb.title = 'Progress · ' + Math.round(progress * 100) + '%';
     pb.style.display = 'block';
   } else {
-    chk.style.display = n.checkEnabled ? 'block' : 'none';
+    chk.style.display = n.checkEnabled && !card ? 'block' : 'none';
     if (bar) bar.style.display = 'none';
-    if (n.checkSummary) {
-      const kids = n.children.filter(c => c.checkEnabled);
-      const done = kids.filter(c => c.checked).length;
-      n.checked = kids.length > 0 && done === kids.length;
-      n._progress = kids.length ? done / kids.length : 0;
-    }
-    chk.classList.toggle('checked', !!n.checked);
+    chk.classList.toggle('checked', isTaskChecked(n));
     chk.style.setProperty('--pill-color', n.depthColor || '#4CAF50');
   }
+  return statusChanged || scheduleChanged;
 }
 function showProgressPopup(n, anchor) {
   document.querySelectorAll('.progress-popup').forEach(p => p.remove());
@@ -26053,7 +26432,7 @@ function saveBodyFormulaChoice(view, root, element, key, label) {
   pushHistory({ undo: () => apply(before, previous), redo: () => apply(after, key) });
 }
 
-const nodeFieldFormula = /\b(?:GETVALUE|CHECKED)\s*\(/i;
+const nodeFieldFormula = /\b(?:GETVALUE|GETSHADOWS|CHECKED)\s*\(/i;
 const bracketFormula = /[\w)\]]\s*\[/;
 function isInlineLiveFormula(source) {
   return formulaDateCall.test(source) || nodeFieldFormula.test(source) || bracketFormula.test(source)
@@ -26369,7 +26748,7 @@ function updateTimelineViews() {
     host.innerHTML = Object.entries(groups).slice(0, 7).map(([date, items]) => {
       const label = date === new Date().toISOString().slice(0, 10) ? 'Today' : date.slice(5);
       return `<div class="tl-group"><div class="tl-date">${escapeHtml(label)}</div>${items.map(t =>
-        `<div class="tl-item" onclick="panToNode(${t.id})">${t.checked ? '✅' : '⬜'} ${escapeHtml(noteText(t.titleHtml || t.text || '').slice(0, 30))}</div>`
+        `<div class="tl-item" onclick="panToNode(${t.id})">${isTaskChecked(t) ? '✅' : '⬜'} ${escapeHtml(noteText(t.titleHtml || t.text || '').slice(0, 30))}</div>`
       ).join('')}</div>`;
     }).join('') || '<div class="query-empty">No dated tasks</div>';
     n._timelineCount = tasks.length;
@@ -26383,7 +26762,7 @@ function updateProjectStatus(targets = nodes) {
       n.el.querySelector('.project-badge')?.remove();
       return;
     }
-    const pending = actionable.filter(c => !c.checked);
+    const pending = actionable.filter(c => !isTaskChecked(c));
     const waiting = actionable.filter(c => c.context === 'waiting');
     if (pending.length === 0) n._projectStatus = 'complete';
     else if (pending.every(c => c.context === 'waiting')) n._projectStatus = 'waiting';
@@ -26410,18 +26789,18 @@ function updateGTDViews() {
     now.setHours(0, 0, 0, 0);
     const matches = nodes.filter(x => {
       if (x === n || !x.checkEnabled) return false;
-      if (n.gtdView === 'inbox') return !x.dueDate && !x.checked;
-      if (n.gtdView === 'today') return x._taskStatus === 'today' && !x.checked;
+      if (n.gtdView === 'inbox') return !x.dueDate && !isTaskChecked(x);
+      if (n.gtdView === 'today') return x._taskStatus === 'today' && !isTaskChecked(x);
       if (n.gtdView === 'overdue') return x._taskStatus === 'overdue';
       if (n.gtdView === 'upcoming') return x._taskStatus === 'pending' && x.dueDate;
-      if (n.gtdView === 'done') return x.checked;
+      if (n.gtdView === 'done') return isTaskChecked(x);
       if (n.gtdView.startsWith('context:')) return (x.context || '') === n.gtdView.slice(8);
       return false;
     });
     const host = n.el.querySelector('.body-content');
     if (host && !n.el.classList.contains('editing')) {
       host.innerHTML = matches.slice(0, 15).map(m => {
-        const badge = m._taskStatus === 'overdue' ? '🔴' : m._taskStatus === 'today' ? '🟠' : m.checked ? '✅' : '⬜';
+        const badge = m._taskStatus === 'overdue' ? '🔴' : m._taskStatus === 'today' ? '🟠' : isTaskChecked(m) ? '✅' : '⬜';
         return `<div class="gtd-item" onclick="panToNode(${m.id})">${badge} ${escapeHtml(noteText(m.titleHtml || m.text || '').slice(0, 35))}</div>`;
       }).join('') || '<div class="query-empty">No items</div>';
     }
@@ -26575,7 +26954,7 @@ function syncShadowNodes(queryNode, matches) {
       const candidates = existing.get(source.id) || [];
       let shadow = candidates.find(child => child.parent === parent) || candidates[0];
       if (!shadow) {
-        shadow = createShadowNode(source, parent, false, { includeChildren: false });
+        shadow = createShadowNode(source, parent, false, { includeChildren: false, queryProjection: true });
         changed = true;
       } else {
         unused.delete(shadow);
@@ -26638,8 +27017,9 @@ function clearShadowNodes(queryNode) {
   if (removed.size) removeLiveNodes(removed);
   if (shadows.length) refreshNodeSelection(queryNode);
 }
-function createShadowNode(source, parent, attachmentOverlay = false, { includeChildren = true } = {}) {
+function createShadowNode(source, parent, attachmentOverlay = false, { includeChildren = true, queryProjection = false } = {}) {
   if (source._isShadow || source === parent) return null;
+  if (!queryProjection && !attachmentOverlay && isMatrixColumn(parent) && kanbanCards(source).length) return null;
   const sh = createNode(source.titleHtml || escapeHtml(source.text), parent.x - 200, parent.y + 40, parent);
   sh._isShadow = true;
   setShadowSource(sh, source);
@@ -27042,7 +27422,7 @@ function createFormulaEvaluator(named) {
   const fns = formulaFunctions();
   const memo = new Map();
   const bindings = [...(named.bindings || [])];
-  const scope = { ...named, bindings, readCell, evaluateItem, chargeListWork, now: Date.now() };
+  const scope = { ...named, bindings, readCell, readNode, evaluateItem, chargeListWork, now: Date.now() };
   const evaluations = new Map();
   const itemAssignments = new WeakMap();
   let listWork = 0;
@@ -27071,18 +27451,23 @@ function createFormulaEvaluator(named) {
   }
 
   function evaluate(expr, owner, ast = parsedFormula(expr), observeNumber, cell = null, choiceKey) {
+    const formulaView = owner?._source ? owner : undefined;
     owner = owner?._source || owner;
     const choiceRoot = ast.type === 'call' && CHOICE_FUNCTIONS.has(ast.name) ? ast : undefined;
-    const local = cell || choiceRoot ? { ...scope, cell, choiceRoot, choiceKey } : scope;
+    const local = cell || choiceRoot || formulaView ? { ...scope, cell, choiceRoot, choiceKey, formulaView } : scope;
     if (!/\bLET\s*\(/i.test(expr)) return evalAST(ast, fns, local, owner, readNode, undefined, observeNumber);
     const source = expr.trim();
-    let declaration = bindings.find(binding => binding.declaration.owner === owner
+    let declaration = !formulaView && bindings.find(binding => binding.declaration.owner === owner
       && binding.declaration.expr === source)?.declaration;
     if (!declaration) {
       const assignments = letAssignments(ast);
       if (!assignments.size) return evalAST(ast, fns, local, owner, readNode, undefined, observeNumber);
-      declaration = { owner, expr: source, ast, assignments, cell };
-      for (const name of assignments.keys()) bindings.push({ name, id: owner?.id, declaration });
+      declaration = { owner, expr: source, ast, assignments, cell, environment: formulaView ? { ...local, itemBindings: new Map() } : undefined };
+      for (const name of assignments.keys()) {
+        const binding = { name, id: owner?.id, declaration };
+        if (formulaView) declaration.environment.itemBindings.set(name, binding);
+        else bindings.push(binding);
+      }
     }
     return evaluateDeclaration(declaration, observeNumber, cell ?? declaration.cell, choiceKey);
   }
@@ -27439,12 +27824,15 @@ function guardedObserver(name, callback, maxCalls = 50) {
     jmmInput.click();
   }
   window.loadJsonData = loadJsonData;
-  window.MindMap.snapshotNodeCopy = source => {
+  window.MindMap.snapshotNodeCopy = (source, { detachShadow = false } = {}) => {
+    const owner = detachShadow ? source._source || source : source;
     const { id, parentId, inBody, ...fields } = sanitizeMapNode({
-      ...source, ...detachedShadowAppearance(source)
+      ...owner, ...detachedShadowAppearance(source),
+      _inBody: source._inBody, isNestedMapRoot: source.isNestedMapRoot, attachmentAnchor: source.attachmentAnchor
     });
-    return { ...fields, bodyW: source.bodyW, bodyH: source.bodyH, pillW: source.pillW,
-      boardW: source.boardW, boardH: source.boardH, boardInk: source.layer ? boardInkFromNode(source) : null };
+    return { ...fields, folded: source.folded, bodyW: source.bodyW, bodyH: source.bodyH, pillW: source.pillW,
+      boardW: source.boardW, boardH: source.boardH,
+      boardInk: source.layer ? boardInkFromNode(source) : owner.layer ? boardInkFromNode(owner) : null };
   };
   window.MindMap.copyNodeContent = (source, copy) => {
     const { boardInk, ...fields } = structuredClone(source);
@@ -27677,8 +28065,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
-  const SCHEMA_VERSION = 21;
-  const MINDNOTE_VERSION = '1.0.206';
+  const SCHEMA_VERSION = 22;
+  const MINDNOTE_VERSION = '1.0.208';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -27745,6 +28133,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
 
   function jmmSchemaVersion(records) {
+    if (records.some(node => node.laneProgress != null || node.taskEffort != null)) return 22;
     if (records.some(node => node.calendarSources?.length || node.taskSchedule?.reminder != null ||
         node.calendarEvent?.remindInApp || node.calendarEvents?.some(event => event.remindInApp))) return 21;
     if (records.some(node => node.taskSchedule)) return 20;
@@ -27968,7 +28357,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const expected = reverse ? after : before;
     const value = reverse ? before : after;
     const node = activeJmmId === documentId && nodes.find(item => item.id === nodeId);
-    if (!node || node._isShadow || editingNode === node) return false;
+    if (!node || editingNode === node || node._isShadow && type !== 'move') return false;
     if (type === 'title') {
       if (sanitizeNoteHtml(node.titleHtml) !== expected.html || !!node.titlePlaceholder !== expected.placeholder) return false;
       node.titleHtml = node.html = value.html;
@@ -27982,6 +28371,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
       const parent = nodes.find(item => item.id === value.parentId);
       if (source?.id !== expected.parentId || node._inBody ||
           !parent || parent._inBody || parent._isShadow || isReadingNote(parent) || dependencyReaches(node, parent)) return false;
+      if (node._isShadow && (!isMatrixRow(node) || !isMatrixColumn(parent) || queryShadowOwner(node) ||
+          kanbanCards(node).some(card => card !== node))) return false;
       const sourceIndex = source.children.indexOf(node);
       const siblingIndex = (siblings, id) => id === null ? -1 : siblings.findIndex(item => item.id === id);
       const previous = siblingIndex(source.children, expected.previousId);
@@ -28309,6 +28700,25 @@ function guardedObserver(name, callback, maxCalls = 50) {
     return /^\d+$/.test(id) && Number.isSafeInteger(Number(id)) ? Number(id) : null;
   }
 
+  MindMap.remapCopiedNodeLinks = (html, remap) => {
+    if (!html.includes('data-node-') && !html.includes('#node-')) return html;
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    let changed = false;
+    for (const anchor of template.content.querySelectorAll('a')) {
+      const id = jmmAnchorTarget(anchor);
+      if (id === null) continue;
+      const next = remap(id);
+      if (next === id) continue;
+      for (const key of ['data-node-id', 'data-node-ref']) {
+        if (anchor.hasAttribute(key)) anchor.setAttribute(key, next);
+      }
+      if (anchor.getAttribute('href') === '#node-' + id) anchor.setAttribute('href', '#node-' + next);
+      changed = true;
+    }
+    return changed ? template.innerHTML : html;
+  };
+
   function jmmFormulaReferences(formula) {
     if (!formula?.startsWith('=') || formula.length > 4096) return [];
     try {
@@ -28344,6 +28754,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
     const addFormula = formula => {
       for (const path of jmmFormulaReferences(formula)) {
+        if (path[0].name === '_' || path.some(step => step.name.toLowerCase() === '_parent')) continue;
         try {
           const target = resolveFormulaPath(path, context, owner);
           add('formula', target?.id, formulaPathText(path).slice(1));
@@ -28412,10 +28823,32 @@ function guardedObserver(name, callback, maxCalls = 50) {
     return [...references.values()];
   }
 
-  function planJmmExport(branch) {
-    const { map } = snapshotJmmMap();
+  function snapshotClipboardMap(branch) {
+    const subtree = collectSubtree(branch);
+    const included = new Set(subtree);
+    activeJmmId ??= createJmmId();
+    const records = subtree.map(node => {
+      const liveShadow = node._isShadow && included.has(node._source);
+      const record = {
+        ...MindMap.snapshotNodeCopy(node, { detachShadow: node._isShadow && !liveShadow }),
+        ...sanitizeJmmLayout(node),
+        id: node.id, parentId: node === branch ? null : node.parent.id, inBody: !!node._inBody
+      };
+      delete record.minimized;
+      if (liveShadow) {
+        record.shadowSourceId = node._source.id;
+        record.convertibleShadow = !!node._convertible;
+      }
+      return record;
+    });
+    return { documentId: activeJmmId, name: currentMapName, schemaVersion: jmmSchemaVersion(records),
+      appVersion: MINDNOTE_VERSION, nodes: records, mapInk: [] };
+  }
+
+  function planJmmExport(branch, { clipboard = false } = {}) {
+    const map = clipboard ? snapshotClipboardMap(branch) : snapshotJmmMap().map;
     const byId = new Map(map.nodes.map(node => [node.id, node]));
-    const byName = new Map(map.nodes.filter(node => node.name).map(node => [node.name, node]));
+    const byName = new Map((clipboard ? nodes : map.nodes).filter(node => node.name).map(node => [node.name, node]));
     const liveById = new Map(nodes.map(node => [node.id, node]));
     const formulaContext = namedFormulaNodes(nodes);
     const children = new Map();
@@ -28423,7 +28856,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
       if (!children.has(node.parentId)) children.set(node.parentId, []);
       children.get(node.parentId).push(node.id);
     }
-    const wholeMap = branch === nodes[0];
+    const wholeMap = !clipboard && branch === nodes[0];
     if (!byId.has(branch.id)) throw new Error('This branch is no longer available.');
     function includeBranch(included, id) {
       const pending = [id];
@@ -28439,11 +28872,14 @@ function guardedObserver(name, callback, maxCalls = 50) {
     if (!wholeMap) includeBranch(original, branch.id);
     const lookup = new Map();
     function referencesOf(id) {
-      if (!lookup.has(id)) lookup.set(id, jmmNodeReferences(byId.get(id), byName, formulaContext, liveById.get(id)));
+      if (!lookup.has(id)) {
+        const view = liveById.get(id);
+        lookup.set(id, jmmNodeReferences(byId.get(id), byName, formulaContext, clipboard ? view._source || view : view));
+      }
       return lookup.get(id);
     }
     const decisions = new Map();
-    const documentId = wholeMap ? map.documentId : createJmmId();
+    const documentId = wholeMap || clipboard ? map.documentId : createJmmId();
     const name = wholeMap ? map.name : (byId.get(branch.id).text.trim().slice(0, 160) || 'Untitled branch');
     const layout = {
       branchLayout: branchLayoutFor(branch),
@@ -28461,7 +28897,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
         for (const { targetId } of referencesOf(id)) {
           if (included.has(targetId)) continue;
           const available = byId.has(targetId);
-          if (bulk) decisions.set(targetId, available ? bulk : 'ignore');
+          if (bulk) decisions.set(targetId, available || clipboard && liveById.has(targetId) ? bulk : 'ignore');
           if (available && decisions.get(targetId) === 'copy') {
             copyRoots.add(targetId);
             includeBranch(included, targetId);
@@ -28482,7 +28918,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
 
     function externalReference(reference) {
-      const target = byId.get(reference.targetId);
+      const target = byId.get(reference.targetId) || (clipboard ? liveById.get(reference.targetId) : null);
       return sanitizeExternalReference({
         ...reference, title: target?.text,
         documentId: decisions.get(reference.targetId) === 'link' ? map.documentId : null,
@@ -28592,6 +29028,48 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
     return { name, byId, decisions, review, build };
   }
+
+  MindMap.createNodeClipboardId = createJmmId;
+  MindMap.encodeClipboardBranch = branch => {
+    const plan = planJmmExport(branch, { clipboard: true });
+    const archive = prepareJmmArchive(plan.build(plan.review('link')));
+    return NODE_BRANCH_CLIPBOARD_PREFIX + jmmBase64(archive.bytes);
+  };
+
+  MindMap.decodeClipboardBranch = text => {
+    const payload = text.slice(NODE_BRANCH_CLIPBOARD_PREFIX.length);
+    if (payload.length > Math.ceil(MAX_JMM_BYTES / 3) * 4) throw new Error('Branch exceeds the JMM size limit');
+    const archive = readJmmArchive(jmmBinary(payload));
+    const map = sanitizeMap(archive);
+    const roots = map.nodes.filter(record => record.parentId === null);
+    if (roots.length !== 1) throw new Error('Expected one clipboard branch');
+    const ids = new Set(map.nodes.map(node => node.id));
+    const children = new Map();
+    for (const node of map.nodes) {
+      if (!children.has(node.parentId)) children.set(node.parentId, []);
+      children.get(node.parentId).push(node);
+    }
+    const branch = [];
+    const pending = [...roots];
+    while (pending.length) {
+      const record = pending.pop();
+      const { id, parentId, inBody, shadowSourceId, convertibleShadow, ...content } = record;
+      const { x, y, side, rolledUp, ...layout } = map.legacyLayout.get(id);
+      if (content.taskSchedule && !ids.has(content.taskSchedule.calendarId) && map.documentId !== activeJmmId) {
+        delete content.taskSchedule.calendarId;
+      }
+      content.calendarSources = content.calendarSources?.filter(link => ids.has(link.id) || map.documentId === activeJmmId);
+      content.crossEdges = content.crossEdges?.filter(edge => ids.has(edge.to));
+      content.softLinks = content.softLinks?.filter(edge => ids.has(edge.target));
+      content.referenceEdges = content.referenceEdges && Object.fromEntries(
+        Object.entries(content.referenceEdges).filter(([target]) => ids.has(Number(target)))
+      );
+      branch.push({ id, parentId, inBody, shadowSourceId, convertible: convertibleShadow, x: x ?? 0, y: y ?? 0,
+        side, rolledUp: rolledUp !== false, nestedRoot: content.isNestedMapRoot, content: { ...content, ...layout } });
+      for (const child of (children.get(id) || []).slice().reverse()) pending.push(child);
+    }
+    return branch;
+  };
 
   let nativeJmmShare = false;
   let nativeFileShare = false;
@@ -35364,6 +35842,7 @@ ${document.getElementById('tablePresets').textContent}</style>
 
   function insertPastedText(node, text, spot) {
     if (!nodes.includes(node) || isReadingNote(node)) return;
+    if (pasteNodeClipboardText(node, text, spot)) return;
     const trimmed = text?.trim();
     if (!trimmed) { announceNoteAction('The clipboard is empty.'); return; }
     const pasted = createNode(escapeHtml(trimmed.split(/\r?\n/, 1)[0].slice(0, 80)), node.x, node.y);
@@ -35385,16 +35864,24 @@ ${document.getElementById('tablePresets').textContent}</style>
     nativeAttachment = null;
     if (transfer) insertPastedText(transfer.node, text, transfer.options?.spot);
   };
-  window.MindMap.pasteContent = async (node, spot = null) => {
+  window.MindMap.pasteContent = async (node, spot = null, transfer = null, { fallbackToNodeClipboard = false } = {}) => {
     if (isReadingNote(node)) return;
     const options = spot ? { placement: 'floating', spot } : { placement: 'child' };
-    if (useNativeJmmSave && nativeContentClipboard) {
+    const local = nodeClipboard;
+    if (!transfer && useNativeJmmSave && nativeContentClipboard) {
       if (nativeAttachment) return;
       nativeAttachment = { node, mimeType: '', options, chunks: [], size: 0 };
       location.href = 'mindnote:paste-content';
       return;
     }
     try {
+      if (transfer) {
+        const file = [...transfer.files].find(file => JMM_IMAGE_MIME.test(file.type)
+          || file.type === 'application/pdf' || videoMimeType(file.type, file.name));
+        if (file) await addNoteAttachment(node, file, file.type, options);
+        else insertPastedText(node, transfer.getData('text/plain'), spot);
+        return;
+      }
       if (!MindMap.readNativeClipboard && navigator.clipboard?.read) {
         const items = await navigator.clipboard.read();
         for (const item of items) {
@@ -35414,7 +35901,10 @@ ${document.getElementById('tablePresets').textContent}</style>
       const text = MindMap.readNativeClipboard ? await MindMap.readNativeClipboard() : await navigator.clipboard.readText();
       insertPastedText(node, text, spot);
     } catch {
-      announceNoteAction('MindNote could not read the clipboard.');
+      if (fallbackToNodeClipboard && local && local === nodeClipboard && canPasteNodeUnder(node)) {
+        pasteClipboardNode(node, local, spot);
+      }
+      else announceNoteAction('MindNote could not read the clipboard.');
     }
   };
 
@@ -36486,6 +36976,8 @@ ${document.getElementById('tablePresets').textContent}</style>
     if (entryForm) node.entryForm = entryForm;
     const taskSchedule = raw.shadowSourceId == null && sanitizeTaskSchedule(raw.taskSchedule);
     if (taskSchedule) node.taskSchedule = taskSchedule;
+    if (Number.isFinite(raw.laneProgress) && raw.laneProgress >= 0 && raw.laneProgress <= 100) node.laneProgress = raw.laneProgress;
+    if (Number.isFinite(raw.taskEffort) && raw.taskEffort > 0) node.taskEffort = raw.taskEffort;
     if (PILL_SHAPES.includes(raw.matrixColumnShape)) node.matrixColumnShape = raw.matrixColumnShape;
     if (raw.bodyType === 'document' && (raw.presentationRole === 'deck' || raw.presentationRole === 'slide')) {
       node.presentationRole = raw.presentationRole;
@@ -38651,7 +39143,8 @@ ${document.getElementById('tablePresets').textContent}</style>
     }
   }
 
-  const driveTaskFields = ['checkEnabled', 'checked', 'checkProgress', 'checkSummary', 'progress', 'dueDate', 'context', 'taskSchedule'];
+  const driveTaskFields = ['checkEnabled', 'checked', 'checkProgress', 'checkSummary', 'progress', 'dueDate', 'context',
+    'taskSchedule', 'laneProgress', 'taskEffort'];
   const driveNoteFields = new Set(['parentId', 'titleHtml', 'html', 'text', 'titlePlaceholder',
     'bodyHtml', 'name', 'tags', ...driveTaskFields]);
 
@@ -38748,6 +39241,13 @@ ${document.getElementById('tablePresets').textContent}</style>
     for (const { node, keys } of changes) {
       if (keys.some(key => driveTaskFields.includes(key))) tasks.add(node);
       if (keys.includes('titlePlaceholder')) pills.add(node);
+      if (isMatrixColumn(node) && keys.some(key => key === 'titleHtml' || key === 'laneProgress')) {
+        for (const card of node.children.filter(isMatrixRow)) {
+          const source = card._source || card;
+          tasks.add(source);
+          for (const view of nodeShadows(source)) tasks.add(view);
+        }
+      }
     }
     for (const node of [...tasks]) for (let parent = node.parent; parent; parent = parent.parent) tasks.add(parent);
     for (const node of changedTitles) tasks.add(node);
@@ -40636,6 +41136,11 @@ function reparentToGrandparent(n) {
   const pIdx = grand.children.indexOf(parent);
   const fromIdx = parent.children.indexOf(n);
   if (fromIdx < 0) return;
+  if (isMatrixColumn(grand)) {
+    const rect = grand.el.getBoundingClientRect();
+    applyDropAction('move', n, { type: 'matrix', parent: grand, insertAt: pIdx + 1, point: { x: rect.left, y: rect.top } });
+    return;
+  }
   parent.children.splice(fromIdx, 1);
   const insertAt = pIdx + 1;
   grand.children.splice(insertAt, 0, n);
@@ -40774,19 +41279,20 @@ document.addEventListener('keydown', (e) => {
 
   if (!n) return;
 
-  if (ctrl && !shift && !e.altKey && !e.defaultPrevented && mode === 'select'
-      && !editorAnnotating && !pointerAnnotation && !document.querySelector('dialog[open]')
-      && !e.target.closest?.('select, [contenteditable="true"]') && hasNodeBox(n)) {
+  if (ctrl && !shift && !e.altKey && !e.defaultPrevented && canvasClipboardTarget(n, e.target)) {
     const key = e.key.toLowerCase();
     if (key === 'c' || (key === 'x' && canReparentSelectedNode(n))
-        || (key === 'v' && !isReadingNote(n) && !queryShadowOwner(n))) {
+        || (key === 'v' && canPasteNodeUnder(n))) {
+      // Let the native paste event supply the system clipboard without requesting read access.
+      const nativePaste = /^Mac/i.test(navigator.platform) ? e.metaKey : e.ctrlKey;
+      if (key === 'v' && nativePaste && !nodeClipboard?.localOnly && !e.repeat) return;
       e.preventDefault();
       if (!e.repeat) {
         hideMenu();
         closeTypeMenu();
         if (key === 'v') {
-          if (nodeClipboard) pasteClipboardNode(n);
-          else MindMap.pasteContent(n);
+          if (nodeClipboard?.localOnly) pasteClipboardNode(n);
+          else MindMap.pasteContent(n, null, null, { fallbackToNodeClipboard: true });
         } else copyNodeToClipboard(n, key === 'x');
       }
       return;
@@ -41315,12 +41821,11 @@ function pasteNodeReference(reference, parent, point) {
     return;
   }
   if (reference.kind === 'shadow') {
-    const pasted = source && applyDropAction('shadow', source, target);
+    const pasted = source && applyDropAction('shadow', source, target, { convertibleShadow: true });
     if (!pasted) {
       announceNoteAction('Choose a destination outside the copied node’s branch.');
       return;
     }
-    pasted._convertible = true;
   } else {
     const title = escapeHtml(reference.title);
     const linked = source ? makeDropLink(source) : createNode(title, parent.x, parent.y);
