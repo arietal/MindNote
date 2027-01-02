@@ -3423,10 +3423,10 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .entry-form-fields output { display: block; margin-top: 6px; font-size: 14px; overflow-wrap: anywhere; }
   .entry-form-dialog footer [role="alert"] { width: 100%; margin: 0; color: #a12c28; }
   .entry-form-dialog footer [role="alert"]:empty { display: none; }
-  .entry-variable-choices { max-height: 156px; overflow-y: auto; border: 1px solid #b8c6d4; border-radius: 5px; }
-  .entry-variable-choices [role="option"] { padding: 7px 10px; cursor: pointer; overflow-wrap: anywhere; }
-  .entry-variable-choices [role="option"]:hover, .entry-variable-choices [aria-selected="true"] { background: #e3f2fd; }
-  .entry-variable-choices small { color: #42596e; margin-inline-start: 8px; }
+  .input-suggestions { max-height: 156px; overflow-y: auto; border: 1px solid #b8c6d4; border-radius: 5px; }
+  .input-suggestions [role="option"] { padding: 7px 10px; cursor: pointer; overflow-wrap: anywhere; }
+  .input-suggestions [role="option"]:hover, .input-suggestions [aria-selected="true"] { background: #e3f2fd; }
+  .input-suggestions small { color: #42596e; margin-inline-start: 8px; }
   #entryFormSetup { width: min(620px, calc(100vw - 24px)); overflow: hidden; }
   #entryFormSetup[open], #entryFormSetup form { display: flex; flex-direction: column; }
   #entryFormSetup form { min-height: 0; }
@@ -3627,6 +3627,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   .calendar-period > header { display: grid; gap: 8px; margin-bottom: 12px; }
   .calendar-period-actions, .calendar-agenda-filter { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
   .calendar-agenda-filter label { display: inline-flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .calendar-agenda-query .input-suggestions { background: #fff; }
   .calendar-agenda-filter input[type=search] {
     width: min(290px, 78vw); min-height: 34px; padding: 5px 8px; box-sizing: border-box;
     border: 1px solid #9aafc2; border-radius: 6px; font: inherit;
@@ -21611,15 +21612,133 @@ function calendarDayForDate(archive, date) {
   return ensureCalendarMonth(archive, date)?.children.find(child => child.calendar === key);
 }
 
+function attachInputSuggestions(input, id, getMatches) {
+  const list = document.createElement('div');
+  list.id = id;
+  list.className = 'input-suggestions';
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', input.parentElement.textContent.trim() + ' suggestions');
+  input.parentElement.after(list);
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-controls', id);
+  let matches = [], active = -1;
+  const visible = show => {
+    list.hidden = !show;
+    input.setAttribute('aria-expanded', String(show));
+    if (!show) input.removeAttribute('aria-activedescendant');
+  };
+  const choose = index => {
+    const { value, caret = value.length } = matches[index];
+    input.value = value;
+    input.setSelectionRange(caret, caret);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus({ preventScroll: true });
+    visible(false);
+  };
+  const suggest = () => {
+    matches = getMatches(input.value, input.selectionStart ?? input.value.length);
+    active = -1;
+    input.removeAttribute('aria-activedescendant');
+    list.replaceChildren();
+    visible(matches.length > 0);
+    if (list.hidden) return;
+    matches.forEach(({ value, label = value, detail }, index) => {
+      const option = document.createElement('div');
+      option.id = id + '-' + index;
+      option.setAttribute('role', 'option');
+      option.textContent = label;
+      if (detail) {
+        const context = document.createElement('small');
+        context.textContent = detail;
+        option.append(context);
+      }
+      option.onclick = () => choose(index);
+      list.append(option);
+    });
+  };
+  list.onpointerdown = event => event.stopPropagation();
+  list.onmousedown = event => { if (event.target.closest('[role="option"]')) event.preventDefault(); };
+  input.addEventListener('focus', suggest);
+  input.addEventListener('input', suggest);
+  input.addEventListener('blur', () => visible(false));
+  input.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (list.hidden) suggest();
+      if (list.hidden) return;
+      event.preventDefault();
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      active = (active === -1 && step < 0 ? matches.length - 1 : active + step + matches.length) % matches.length;
+      [...list.children].forEach((option, index) => option.setAttribute('aria-selected', String(active === index)));
+      const option = list.children[active];
+      input.setAttribute('aria-activedescendant', option.id);
+      option.scrollIntoView({ block: 'nearest' });
+    } else if (!list.hidden && (event.key === 'Escape' || (event.key === 'Enter' && active >= 0))) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.key === 'Enter') choose(active);
+      else visible(false);
+    }
+  });
+  visible(false);
+}
+
+function calendarAgendaSuggestions(value, caret, rows) {
+  let start = 0, end = value.length;
+  for (const divider of value.matchAll(/\s+(?:AND|OR)\s+/gi)) {
+    if (divider.index >= caret) {
+      end = divider.index;
+      break;
+    }
+    start = divider.index + divider[0].length;
+    if (start > caret) return [];
+  }
+  start += value.slice(start, caret).match(/^\s*(?:NOT\s+)?/i)[0].length;
+  const typed = value.slice(start, caret).toLowerCase();
+  const options = [
+    ['completed', 'Completed tasks'], ['incomplete', 'Incomplete tasks'],
+    ['type:task', 'Tasks'], ['type:event', 'Events'],
+    ['context:', 'Context'], ['tag:', 'Tag'], ['name:', 'Variable name'],
+    ['title:', 'Title contains'], ['body:', 'Body contains'],
+    ['overdue', 'Overdue tasks'], ['scheduled:today', 'Scheduled today'],
+    ['scheduled:upcoming', 'Scheduled today or later and incomplete'], ['NOT ', 'Exclude a filter']
+  ];
+  const field = /^(context|tag|name):/.exec(typed)?.[1];
+  if (field) {
+    const ids = new Set(rows.map(row => row.taskId));
+    const values = new Set();
+    for (const task of nodes) {
+      if (!ids.has(task.id)) continue;
+      for (const value of field === 'tag' ? task.tags || [] : [task[field]]) {
+        if (value && !/\s(?:AND|OR)\s/i.test(value)) values.add(value);
+      }
+    }
+    for (const value of [...values].sort((a, b) => a.localeCompare(b))) options.push([field + ':' + value]);
+  }
+  const matches = options.filter(([term, label]) => term.toLowerCase().startsWith(typed) || label?.toLowerCase().startsWith(typed))
+    .filter(([term]) => term.toLowerCase() !== value.slice(start, end).toLowerCase())
+    .map(([term, detail]) => ({ value: value.slice(0, start) + term + value.slice(end),
+      label: term.trim(), detail, caret: start + term.length }));
+  const connector = typed.match(/\s+([a-z]*)$/i);
+  if (matches.length || !connector || connector.index === 0) return matches;
+  const from = caret - connector[1].length;
+  const to = caret + value.slice(caret, end).match(/^\w*/)[0].length;
+  return ['AND', 'OR'].filter(word => word.toLowerCase().startsWith(connector[1]))
+    .map(word => ({ value: value.slice(0, from) + word + ' ' + value.slice(to),
+      label: word, caret: from + word.length + 1 }));
+}
+
 function filterCalendarAgenda(rows, text) {
   const tasks = new Map(nodes.filter(node => node.taskSchedule && !node._isShadow).map(node => [node.id, node]));
   const candidates = rows.map((entry, id) => {
     const task = tasks.get(entry.taskId);
     return { id, ...(task && { taskSchedule: task.taskSchedule, checkEnabled: task.checkEnabled,
-      context: task.context, tags: task.tags, checked: isTaskChecked(task), name: task.name, _taskStatus: task._taskStatus }),
+      context: task.context, tags: task.tags?.map(tag => tag.toLowerCase()), checked: entry.checked,
+      name: task.name, _taskStatus: task._taskStatus }),
       type: task ? 'task' : 'event', titleHtml: entry.title, bodyHtml: task?.bodyHtml || entry.notes || '' };
   });
-  const matches = new Set(pureMatchQuery(candidates, text));
+  const matches = new Set(pureMatchQuery(candidates, text, { agenda: true }));
   return rows.filter((_, index) => matches.has(index));
 }
 
@@ -21682,7 +21801,9 @@ function setupCalendarViews(month, archive, body, nav, label, controls) {
     <h2></h2>
     <div class="calendar-period-actions"></div>
     <div class="calendar-agenda-filter">
-      <label>Filter agenda <input type="search" placeholder="e.g. type:task AND context:work"></label>
+      <div class="calendar-agenda-query">
+        <label>Filter agenda <input type="search" autocomplete="off" spellcheck="false" placeholder="e.g. incomplete AND context:work"></label>
+      </div>
       <label><input type="checkbox" checked> Include tasks without a calendar</label>
     </div>
   </header><div class="calendar-period-list"></div>`;
@@ -21701,6 +21822,7 @@ function setupCalendarViews(month, archive, body, nav, label, controls) {
   let date = calendarDate(month.calendar);
   let rememberSelection = false;
   let signature;
+  let agendaRows = [];
   const days = () => calendarViewDates(mode, date);
   const months = () => [...new Set(days().map(day => calendarDayKey(day).slice(0, 7)))];
   const moveDate = delta => mode === 'month' ?
@@ -21725,9 +21847,12 @@ function setupCalendarViews(month, archive, body, nav, label, controls) {
       const rows = MindMap.calendarRowsFor(archive, calendarDayKey(day), { agenda: mode === 'agenda', includeUnlinked: mode === 'agenda' && include.checked });
       return { date: day, rows };
     });
-    if (mode === 'agenda' && query.value.trim()) {
-      const matches = new Set(filterCalendarAgenda(entries.flatMap(group => group.rows), query.value));
-      for (const group of entries) group.rows = group.rows.filter(row => matches.has(row));
+    if (mode === 'agenda') {
+      agendaRows = entries.flatMap(group => group.rows);
+      if (query.value.trim()) {
+        const matches = new Set(filterCalendarAgenda(agendaRows, query.value));
+        for (const group of entries) group.rows = group.rows.filter(row => matches.has(row));
+      }
     }
     const displayed = mode === 'agenda' ? entries.filter(group => group.rows.length) : entries;
     const current = JSON.stringify([mode, displayed]);
@@ -21797,6 +21922,8 @@ function setupCalendarViews(month, archive, body, nav, label, controls) {
     if (target && dateInput.checkValidity()) go(target);
   };
   query.oninput = include.onchange = refresh;
+  attachInputSuggestions(query, 'calendar-agenda-suggestions-' + month.id,
+    (value, caret) => calendarAgendaSuggestions(value, caret, agendaRows));
   controls.prepend(prev, today, next, archiveButton);
   const selectDay = key => {
     if (mode !== 'month') return;
@@ -25450,27 +25577,27 @@ function pureLayoutHierarchical(root, opts = {}) {
   placeX(root);
   return positions;
 }
-function pureMatchQuery(nodeList, query) {
+function pureMatchQuery(nodeList, query, options = {}) {
   const raw = (query || '').trim();
   if (!raw) return [];
   // Handle combinators
   if (/\sOR\s/i.test(raw)) {
     const parts = raw.split(/\sOR\s/i);
     const ids = new Set();
-    parts.forEach(p => pureMatchQuery(nodeList, p.trim()).forEach(id => ids.add(id)));
+    parts.forEach(p => pureMatchQuery(nodeList, p.trim(), options).forEach(id => ids.add(id)));
     return [...ids];
   }
   if (/\sAND\s/i.test(raw)) {
     const parts = raw.split(/\sAND\s/i);
-    let result = pureMatchQuery(nodeList, parts[0].trim());
+    let result = pureMatchQuery(nodeList, parts[0].trim(), options);
     for (let i = 1; i < parts.length; i++) {
-      const next = new Set(pureMatchQuery(nodeList, parts[i].trim()));
+      const next = new Set(pureMatchQuery(nodeList, parts[i].trim(), options));
       result = result.filter(id => next.has(id));
     }
     return result;
   }
   if (/^NOT\s/i.test(raw)) {
-    const inner = pureMatchQuery(nodeList, raw.slice(4).trim());
+    const inner = pureMatchQuery(nodeList, raw.slice(4).trim(), options);
     const exclude = new Set(inner);
     return nodeList.filter(n => !exclude.has(n.id)).map(n => n.id);
   }
@@ -25479,6 +25606,7 @@ function pureMatchQuery(nodeList, query) {
   const today = scheduleFilter === 'today' || scheduleFilter === 'upcoming' ? calendarDayKey(calendarToday()) : null;
   return nodeList.filter(x => {
     if (x._isShadow) return false;
+    if (options.agenda && (q === 'completed' || q === 'incomplete')) return x.type === 'task' && x.checked === (q === 'completed');
     const title = (x.titleHtml || x.text || '').toLowerCase();
     const body = (x.bodyHtml || '').toLowerCase();
     if (q.startsWith('tag:')) return (x.tags || []).includes(q.slice(4));
@@ -28184,7 +28312,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 23;
-  const MINDNOTE_VERSION = '1.0.212';
+  const MINDNOTE_VERSION = '1.0.213';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -29617,72 +29745,14 @@ function guardedObserver(name, callback, maxCalls = 50) {
   }
 
   function entryFormChoices(input, id, options) {
-    const list = document.createElement('div');
-    list.id = id;
-    list.className = 'entry-variable-choices';
-    list.setAttribute('role', 'listbox');
-    list.setAttribute('aria-label', input.parentElement.textContent.trim() + ' suggestions');
-    input.parentElement.after(list);
-    input.setAttribute('role', 'combobox');
-    input.setAttribute('aria-autocomplete', 'list');
-    input.setAttribute('aria-controls', id);
-    let matches = [], active = -1;
-    const visible = show => {
-      list.hidden = !show;
-      input.setAttribute('aria-expanded', String(show));
-      if (!show) input.removeAttribute('aria-activedescendant');
-    };
-    const choose = index => {
-      input.value = matches[index][0];
-      input.dispatchEvent(new Event('input', { bubbles: true }));
-      visible(false);
-    };
-    const suggest = () => {
-      const query = input.value.trim().replace(/^\$/, '').toLowerCase();
-      matches = options.filter(([reference, title]) =>
+    attachInputSuggestions(input, id, value => {
+      const query = value.trim().replace(/^\$/, '').toLowerCase();
+      const matches = options.filter(([reference, title]) =>
         reference.slice(1).toLowerCase().includes(query) || title.toLowerCase().includes(query));
-      active = -1;
-      input.removeAttribute('aria-activedescendant');
-      list.replaceChildren();
-      visible(matches.length > 0 && !(matches.length === 1 && matches[0][0] === input.value.trim()));
-      if (list.hidden) return;
-      matches.forEach(([reference, title], index) => {
-        const option = document.createElement('div');
-        option.id = id + '-' + index;
-        option.setAttribute('role', 'option');
-        option.textContent = reference;
-        if (title && title.toLowerCase() !== reference.slice(1).toLowerCase()) {
-          const context = document.createElement('small');
-          context.textContent = title;
-          option.append(context);
-        }
-        option.onclick = () => choose(index);
-        list.append(option);
-      });
-    };
-    list.onmousedown = event => { if (event.target.closest('[role="option"]')) event.preventDefault(); };
-    input.addEventListener('focus', suggest);
-    input.addEventListener('input', suggest);
-    input.addEventListener('blur', () => visible(false));
-    input.addEventListener('keydown', event => {
-      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-        if (list.hidden) suggest();
-        if (list.hidden) return;
-        event.preventDefault();
-        const step = event.key === 'ArrowDown' ? 1 : -1;
-        active = (active === -1 && step < 0 ? matches.length - 1 : active + step + matches.length) % matches.length;
-        [...list.children].forEach((option, index) => option.setAttribute('aria-selected', String(active === index)));
-        const option = list.children[active];
-        input.setAttribute('aria-activedescendant', option.id);
-        option.scrollIntoView({ block: 'nearest' });
-      } else if (!list.hidden && (event.key === 'Escape' || (event.key === 'Enter' && active >= 0))) {
-        event.preventDefault();
-        event.stopPropagation();
-        if (event.key === 'Enter') choose(active);
-        else visible(false);
-      }
+      if (matches.length === 1 && matches[0][0] === value.trim()) return [];
+      return matches.map(([reference, title]) => ({ value: reference,
+        detail: title.toLowerCase() === reference.slice(1).toLowerCase() ? '' : title }));
     });
-    visible(false);
   }
 
   function entryFormSelect(container, label, options, value) {
