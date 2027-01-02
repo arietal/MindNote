@@ -3077,7 +3077,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
 </script>
 <style id="mindnoteStyles">
   html, body { margin: 0; height: 100%; background: #f5f5f5; overflow: hidden; font-family: sans-serif; color: #222; }
-  #canvas { position: absolute; top: 40px; left: 0; right: 0; bottom: var(--drive-notice-inset, 0px); overflow: auto; background-attachment: local; z-index: 1; }
+  #canvas { position: absolute; top: 40px; left: 0; right: 0; bottom: 0; overflow: auto; background-attachment: local; z-index: 1; }
   :root { --map-taskbar-height: calc(48px + env(safe-area-inset-bottom, 0px)); }
   #mapTaskbar {
     position: fixed; inset: auto 0 0; z-index: 105; box-sizing: border-box;
@@ -3087,7 +3087,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     border-top: 1px solid #b8c6d4; background: #edf3f9;
   }
   #mapTaskbar[hidden], body:has(#maxOverlay.open) #mapTaskbar, [data-map-minimized] { display: none !important; }
-  #mapTaskbar:not([hidden]) ~ #canvas { bottom: max(var(--map-taskbar-height), var(--drive-notice-inset, 0px)); }
+  #mapTaskbar:not([hidden]) ~ #canvas { bottom: var(--map-taskbar-height); }
   #mapTaskbar > button {
     display: inline-flex; align-items: center; flex: 0 0 auto;
     max-width: min(22ch, 48vw); height: 34px; padding: 0 10px;
@@ -4344,25 +4344,16 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     max-width: calc(100vw - 48px); padding: 8px 12px; color: #fff; background: #333;
     border-radius: 6px; z-index: 1100; pointer-events: none; font-size: 13px; }
   #noteActionStatus:empty { display: none; }
-  #driveCacheNotice { position: fixed; top: var(--drive-notice-top, 48px); inset-inline-start: 10px; z-index: 425; pointer-events: none;
-    max-width: calc(100vw - 20px); min-height: 38px; box-sizing: border-box; display: flex;
-    align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid #cedce7;
-    border-radius: 6px; background: #f2f7fb; color: #26465d; font-size: 13px; }
-  #driveCacheNotice[hidden], #driveCacheAction[hidden] { display: none; }
-  #driveCacheNotice[data-live] { inset-inline-start: auto; inset-inline-end: 10px; }
-  #driveCacheNotice[data-live]::before { content: ''; flex: 0 0 7px; height: 7px; border-radius: 50%; background: #23864e; }
-  body:has(#mapTaskbar:not([hidden])) #driveCacheNotice[data-web] { --drive-notice-clearance: var(--map-taskbar-height); }
-  #driveCacheNotice[data-docked] { top: auto; inset-inline: auto;
-    right: max(var(--drive-notice-right), calc(10px + env(safe-area-inset-right, 0px)));
-    bottom: max(var(--drive-notice-bottom), calc(8px + var(--drive-notice-clearance, env(safe-area-inset-bottom, 0px))));
-    max-width: var(--drive-notice-width); }
-  #driveCacheStatus { min-width: 0; overflow-wrap: anywhere; }
-  #driveCacheAction { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
-    min-width: 32px; min-height: 28px; padding: 2px 6px; border: 0; border-inline-start: 1px solid #cedce7;
-    background: transparent; color: #174674; font: inherit; cursor: pointer; pointer-events: auto; }
-  #driveCacheAction:hover { background: #e1edf6; }
-  #driveCacheAction svg, #driveCacheAction[data-refresh] span { display: none; }
-  #driveCacheAction[data-refresh] svg { display: block; }
+  #tbDriveStatus { width: 28px; cursor: pointer; user-select: none; -webkit-touch-callout: none; }
+  #tbDriveStatus svg { display: none; }
+  #tbDriveStatus[data-state="live"] .drive-live { display: block; fill: #23864e; stroke: none; }
+  #tbDriveStatus[data-state="paused"] .drive-pause { display: block; fill: #b45500; stroke: none; }
+  #tbDriveStatus[data-state="stopped"] .drive-stop { display: block; fill: #c32d36; stroke: none; }
+  #tbDriveStatus[data-state="checking"] .drive-check { display: block; stroke: #637483; }
+  #driveStatusText { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #driveStatusTip { z-index: 1020; max-width: min(350px, calc(100vw - 8px)); box-sizing: border-box;
+    white-space: normal; overflow-wrap: anywhere; }
+  #driveStatusTip::after { display: none; }
   .main-bar button:hover { background: #eee; }
   .main-bar button.active { background: #4CAF50; }
   .main-bar button.active svg { stroke: #fff; }
@@ -4757,6 +4748,12 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
 <body>
 <div id="mainBar" class="main-bar">
   <button id="tbBack" title="Back"><svg viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></button>
+  <button id="tbDriveStatus" type="button" aria-label="Google Drive status" aria-describedby="driveStatusText" hidden>
+    <svg class="drive-live" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5.5"/></svg>
+    <svg class="drive-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+    <svg class="drive-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+    <svg class="drive-check" viewBox="0 0 24 24" aria-hidden="true" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v5h-5M20 10a8 8 0 1 0 0 5"/></svg>
+  </button>
   <span id="tbDocName" class="doc-name">Demo</span>
   <div style="flex:1"></div>
   <button id="tbBodyEdit" title="Edit body" aria-label="Edit body" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM13 7l4 4"/></svg></button>
@@ -4772,13 +4769,8 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
   <button id="tbCanvasBg" title="Canvas background"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg></button>
 </div>
 <div id="noteActionStatus" role="status"></div>
-<div id="driveCacheNotice" hidden>
-  <span id="driveCacheStatus" role="status"></span>
-  <button id="driveCacheAction" type="button" hidden>
-    <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5v5h-5M20 10a8 8 0 1 0 0 5"/></svg>
-    <span></span>
-  </button>
-</div>
+<span id="driveStatusText" role="status"></span>
+<div id="driveStatusTip" class="tooltip" role="tooltip" hidden></div>
 <div id="annBar" class="ann-bar">
   <button id="annText" title="Text"><svg viewBox="0 0 24 24" width="18" height="18"><text x="6" y="18" font-size="16" font-weight="600" fill="currentColor" stroke="none">T</text></svg></button>
   <button id="annPen" class="active" title="Annotate"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9M16.5 3.5a2.12 2.12 0 013 3L7 19l-4 1 1-4z"/></svg></button>
@@ -11989,6 +11981,7 @@ function updateAdaptiveToolbar() {
     annBar.style.display = 'flex';
   }
   updateAnnotationSwitchers();
+  MindMap.refreshDriveIndicator?.();
   // Store context for debugging
   document.body.dataset.toolbarContext = ctx;
 }
@@ -17415,32 +17408,6 @@ let maxOverlay = null;
 let fullScreenMotion = null;
 const maxToolbars = ['mainBar', 'editBar', 'annBar', 'penBar', 'penStyleBar'].map(id => document.getElementById(id));
 const maxHeaderResize = new ResizeObserver(fitMaximized);
-let driveNoticeInset = 0;
-
-function positionDriveCacheNotice(headerBottom) {
-  const notice = document.getElementById('driveCacheNotice');
-  if (!notice) return;
-  const docked = !notice.hidden && (notice.hasAttribute('data-web') || maxToolbars.slice(1).some(bar => bar.offsetHeight > 0));
-  notice.toggleAttribute('data-docked', docked);
-  let inset = 0;
-  if (docked) {
-    const { width = innerWidth, height = innerHeight, offsetLeft = 0, offsetTop = 0 } = window.visualViewport || {};
-    const bottom = Math.min(offsetTop + height, mapTaskbar.offsetHeight ? mapTaskbar.getBoundingClientRect().top : innerHeight);
-    notice.style.setProperty('--drive-notice-right', Math.max(0, innerWidth - offsetLeft - width) + 10 + 'px');
-    notice.style.setProperty('--drive-notice-bottom', Math.max(0, innerHeight - bottom) + 8 + 'px');
-    notice.style.setProperty('--drive-notice-width', Math.max(0, width - 20) + 'px');
-    inset = Math.ceil(innerHeight - notice.getBoundingClientRect().top) + 8;
-  } else if (!notice.hidden) {
-    const bottom = headerBottom ?? Math.max(...maxToolbars.map(bar => bar.getBoundingClientRect().bottom),
-      document.getElementById('breadcrumbBar')?.getBoundingClientRect().bottom ?? 0);
-    notice.style.setProperty('--drive-notice-top', Math.ceil(bottom) + 8 + 'px');
-  }
-  if (inset === driveNoticeInset) return;
-  driveNoticeInset = inset;
-  document.body.style.setProperty('--drive-notice-inset', inset + 'px');
-  if (!editorMaximized) scheduleEditingFit();
-  else if (headerBottom === undefined) fitMaximized();
-}
 
 function maximizeTarget() {
   const target = editingNode?.el.classList.contains('editing') || editorAnnotating ? editingNode : selected;
@@ -17516,9 +17483,7 @@ function fitMaximized() {
     breadcrumb.style.top = top + 'px';
     top = breadcrumb.getBoundingClientRect().bottom;
   }
-  positionDriveCacheNotice(top);
-  const height = driveNoticeInset ? Math.max(0, innerHeight - driveNoticeInset - top)
-    : Math.max(120, (vv?.height ?? innerHeight) - top);
+  const height = Math.max(120, (vv?.height ?? innerHeight) - top);
   maxOverlay.style.top = top + 'px';
   maxOverlay.style.left = '0';
   maxOverlay.style.right = '0';
@@ -28353,7 +28318,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 23;
-  const MINDNOTE_VERSION = '1.0.216';
+  const MINDNOTE_VERSION = '1.0.217';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -37731,7 +37696,7 @@ ${document.getElementById('tablePresets').textContent}</style>
       drawClouds();
     }
     rememberJmmLayout();
-    renderDriveCacheNotice();
+    renderDriveIndicator();
   }
   function openJmmFile(source, filename) {
     const file = typeof source === 'string' ? JSON.parse(source) : source;
@@ -38118,14 +38083,10 @@ ${document.getElementById('tablePresets').textContent}</style>
   const driveConnect = document.getElementById('mapLibraryDriveConnect');
   const driveSyncButton = document.getElementById('mapLibraryDriveSync');
   const driveDeviceName = document.getElementById('mapLibraryDeviceName');
-  const driveCacheNotice = document.getElementById('driveCacheNotice');
-  const driveCacheStatus = document.getElementById('driveCacheStatus');
-  const driveCacheAction = document.getElementById('driveCacheAction');
-  const repositionDriveNotice = () => positionDriveCacheNotice();
-  const driveNoticeResize = new ResizeObserver(() => requestAnimationFrame(repositionDriveNotice));
-  for (const element of [...maxToolbars, mapTaskbar, driveCacheNotice]) driveNoticeResize.observe(element, { box: 'border-box' });
-  window.visualViewport?.addEventListener('resize', repositionDriveNotice);
-  window.visualViewport?.addEventListener('scroll', repositionDriveNotice);
+  const driveIndicator = document.getElementById('tbDriveStatus');
+  const driveStatusText = document.getElementById('driveStatusText');
+  const driveStatusTip = document.getElementById('driveStatusTip');
+  let driveIndicatorAction = '';
   let libraryStore = 'local';
   let driveAccount = null;
   let webDriveSession = null;
@@ -38190,58 +38151,69 @@ ${document.getElementById('tablePresets').textContent}</style>
       }
       driveMapView.pending = entry.revision !== entry.drive.revision;
     } else driveMapView = null;
-    renderDriveCacheNotice();
+    renderDriveIndicator();
   }
-  function renderDriveCacheNotice() {
+  function renderDriveIndicator() {
     const view = driveMapView;
     if (!view || view.id !== activeJmmId) {
-      driveCacheNotice.hidden = true;
-      positionDriveCacheNotice();
+      driveIndicator.hidden = true;
+      driveStatusTip.hidden = true;
+      driveStatusText.textContent = '';
+      driveIndicatorAction = '';
+      driveIndicator.setAttribute('aria-label', 'Google Drive status');
       return;
     }
+    let state = 'checking';
     let message = 'Checking Google Drive…';
     let action = '';
-    let live = false;
-    if (!navigator.onLine) message = 'Offline';
-    else if (driveConnecting) message = 'Connecting to Google Drive…';
+    if (!navigator.onLine) {
+      state = 'stopped';
+      message = 'Offline. Reconnect when internet access returns.';
+      action = 'Reconnect Drive';
+    } else if (driveConnecting) message = 'Connecting to Google Drive…';
     else if (!driveReady() || driveAccount.user.permissionId !== view.account) {
+      state = 'stopped';
       message = driveReady() ? 'Connect the map’s Google account' : 'Reconnect to check Google Drive';
       action = 'Reconnect Drive';
     } else if (view.issue === 'conflict') {
+      state = 'stopped';
       message = 'Drive has competing versions';
       action = 'Open My maps';
     } else if (!driveSyncScheduled && view.issue === 'retry') {
+      state = 'stopped';
       message = 'Drive unavailable';
-      action = 'Retry';
+      action = 'Retry Drive sync';
     } else if (editingNode || document.getElementById('calendarEventForm')) {
+      state = 'paused';
       message = 'Drive sync paused while editing';
     } else if (view.checkedAt && Date.now() - view.checkedAt <= 30000 && !view.pending && !view.issue) {
-      live = true;
+      state = 'live';
     } else if (!driveSyncScheduled && driveViewBusy()) {
+      state = 'paused';
       message = 'Waiting to apply the Drive check';
     }
-    driveCacheNotice.hidden = false;
-    driveCacheNotice.toggleAttribute('data-web', !driveNative);
-    driveCacheNotice.toggleAttribute('data-live', live);
-    const status = live ? 'Drive live' :
+    driveIndicator.hidden = false;
+    driveIndicator.dataset.state = state;
+    const status = state === 'live' ? 'Drive live' :
       (view.pending ? 'Changes saved on this device' : 'Cached copy') + ' · ' + message;
-    if (driveCacheStatus.textContent !== status) driveCacheStatus.textContent = status;
-    driveCacheAction.hidden = !action;
-    if (driveCacheAction.getAttribute('aria-label') !== action) {
-      driveCacheAction.setAttribute('aria-label', action);
-      driveCacheAction.title = action;
-      driveCacheAction.toggleAttribute('data-refresh', action === 'Reconnect Drive' || action === 'Retry');
-      driveCacheAction.querySelector('span').textContent = action;
-      if (!driveNative && action === 'Reconnect Drive') loadGoogleSignIn().catch(() => {});
+    if (driveStatusText.textContent !== status) {
+      driveStatusText.textContent = status;
+      driveStatusTip.textContent = status;
+      if (!driveStatusTip.hidden) positionPopup(driveStatusTip, driveIndicator);
+      if (!driveNative && navigator.onLine && action === 'Reconnect Drive') loadGoogleSignIn().catch(() => {});
     }
-    positionDriveCacheNotice();
+    if (driveIndicatorAction !== action) {
+      driveIndicatorAction = action;
+      driveIndicator.setAttribute('aria-label', action || 'Google Drive status');
+    }
   }
+  MindMap.refreshDriveIndicator = renderDriveIndicator;
   function finishDriveCheck(id, issue, pending = false) {
     if (driveMapView?.id !== id) return;
     driveMapView.checkedAt = issue ? 0 : Date.now();
     driveMapView.issue = issue;
     if (!issue) driveMapView.pending = pending;
-    renderDriveCacheNotice();
+    renderDriveIndicator();
   }
   function refreshDriveControls() {
     driveTabs.hidden = !driveNative && !hostedDriveAvailable;
@@ -39884,7 +39856,7 @@ ${document.getElementById('tablePresets').textContent}</style>
   async function connectLibraryDrive(interactive, expectedAccount) {
     if (driveConnecting) return;
     driveConnecting = true;
-    renderDriveCacheNotice();
+    renderDriveIndicator();
     try {
       const authorization = await authorizeDrive(interactive, expectedAccount);
       if (!authorization) {
@@ -39918,7 +39890,7 @@ ${document.getElementById('tablePresets').textContent}</style>
       });
     } finally {
       driveConnecting = false;
-      renderDriveCacheNotice();
+      renderDriveIndicator();
       scheduleDrivePresence();
     }
   }
@@ -39944,22 +39916,22 @@ ${document.getElementById('tablePresets').textContent}</style>
     driveStatus = 'Reconnect Google Drive to continue syncing.';
     nextDriveResume = Date.now() + 5000;
     refreshDriveControls();
-    renderDriveCacheNotice();
+    renderDriveIndicator();
   }
   function scheduleDriveSync() {
     if (!driveReady()) {
       if (!driveNative && webDriveSession && !driveConnecting) handleDriveSessionError({ status: 401 });
       resumeNativeDrive();
-      renderDriveCacheNotice();
+      renderDriveIndicator();
       return;
     }
     if (driveSyncScheduled || driveConnecting || document.hidden || !navigator.onLine || editingNode
         || document.getElementById('calendarEventForm')) {
-      renderDriveCacheNotice();
+      renderDriveIndicator();
       return;
     }
     driveSyncScheduled = true;
-    renderDriveCacheNotice();
+    renderDriveIndicator();
     queueLibraryOperation(async () => {
       try {
         const previousStatus = driveStatus;
@@ -39970,7 +39942,7 @@ ${document.getElementById('tablePresets').textContent}</style>
         if (libraryDialog.open && libraryStore === 'drive') renderLibraryMaps();
       } finally {
         driveSyncScheduled = false;
-        renderDriveCacheNotice();
+        renderDriveIndicator();
       }
     });
   }
@@ -40280,7 +40252,7 @@ ${document.getElementById('tablePresets').textContent}</style>
     scheduleDrivePresence();
   });
   window.addEventListener('offline', () => {
-    renderDriveCacheNotice();
+    renderDriveIndicator();
     showDrivePresence(null);
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleDriveSync(); });
@@ -40368,7 +40340,7 @@ ${document.getElementById('tablePresets').textContent}</style>
     replayMapJournal(journal);
     MindMap.markRecoveryChanged();
     if (entry) updateDriveMapView(entry);
-    else renderDriveCacheNotice();
+    else renderDriveIndicator();
   }
   window.MindMap.openExternalReference = reference => queueLibraryOperation(async () => {
     const id = mapDocumentId(reference.documentId);
@@ -40780,18 +40752,78 @@ ${document.getElementById('tablePresets').textContent}</style>
       ? 'The open map is still showing a cached copy.' : 'Google Drive is up to date.';
     await refreshLibrary();
   });
-  driveCacheAction.onclick = () => {
+  function showDriveStatusTip() {
+    if (driveIndicator.hidden) return;
+    driveStatusTip.hidden = false;
+    positionPopup(driveStatusTip, driveIndicator);
+  }
+  function hideDriveStatusTip() {
+    driveStatusTip.hidden = true;
+  }
+  registerPopup(driveStatusTip, driveIndicator, hideDriveStatusTip);
+  let driveStatusPress;
+  driveIndicator.addEventListener('pointerenter', event => {
+    if (event.pointerType !== 'touch') showDriveStatusTip();
+  });
+  driveIndicator.addEventListener('pointerleave', event => {
+    if (event.pointerType !== 'touch') hideDriveStatusTip();
+  });
+  driveIndicator.addEventListener('focus', showDriveStatusTip);
+  driveIndicator.addEventListener('blur', hideDriveStatusTip);
+  driveIndicator.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || driveStatusTip.hidden) return;
+    event.preventDefault();
+    event.stopPropagation();
+    hideDriveStatusTip();
+  });
+  function cancelDriveStatusHold() {
+    clearTimeout(driveStatusPress?.timer);
+  }
+  driveIndicator.addEventListener('pointerdown', event => {
+    cancelDriveStatusHold();
+    driveStatusPress = null;
+    if (event.pointerType !== 'touch' || !event.isPrimary || event.button !== 0) return;
+    hideDriveStatusTip();
+    const press = { id: event.pointerId, x: event.clientX, y: event.clientY, shown: false };
+    press.timer = setTimeout(() => {
+      press.shown = true;
+      showDriveStatusTip();
+    }, 450);
+    driveStatusPress = press;
+  });
+  driveIndicator.addEventListener('pointermove', event => {
+    if (event.pointerId !== driveStatusPress?.id) return;
+    if (Math.max(Math.abs(event.clientX - driveStatusPress.x), Math.abs(event.clientY - driveStatusPress.y)) <= 8) return;
+    cancelDriveStatusHold();
+    hideDriveStatusTip();
+  });
+  for (const type of ['pointerup', 'pointercancel']) {
+    driveIndicator.addEventListener(type, event => {
+      if (event.pointerId === driveStatusPress?.id) cancelDriveStatusHold();
+    });
+  }
+  driveIndicator.addEventListener('contextmenu', event => {
+    if (event.pointerType === 'touch' || driveStatusPress) event.preventDefault();
+  });
+  driveIndicator.parentElement.addEventListener('scroll', hideDriveStatusTip, { passive: true });
+  wireToolbarButton(driveIndicator, () => {
     const view = driveMapView;
     if (!view || view.id !== activeJmmId) return;
-    if (!driveReady() || driveAccount.user.permissionId !== view.account) {
+    renderDriveIndicator();
+    if (!driveIndicatorAction || !navigator.onLine) {
+      showDriveStatusTip();
+      return;
+    }
+    hideDriveStatusTip();
+    if (driveIndicatorAction === 'Reconnect Drive') {
       connectLibraryDrive(true, view.account).catch(error => announceNoteAction(error.message));
-    } else if (view.issue === 'conflict') {
+    } else if (driveIndicatorAction === 'Open My maps') {
       libraryStore = 'drive';
       openMapLibrary();
     } else {
       scheduleDriveSync();
     }
-  };
+  }, event => !driveStatusPress?.shown || (event.type === 'click' && event.detail === 0));
   driveDeviceName.onclick = () => showLibraryForm('device');
   refreshDriveControls();
   libraryKeep.onclick = () => runLibraryTask(async () => {
@@ -41808,7 +41840,6 @@ function renderBreadcrumbs() {
   if (worldStack.length <= 1) {
     bar.style.display = 'none';
     if (canvas && !editorMaximized) canvas.style.top = '40px';
-    positionDriveCacheNotice();
     return;
   }
   if (canvas && !editorMaximized) canvas.style.top = '68px';
@@ -41836,7 +41867,6 @@ function renderBreadcrumbs() {
     crumb.onclick = () => jumpToWorld(i);
     bar.appendChild(crumb);
   });
-  positionDriveCacheNotice();
 }
 
 function jumpToWorld(index) {
