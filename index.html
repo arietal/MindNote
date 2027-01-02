@@ -6910,6 +6910,7 @@ const PILL_COLOR_FIELDS = [
   { key: 'background', label: 'Pill background color', css: '--pill-background-color' },
   { key: 'text', label: 'Pill text color', css: '--pill-text-color' }
 ];
+const PILL_STYLE_PARENT = '$_parent';
 
 function sanitizePillColors(raw) {
   const colors = {};
@@ -6927,23 +6928,53 @@ function pillThemeColor(node, key) {
   return ['unframed', 'underline'].includes(pillShapeFor(node)) ? 'transparent' : '#ffffff';
 }
 
-function pillColorFor(node, key, own = (node._source || node).pillColors?.[key]) {
-  node = node._source || node;
+function matchingPillStyleNode(node, source = node.pillStyleSource) {
+  if (source === PILL_STYLE_PARENT) return node.parent;
+  if (Number.isSafeInteger(source)) {
+    const target = nodes.find(candidate => candidate.id === source);
+    if (target && target !== node) return target;
+  }
+  if (node._isShadow) return isMatrixRow(node) && !queryShadowOwner(node) ? node.parent : null;
+  const card = shadowsBySource.has(node) && kanbanTrackingCard(node);
+  return card?._isShadow ? card.parent : null;
+}
+
+function createsPillStyleCycle(node, source) {
+  const visited = new Set([node]);
+  for (let current = source; current; current = matchingPillStyleNode(current) || current._source || current.parent) {
+    if (visited.has(current)) return true;
+    visited.add(current);
+  }
+  return false;
+}
+
+function pillColorFor(node, key, own = (node._source || node).pillColors?.[key], source = node.pillStyleSource) {
   let themeSource;
-  for (let current = node; current; current = current.parent) {
-    const setting = current === node ? own : current.pillColors?.[key];
-    if (setting === 'auto') themeSource = current.parent || themeSource;
-    else if (setting) return setting;
+  const visited = new Set();
+  for (let current = node; current;) {
+    if (visited.has(current)) return;
+    visited.add(current);
+    const setting = current === node ? own : (current._source || current).pillColors?.[key];
+    if (setting && setting !== 'auto') return setting;
+    const match = matchingPillStyleNode(current, current === node ? source : current.pillStyleSource);
+    const next = match || current._source || current.parent;
+    if (match || (setting === 'auto' && next !== current._source)) themeSource = next || themeSource;
+    current = next;
   }
   return themeSource ? pillThemeColor(themeSource, key) : undefined;
 }
 
 function updatePillColors(node, titlebar = node.el.querySelector(':scope > .titlebar')) {
-  if (!titlebar) return;
+  if (!titlebar) return false;
+  let changed = false;
   for (const { key, css } of PILL_COLOR_FIELDS) {
     const color = pillColorFor(node, key) || '';
-    if (titlebar.style.getPropertyValue(css) !== color) titlebar.style.setProperty(css, color);
+    if (titlebar.style.getPropertyValue(css) !== color) {
+      titlebar.style.setProperty(css, color);
+      changed = true;
+    }
   }
+  return changed;
 }
 
 function inheritedBranchSetting(node, key, fallback) {
@@ -10384,7 +10415,7 @@ function showSelectedNodeStyle(owners) {
       <fieldset><legend>Pill colors</legend>
         ${PILL_COLOR_FIELDS.map(({ key, label }) => `<div class="pill-color-row">
           <label for="group-${key}">${label}</label><select id="group-${key}" name="${key}">
-            <option value="">Keep current</option><option value="auto">Match parent</option><option value="custom">Custom</option>
+            <option value="">Keep current</option><option value="auto">Match style source</option><option value="custom">Custom</option>
           </select>
           <button type="button" class="property-button color-trigger" name="${key}-pick" aria-label="Choose ${label.toLowerCase()}">
             <span class="color-chip"></span>
@@ -10821,7 +10852,7 @@ function showNodeSettings(n, { schedule = false } = {}) {
       <div role="tablist" aria-label="Property categories"></div>
       <div class="properties-panels">
         <section role="tabpanel" id="nsAppearance">
-          ${n._source ? '<small>Appearance is shared with the source note.</small>' : ''}
+          ${n._source ? '<small>Custom appearance settings are shared with the source note.</small>' : ''}
           <label>Pill shape
             <select name="shape">
               <option value="rectangle">Rounded</option><option value="sharp">Rectangle</option>
@@ -10834,11 +10865,18 @@ function showNodeSettings(n, { schedule = false } = {}) {
           <label class="property-check"><input name="frameShadow" type="checkbox"> Frame shadow</label>
           <fieldset>
             <legend>Pill colors</legend>
+            <label>Style source
+              <select name="pillStyleSource">
+                <option value="">Automatic</option>
+                <option value="${PILL_STYLE_PARENT}">Parent (${PILL_STYLE_PARENT})</option>
+              </select>
+            </label>
+            <small>Automatic follows the Kanban category when a task has a tracking card. Other notes use their parent. Set a color to Custom to override its source.</small>
             ${PILL_COLOR_FIELDS.map(({ key, label }) => `
               <div class="pill-color-row">
                 <label for="pill-${key}-mode">${label}</label>
                 <select id="pill-${key}-mode" name="pill-${key}-mode">
-                  <option value="auto" title="Match parent">Auto</option><option value="custom">Custom</option>
+                  <option value="auto">Match style source</option><option value="custom">Custom</option>
                 </select>
                 <button type="button" name="pill-${key}-picker" class="property-button color-trigger"
                   aria-label="Choose ${label.toLowerCase()}"><span class="color-chip"></span></button>
@@ -10990,13 +11028,32 @@ function showNodeSettings(n, { schedule = false } = {}) {
   fields.showTitle.closest('label').hidden = appearance === nodes[0] || appearance.type === 'board';
   fields.bodyFrameInvisible.checked = !!appearance.bodyFrameInvisible;
   fields.frameShadow.checked = !!appearance.frameShadow;
+  const stylePicker = fields.pillStyleSource;
+  const styleOptions = nodes.filter(candidate => candidate !== n && !entryDraftNode(candidate) && !queryShadowOwner(candidate))
+    .map(candidate => {
+      const title = noteText(candidate.titleHtml || candidate.text || '').trim() || 'Untitled note';
+      const label = candidate.name ? title + ' ($' + candidate.name + ')' : title;
+      return { id: candidate.id, label };
+    }).sort((a, b) => a.label.localeCompare(b.label));
+  const labelCounts = new Map();
+  for (const { label } of styleOptions) labelCounts.set(label, (labelCounts.get(label) || 0) + 1);
+  for (const { id, label } of styleOptions) {
+    stylePicker.add(new Option(labelCounts.get(label) > 1 ? label + ' (#' + id + ')' : label, id));
+  }
+  if (Number.isSafeInteger(n.pillStyleSource) && !styleOptions.some(({ id }) => id === n.pillStyleSource)) {
+    stylePicker.add(new Option('Unavailable note (#' + n.pillStyleSource + ')', n.pillStyleSource));
+  }
+  stylePicker.value = n.pillStyleSource ?? '';
+  const selectedStyleSource = () => stylePicker.value === PILL_STYLE_PARENT ? PILL_STYLE_PARENT :
+    stylePicker.value === '' ? null : Number(stylePicker.value);
+  const colorPreviews = [];
   const pillColors = { ...appearance.pillColors };
   for (const { key } of PILL_COLOR_FIELDS) {
     const mode = fields['pill-' + key + '-mode'];
     const picker = fields['pill-' + key + '-picker'];
     const chip = picker.querySelector('.color-chip');
     let custom = pillColors[key] === 'auto' ? undefined : pillColors[key];
-    const effective = () => pillColorFor(appearance, key, pillColors[key]) || pillThemeColor(appearance, key);
+    const effective = () => pillColorFor(n, key, pillColors[key], selectedStyleSource()) || pillThemeColor(appearance, key);
     const render = () => {
       mode.value = pillColors[key] && pillColors[key] !== 'auto' ? 'custom' : 'auto';
       chip.style.backgroundColor = effective();
@@ -11010,8 +11067,13 @@ function showNodeSettings(n, { schedule = false } = {}) {
       pillColors[key] = custom = color;
       render();
     });
+    colorPreviews.push(render);
     render();
   }
+  stylePicker.onchange = () => {
+    stylePicker.setCustomValidity('');
+    colorPreviews.forEach(render => render());
+  };
   fields.cloud.checked = !!appearance.cloud;
   const cloud = { ...(appearance.cloud || DEFAULT_CLOUD_STYLE) };
   const cloudColors = dlg.querySelector('[aria-label="Cloud colors"]');
@@ -11142,6 +11204,14 @@ function showNodeSettings(n, { schedule = false } = {}) {
       }
     }
     if (!form.reportValidity()) return;
+    const styleSource = selectedStyleSource();
+    const styleTarget = matchingPillStyleNode(n, styleSource) || n._source || n.parent;
+    if (styleSource !== (n.pillStyleSource ?? null) && createsPillStyleCycle(n, styleTarget)) {
+      selectTab(0);
+      stylePicker.setCustomValidity('Choose a note that does not inherit its style from this note.');
+      stylePicker.reportValidity();
+      return;
+    }
     const choices = fields.choiceOptions.value.trim() || undefined;
     if (choices && choices !== n.choiceOptionsFormula) {
       let issue = '';
@@ -11186,6 +11256,7 @@ function showNodeSettings(n, { schedule = false } = {}) {
     }
     appearance.bodyFrameInvisible = fields.bodyFrameInvisible.checked;
     appearance.frameShadow = fields.frameShadow.checked;
+    n.pillStyleSource = styleSource ?? undefined;
     appearance.pillColors = sanitizePillColors(pillColors);
     const cloudVisibilityChanged = !!appearance.cloud !== fields.cloud.checked;
     appearance.cloud = fields.cloud.checked ? cloud : null;
@@ -14160,6 +14231,7 @@ function copyNodeBranch(originals) {
       copy.el.classList.add('shadow');
     }
     if (copy.nodeLinkId != null) copy.nodeLinkId = remap(copy.nodeLinkId);
+    if (Number.isSafeInteger(copy.pillStyleSource)) copy.pillStyleSource = remap(copy.pillStyleSource);
     if (copy.taskSchedule?.calendarId != null) copy.taskSchedule.calendarId = remap(copy.taskSchedule.calendarId);
     if (copy.calendarSources) copy.calendarSources = copy.calendarSources.map(link => ({ ...link, id: remap(link.id) }));
     for (const edge of copy.crossEdges || []) edge.to = remap(edge.to);
@@ -27834,6 +27906,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
     const owner = detachShadow ? source._source || source : source;
     const { id, parentId, inBody, ...fields } = sanitizeMapNode({
       ...owner, ...detachedShadowAppearance(source),
+      pillStyleSource: detachShadow ? undefined : source.pillStyleSource,
       _inBody: source._inBody, isNestedMapRoot: source.isNestedMapRoot, attachmentAnchor: source.attachmentAnchor
     });
     return { ...fields, folded: source.folded, bodyW: source.bodyW, bodyH: source.bodyH, pillW: source.pillW,
@@ -28071,8 +28144,8 @@ function guardedObserver(name, callback, maxCalls = 50) {
     }
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
-  const SCHEMA_VERSION = 22;
-  const MINDNOTE_VERSION = '1.0.210';
+  const SCHEMA_VERSION = 23;
+  const MINDNOTE_VERSION = '1.0.211';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -28139,6 +28212,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
 
 
   function jmmSchemaVersion(records) {
+    if (records.some(node => node.pillStyleSource != null)) return 23;
     if (records.some(node => node.laneProgress != null || node.taskEffort != null)) return 22;
     if (records.some(node => node.calendarSources?.length || node.taskSchedule?.reminder != null ||
         node.calendarEvent?.remindInApp || node.calendarEvents?.some(event => event.remindInApp))) return 21;
@@ -28986,6 +29060,14 @@ function guardedObserver(name, callback, maxCalls = 50) {
           const parent = records.get(record.parentId);
           record.inBody = !!(parent && record.inBody && (record.isNestedMapRoot || parent.inBody));
           if (!parent) record.isNestedMapRoot = false;
+          if (Number.isSafeInteger(record.pillStyleSource) && !included.has(record.pillStyleSource)) {
+            delete record.pillStyleSource;
+            const live = liveById.get(id);
+            if (live && record.shadowSourceId == null) {
+              record.pillColors = sanitizePillColors(Object.fromEntries(PILL_COLOR_FIELDS.map(({ key }) =>
+                [key, pillColorFor(live, key) || pillThemeColor(live, key)])));
+            }
+          }
         }
         const external = referencesOf(id).filter(ref => !included.has(ref.targetId)).map(externalReference);
         if (external.length) {
@@ -37048,6 +37130,10 @@ ${document.getElementById('tablePresets').textContent}</style>
     if (branchFont) node.branchFont = branchFont;
     const pillColors = sanitizePillColors(raw.pillColors);
     if (pillColors) node.pillColors = pillColors;
+    if (raw.pillStyleSource === PILL_STYLE_PARENT ||
+        (Number.isSafeInteger(raw.pillStyleSource) && raw.pillStyleSource >= 0 && raw.pillStyleSource !== node.id)) {
+      node.pillStyleSource = raw.pillStyleSource;
+    }
     for (const key of ['name', 'dueDate', 'context', 'query', 'gtdView', 'queryText']) {
       if (typeof raw[key] === 'string') node[key] = raw[key];
     }
@@ -39371,6 +39457,11 @@ ${document.getElementById('tablePresets').textContent}</style>
       updateRollButtons([node]);
     }
     if (mounts.size) applyDepthColors(mounts);
+    if ((membershipChanged || moved.length) && nodes.some(node => node.pillStyleSource != null)) {
+      for (const node of nodes) {
+        if (updatePillColors(node)) visible ||= nodeInViewport(node);
+      }
+    }
     const named = namedFormulaNodes(nodes);
     for (const { node, keys } of changes) {
       if (keys.includes('titleHtml') && node.titleHtml.includes('formula')) {
@@ -42027,6 +42118,7 @@ function resolveCrossLink(target) {
 function convertShadow(shadow) {
   if (!shadow || !shadow._isShadow || !shadow._source) return;
   Object.assign(shadow, detachedShadowAppearance(shadow));
+  delete shadow.pillStyleSource;
   shadow._isShadow = false;
   shadow._convertible = false;
   if (shadow.el) shadow.el.classList.remove('shadow');
