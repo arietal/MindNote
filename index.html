@@ -4348,6 +4348,8 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     align-items: center; gap: 6px 10px; padding: 6px 10px; border: 1px solid #cedce7;
     border-radius: 6px; background: #f2f7fb; color: #26465d; font-size: 13px; }
   #driveCacheNotice[hidden], #driveCacheAction[hidden] { display: none; }
+  #driveCacheNotice[data-live] { inset-inline-start: auto; inset-inline-end: 10px; pointer-events: none; }
+  #driveCacheNotice[data-live]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #23864e; }
   #driveCacheAction { border: 1px solid #a7bfd2; border-radius: 4px; background: #fff;
     color: #174674; font: inherit; padding: 3px 8px; cursor: pointer; }
   .main-bar button:hover { background: #eee; }
@@ -28066,7 +28068,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 22;
-  const MINDNOTE_VERSION = '1.0.208';
+  const MINDNOTE_VERSION = '1.0.209';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -37881,15 +37883,15 @@ ${document.getElementById('tablePresets').textContent}</style>
   const driveCacheAction = document.getElementById('driveCacheAction');
   let libraryStore = 'local';
   let driveAccount = null;
-  let driveToken = '';
-  let driveTokenExpires = 0;
+  let webDriveSession = null;
+  const webDriveSessionErrors = new WeakMap();
   let driveNative = false;
   let driveAuthorization, driveConnecting = false;
   let nextDriveResume = 0;
   let driveSyncScheduled = false;
   let driveStatus = '';
   let driveConflicts = new Map();
-  let cachedWebDriveMap = null;
+  let driveMapView = null;
 
   const hostedDriveAvailable = location.protocol === 'https:' ||
     (location.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(location.hostname));
@@ -37920,47 +37922,74 @@ ${document.getElementById('tablePresets').textContent}</style>
     try {
       const saved = JSON.parse(sessionStorage.getItem(webDriveSessionKey));
       if (!saved) return;
-      if (saved.clientId !== googleWebClientId(false, false) || !saved.accessToken ||
-          typeof saved.accessToken !== 'string' || !Number.isFinite(saved.expiresAt) ||
-          saved.expiresAt <= Date.now() || typeof saved.account?.user?.permissionId !== 'string' ||
+      if (saved.clientId !== googleWebClientId(false, false) || typeof saved.account?.user?.permissionId !== 'string' ||
           !saved.account.user.permissionId) {
         writeWebDriveSession(null);
         return;
       }
       driveAccount = saved.account;
-      driveToken = saved.accessToken;
-      driveTokenExpires = saved.expiresAt;
+      if (typeof saved.accessToken === 'string' && saved.accessToken &&
+          Number.isFinite(saved.expiresAt) && saved.expiresAt > Date.now()) {
+        webDriveSession = saved;
+      } else writeWebDriveSession({ clientId: saved.clientId, account: saved.account });
     } catch { writeWebDriveSession(null); }
   }
+  function driveReady() {
+    return !!driveAccount && (driveNative || webDriveSession?.expiresAt > Date.now());
+  }
+  function updateDriveMapView(entry) {
+    if ((!driveNative && !hostedDriveAvailable) || !entry || entry.id !== activeJmmId || entry.id !== libraryActive) return;
+    if (entry.store === 'drive' && entry.drive?.account) {
+      if (driveMapView?.id !== entry.id || driveMapView.account !== entry.drive.account) {
+        driveMapView = { id: entry.id, account: entry.drive.account, checkedAt: 0 };
+      }
+      driveMapView.pending = entry.revision !== entry.drive.revision;
+    } else driveMapView = null;
+    renderDriveCacheNotice();
+  }
   function renderDriveCacheNotice() {
-    const cached = cachedWebDriveMap;
-    const visible = cached && cached.id === activeJmmId;
-    driveCacheNotice.hidden = !visible;
-    if (!visible) return;
+    const view = driveMapView;
+    if (!view || view.id !== activeJmmId) {
+      driveCacheNotice.hidden = true;
+      return;
+    }
     let message = 'Checking Google Drive…';
     let action = '';
+    let live = false;
     if (!navigator.onLine) message = 'Offline';
-    else if (!driveConnecting && driveAccount?.user.permissionId !== cached.account) {
-      message = driveAccount ? 'Connect the map’s Google account' : 'Reconnect to check Google Drive';
+    else if (driveConnecting) message = 'Connecting to Google Drive…';
+    else if (!driveReady() || driveAccount.user.permissionId !== view.account) {
+      message = driveReady() ? 'Connect the map’s Google account' : 'Reconnect to check Google Drive';
       action = 'Reconnect Drive';
-    } else if (!driveConnecting && cached.issue === 'conflict') {
+    } else if (view.issue === 'conflict') {
       message = 'Drive has competing versions';
       action = 'Open My maps';
-    } else if (!driveSyncScheduled && !driveConnecting && cached.issue === 'retry') {
-      message = 'Drive check failed';
+    } else if (!driveSyncScheduled && view.issue === 'retry') {
+      message = 'Drive unavailable';
       action = 'Retry';
-    } else if (!driveConnecting && !driveSyncScheduled && driveViewBusy()) {
+    } else if (editingNode || document.getElementById('calendarEventForm')) {
+      message = 'Drive sync paused while editing';
+    } else if (view.checkedAt && Date.now() - view.checkedAt <= 30000 && !view.pending && !view.issue) {
+      live = true;
+    } else if (!driveSyncScheduled && driveViewBusy()) {
       message = 'Waiting to apply the Drive check';
     }
-    const status = 'Cached copy · ' + message;
+    driveCacheNotice.hidden = false;
+    driveCacheNotice.toggleAttribute('data-live', live);
+    const status = live ? 'Drive live' :
+      (view.pending ? 'Changes saved on this device' : 'Cached copy') + ' · ' + message;
     if (driveCacheStatus.textContent !== status) driveCacheStatus.textContent = status;
     driveCacheAction.hidden = !action;
-    if (driveCacheAction.textContent !== action) driveCacheAction.textContent = action;
+    if (driveCacheAction.textContent !== action) {
+      driveCacheAction.textContent = action;
+      if (!driveNative && action === 'Reconnect Drive') loadGoogleSignIn().catch(() => {});
+    }
   }
-  function finishWebDriveCheck(id, issue) {
-    if (cachedWebDriveMap?.id !== id) return;
-    if (issue) cachedWebDriveMap.issue = issue;
-    else cachedWebDriveMap = null;
+  function finishDriveCheck(id, issue, pending = false) {
+    if (driveMapView?.id !== id) return;
+    driveMapView.checkedAt = issue ? 0 : Date.now();
+    driveMapView.issue = issue;
+    if (!issue) driveMapView.pending = pending;
     renderDriveCacheNotice();
   }
   function refreshDriveControls() {
@@ -37969,13 +37998,17 @@ ${document.getElementById('tablePresets').textContent}</style>
       tab.setAttribute('aria-pressed', String(tab.dataset.mapStore === libraryStore));
     }
     driveConnect.hidden = libraryStore !== 'drive';
-    driveConnect.textContent = driveAccount ? 'Reconnect Google Drive' : 'Connect Google Drive';
-    driveSyncButton.hidden = libraryStore !== 'drive' || !driveAccount;
+    driveConnect.textContent = driveReady() ? 'Reconnect Google Drive' : 'Connect Google Drive';
+    driveSyncButton.hidden = libraryStore !== 'drive' || !driveReady();
     driveDeviceName.hidden = driveSyncButton.hidden;
   }
   window.MindMap.enableNativeDrive = () => {
     driveNative = true;
     refreshDriveControls();
+    if (libraryActive) queueLibraryOperation(async () => {
+      const { maps } = await mapLibraryStorage('list');
+      updateDriveMapView(maps.find(entry => entry.id === activeJmmId));
+    }).catch(reportJournalError);
     resumeNativeDrive();
   };
   window.MindMap.finishDriveAuthorization = result => {
@@ -37985,14 +38018,14 @@ ${document.getElementById('tablePresets').textContent}</style>
     else if (result.error) pending?.reject(new Error(result.error));
     else pending?.resolve(false);
   };
-  async function authorizeDrive(interactive) {
+  async function authorizeDrive(interactive, expectedAccount) {
     if (driveNative) return new Promise((resolve, reject) => {
       driveAuthorization = { resolve, reject };
       location.href = interactive ? 'mindnote:drive-connect' : 'mindnote:drive-resume';
     });
     if (!interactive) return false;
     if (!hostedDriveAvailable) throw new Error('Open MindNote over HTTPS or use the Android app to connect Google Drive.');
-    const clientId = googleWebClientId(!driveAccount);
+    const clientId = googleWebClientId(!driveAccount && !expectedAccount);
     if (!clientId) return false;
     await loadGoogleSignIn();
     return new Promise((resolve, reject) => {
@@ -38005,7 +38038,8 @@ ${document.getElementById('tablePresets').textContent}</style>
         },
         error_callback: () => reject(new Error('Could not open Google sign-in. Allow the pop-up and try again.'))
       });
-      client.requestAccessToken({ prompt: 'select_account' });
+      const email = driveAccount?.user.permissionId === expectedAccount && driveAccount?.user.emailAddress;
+      client.requestAccessToken(email ? { prompt: '', login_hint: email } : { prompt: 'select_account' });
     });
   }
 
@@ -38570,24 +38604,30 @@ ${document.getElementById('tablePresets').textContent}</style>
     const reason = reasons[0];
     return new Error('Google Drive request failed (' + status + (reason ? ', ' + reason : '') + ').');
   }
-  async function driveHttp(path, { method = 'GET', bytes, contentType, download = false, presence = false } = {}) {
+  function webDriveResponseError(status, data, session) {
+    const error = Object.assign(driveResponseError(status, data), { status });
+    if (status === 401) webDriveSessionErrors.set(error, session);
+    return error;
+  }
+  async function driveHttp(path, { method = 'GET', bytes, contentType, download = false, presence = false,
+    session = webDriveSession } = {}) {
     if (driveNative) {
       const send = () => mapLibraryStorage('drive-http', { path, method, contentType, download }, bytes);
       const result = await (presence ? queueLibraryOperation(send) : send());
       if (result.driveStatus) throw Object.assign(driveResponseError(result.driveStatus, result.driveError), { status: result.driveStatus });
       return download ? result.bytes : result.data;
     }
-    if (!driveToken || Date.now() >= driveTokenExpires) {
-      throw Object.assign(new Error('Reconnect Google Drive to continue syncing.'), { status: 401 });
+    if (!session || !(session.expiresAt > Date.now())) {
+      throw webDriveResponseError(401, null, session);
     }
-    const headers = { Authorization: 'Bearer ' + driveToken };
+    const headers = { Authorization: 'Bearer ' + session.accessToken };
     if (contentType) headers['Content-Type'] = contentType;
     const response = await fetch('https://www.googleapis.com' + path, {
       method, headers, body: bytes, redirect: 'error', signal: AbortSignal.timeout(presence ? 8000 : 60000)
     });
     if (!response.ok) {
       const data = await response.json().catch(() => null);
-      throw Object.assign(driveResponseError(response.status, data?.error), { status: response.status });
+      throw webDriveResponseError(response.status, data?.error, session);
     }
     if (!download) return response.json();
     const reader = response.body.getReader();
@@ -38712,7 +38752,7 @@ ${document.getElementById('tablePresets').textContent}</style>
 
   function presenceContext() {
     if (document.hidden || libraryDialog.open || !navigator.onLine ||
-        activeJmmId !== libraryActive || !driveAccount || !presenceMaps.has(activeJmmId)) return null;
+        activeJmmId !== libraryActive || !driveReady() || !presenceMaps.has(activeJmmId)) return null;
     return { account: driveAccount.user.permissionId, map: activeJmmId };
   }
 
@@ -38853,7 +38893,12 @@ ${document.getElementById('tablePresets').textContent}</style>
 
   async function pollDrivePresence(context) {
     const device = presenceDevice();
-    await publishDrivePresence(context, device);
+    try {
+      await publishDrivePresence(context, device);
+    } catch (error) {
+      if (error.status === 401) throw error;
+      // A missing or unwritable publisher must not hide other devices.
+    }
     const current = presenceContext();
     if (!current || current.map !== context.map || current.account !== context.account) return;
     const cutoff = new Date(Date.now() - presenceLifetime).toISOString();
@@ -38892,7 +38937,7 @@ ${document.getElementById('tablePresets').textContent}</style>
     const context = presenceContext();
     showDrivePresence(context);
     const publisher = presencePublisher;
-    const leaving = libraryDialog.open && !document.hidden && navigator.onLine &&
+    const leaving = libraryDialog.open && !document.hidden && navigator.onLine && driveReady() &&
       (driveNative || document.hasFocus()) && publisher?.file && publisher.focus &&
       publisher.account === driveAccount?.user.permissionId;
     if ((!context && !leaving) || driveConnecting || presenceBusy || Date.now() < presenceRetryAt) return;
@@ -39430,10 +39475,11 @@ ${document.getElementById('tablePresets').textContent}</style>
       }
       refreshedView = { id, data: JSON.stringify(snapshotJmmMap({ finishEditing: false }).map), visible };
     }
-    await mapLibraryStorage('save', { id, changes: {
+    const entry = await mapLibraryStorage('save', { id, changes: {
       name: map.name || file.name, store: 'drive', revision, drive: binding,
       updatedAt: merged ? Date.now() : Date.parse(file.modifiedTime) || Date.now()
     } }, bytes);
+    updateDriveMapView(entry);
     if (refreshedView && activeJmmId === id) {
       librarySaved = refreshedView;
       if (!libraryDialog.open && (conflict || merged || refreshedView.visible)) announceNoteAction(conflict ? 'Drive update loaded. Your edits were kept in Local.' :
@@ -39498,7 +39544,7 @@ ${document.getElementById('tablePresets').textContent}</style>
     return heads;
   }
   async function syncDriveMaps() {
-    if (!driveAccount) return false;
+    if (!driveReady()) return false;
     if (editingNode) {
       driveStatus = 'Finish editing to sync this map.';
       return false;
@@ -39536,12 +39582,14 @@ ${document.getElementById('tablePresets').textContent}</style>
             await mapLibraryStorage('save', { id, changes: { drive: { ...local.drive, conflict } } });
             changed = true;
           }
-          finishWebDriveCheck(id, 'conflict');
+          finishDriveCheck(id, 'conflict');
           continue;
         }
       }
+      let pending = false;
       if (!sameDriveVersion(local?.drive, file)) {
         if (!await pullDriveMap(id, file, local)) continue;
+        pending = driveMapView?.id === id && driveMapView.pending;
         changed = true;
       } else if (local.revision !== local.drive.revision) {
         const latest = await driveHttp(driveFilePath(file));
@@ -39552,13 +39600,14 @@ ${document.getElementById('tablePresets').textContent}</style>
         await retireDriveRevision(file, historyFolders);
         changed = true;
       }
-      finishWebDriveCheck(id);
+      finishDriveCheck(id, undefined, pending);
     }
     for (const entry of maps) {
       if (entry.store !== 'drive' || entry.drive?.account !== driveAccount.user.permissionId || revisions.has(entry.id)) continue;
-      await mapLibraryStorage('save', { id: entry.id, changes: { store: 'local', drive: null } });
+      const removed = await mapLibraryStorage('save', { id: entry.id, changes: { store: 'local', drive: null } });
+      updateDriveMapView(removed);
       driveStatus ||= 'A map removed from Drive was kept in Local on this device.';
-      finishWebDriveCheck(entry.id);
+      finishDriveCheck(entry.id);
       changed = true;
     }
     if (driveConflicts.size !== conflicts.size || [...conflicts.keys()].some(id => !driveConflicts.has(id))) changed = true;
@@ -39570,18 +39619,18 @@ ${document.getElementById('tablePresets').textContent}</style>
       return await syncDriveMaps();
     } catch (error) {
       handleDriveSessionError(error);
-      if (cachedWebDriveMap && cachedWebDriveMap.account === driveAccount?.user.permissionId) {
-        finishWebDriveCheck(cachedWebDriveMap.id, 'retry');
+      if (driveReady() && driveMapView?.account === driveAccount.user.permissionId) {
+        finishDriveCheck(driveMapView.id, 'retry');
       }
       throw error;
     }
   }
-  async function connectLibraryDrive(interactive) {
+  async function connectLibraryDrive(interactive, expectedAccount) {
     if (driveConnecting) return;
     driveConnecting = true;
     renderDriveCacheNotice();
     try {
-      const authorization = await authorizeDrive(interactive);
+      const authorization = await authorizeDrive(interactive, expectedAccount);
       if (!authorization) {
         if (!interactive) {
           driveStatus = 'Reconnect Google Drive to sync cached maps.';
@@ -39589,24 +39638,32 @@ ${document.getElementById('tablePresets').textContent}</style>
         }
         return;
       }
-      await runLibraryTask(async () => {
-        if (!driveNative) {
-          driveAccount = null;
-          writeWebDriveSession(null);
-          driveToken = authorization.accessToken;
-          driveTokenExpires = authorization.expiresAt;
-        }
-        const account = await driveHttp(drivePath('about', { fields: 'user(permissionId,displayName)' }));
+      const run = expectedAccount ? queueLibraryOperation : runLibraryTask;
+      await run(async () => {
+        const account = await driveHttp(drivePath('about', { fields: 'user(permissionId,displayName,emailAddress)' }),
+          { session: authorization });
         if (!account.user?.permissionId) throw new Error('Could not identify the Google Drive account.');
+        if (expectedAccount && account.user.permissionId !== expectedAccount) {
+          throw new Error('Choose the Google account connected to this map.');
+        }
         driveAccount = account;
-        if (!driveNative) writeWebDriveSession({ ...authorization, account });
+        if (!driveNative) {
+          webDriveSession = { ...authorization, account };
+          writeWebDriveSession(webDriveSession);
+        }
+        driveStatus = '';
+        presenceRetryAt = 0;
         localStorage.setItem('mindnote-drive-connected', 'yes');
-        await checkDriveMaps();
-        await refreshLibrary();
+        try {
+          await checkDriveMaps();
+        } finally {
+          await refreshLibrary();
+        }
       });
     } finally {
       driveConnecting = false;
       renderDriveCacheNotice();
+      scheduleDrivePresence();
     }
   }
   function resumeNativeDrive() {
@@ -39620,17 +39677,22 @@ ${document.getElementById('tablePresets').textContent}</style>
   }
   function handleDriveSessionError(error) {
     if (error.status !== 401) return;
-    driveAccount = null;
-    driveToken = '';
-    driveTokenExpires = 0;
-    writeWebDriveSession(null);
+    if (driveNative) driveAccount = null;
+    else {
+      if (!webDriveSession || (webDriveSessionErrors.has(error) && webDriveSessionErrors.get(error) !== webDriveSession)) return;
+      writeWebDriveSession({ clientId: webDriveSession.clientId, account: driveAccount });
+      webDriveSession = null;
+    }
+    presenceSnapshot = null;
+    showDrivePresence(null);
     driveStatus = 'Reconnect Google Drive to continue syncing.';
     nextDriveResume = Date.now() + 5000;
     refreshDriveControls();
     renderDriveCacheNotice();
   }
   function scheduleDriveSync() {
-    if (!driveAccount) {
+    if (!driveReady()) {
+      if (!driveNative && webDriveSession && !driveConnecting) handleDriveSessionError({ status: 401 });
       resumeNativeDrive();
       renderDriveCacheNotice();
       return;
@@ -39658,7 +39720,7 @@ ${document.getElementById('tablePresets').textContent}</style>
   }
   async function transferLibraryMap(entry, move) {
     const cloud = entry.store === 'drive';
-    if (!driveAccount && (!cloud || move)) throw new Error('Connect Google Drive first.');
+    if (!driveReady() && (!cloud || move)) throw new Error('Connect Google Drive first.');
     if (activeJmmId === entry.id) await saveCurrentLibraryMap({ finishEditing: true });
     entry = (await mapLibraryStorage('list')).maps.find(map => map.id === entry.id) || entry;
     const { bytes } = await mapLibraryStorage('read', { id: entry.id });
@@ -39693,7 +39755,7 @@ ${document.getElementById('tablePresets').textContent}</style>
   }
 
   async function showDriveHistory(entry) {
-    if (!driveAccount || entry.drive?.account !== driveAccount.user.permissionId) {
+    if (!driveReady() || entry.drive?.account !== driveAccount.user.permissionId) {
       throw new Error('Connect the Google Drive account for this map to view its revision history.');
     }
     const query = driveDocumentQuery(entry.id);
@@ -39834,7 +39896,7 @@ ${document.getElementById('tablePresets').textContent}</style>
   }
 
   async function reviewDriveRecovery(entry, file) {
-    if (!driveAccount || entry.drive?.account !== driveAccount.user.permissionId) {
+    if (!driveReady() || entry.drive?.account !== driveAccount.user.permissionId) {
       throw new Error('Connect the Google Drive account for this map.');
     }
     if (file.size > MAX_JMM_BYTES + 8192) throw new Error('Recovery bundle exceeds the size limit.');
@@ -39875,7 +39937,7 @@ ${document.getElementById('tablePresets').textContent}</style>
     libraryHistory.replaceChildren(heading, summary);
     const back = jmmDialogButton(libraryHistory, 'Back to history', () => runLibraryTask(() => showDriveHistory(entry)));
     jmmDialogButton(libraryHistory, 'Apply recovery', () => runLibraryTask(async () => {
-      if (!driveAccount || entry.drive?.account !== driveAccount.user.permissionId) throw new Error('Reconnect Google Drive.');
+      if (!driveReady() || entry.drive?.account !== driveAccount.user.permissionId) throw new Error('Reconnect Google Drive.');
       if (entry.id === activeJmmId && driveViewBusy()) throw new Error('Finish editing the map before applying recovery.');
       await saveCurrentLibraryMap();
       const { maps } = await mapLibraryStorage('list');
@@ -39957,9 +40019,14 @@ ${document.getElementById('tablePresets').textContent}</style>
     libraryHistory.hidden = false;
     close.focus();
   }
-  window.addEventListener('online', scheduleDriveSync);
-  window.addEventListener('offline', renderDriveCacheNotice);
-  window.addEventListener('focus', scheduleDriveSync);
+  for (const event of ['online', 'focus']) window.addEventListener(event, () => {
+    scheduleDriveSync();
+    scheduleDrivePresence();
+  });
+  window.addEventListener('offline', () => {
+    renderDriveCacheNotice();
+    showDrivePresence(null);
+  });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) scheduleDriveSync(); });
   setInterval(scheduleDriveSync, 5000);
   document.addEventListener('visibilitychange', scheduleDrivePresence);
@@ -39996,6 +40063,7 @@ ${document.getElementById('tablePresets').textContent}</style>
     if (checkpoint && sameJmmValue(checkpoint, captureJournalCheckpoint(journal))) journal.checkpointDirty = false;
     librarySaved = { id, data, thumbnail: thumbnail || previous?.thumbnail };
     librarySaveError = '';
+    updateDriveMapView(entry);
     return entry;
   }
   function scheduleLibrarySave() {
@@ -40009,8 +40077,7 @@ ${document.getElementById('tablePresets').textContent}</style>
     clearTimeout(librarySaveTimer);
     queueLibraryOperation(async () => {
       const entry = await saveCurrentLibraryMap();
-      if (driveAccount && entry?.store === 'drive' && entry.drive?.account === driveAccount.user.permissionId &&
-          entry.revision !== entry.drive.revision) scheduleDriveSync();
+      if (entry?.store === 'drive' && entry.revision !== entry.drive?.revision) scheduleDriveSync();
     }).catch(error => {
       librarySaveError = 'Could not save the current map. ' + error.message;
       libraryStatus.textContent = librarySaveError;
@@ -40032,18 +40099,20 @@ ${document.getElementById('tablePresets').textContent}</style>
     librarySession = session;
     replayMapJournal(await readMapJournal(libraryActive));
   }
-  async function switchLibraryMap(map, layout, { reflowSavedLayout = false, journalCheckpoint } = {}) {
+  async function switchLibraryMap(map, layout, { entry, journalCheckpoint } = {}) {
     const id = map.documentId;
     const journal = await readMapJournal(id, journalCheckpoint);
     if (layout) MindMap.offerJmmLayout(id, layout);
     const session = createJmmId();
     await mapLibraryStorage('activate', { id, session });
-    loadJsonData(map, { reflowSavedLayout });
+    loadJsonData(map, { reflowSavedLayout: entry?.store === 'drive' });
     libraryActive = id;
     librarySession = session;
     librarySaved = { id, data: JSON.stringify(snapshotJmmMap({ finishEditing: false }).map) };
     replayMapJournal(journal);
     MindMap.markRecoveryChanged();
+    if (entry) updateDriveMapView(entry);
+    else renderDriveCacheNotice();
   }
   window.MindMap.openExternalReference = reference => queueLibraryOperation(async () => {
     const id = mapDocumentId(reference.documentId);
@@ -40060,7 +40129,8 @@ ${document.getElementById('tablePresets').textContent}</style>
         if (mapDocumentId(map.documentId) !== id) throw new Error('Invalid library map');
         if (!map.nodes.some(node => Number(node.id) === reference.targetId)) throw new Error('The source node is missing from the owning map.');
         await keepCurrentLibraryMap();
-        await switchLibraryMap(map, layout, { reflowSavedLayout: entry.store === 'drive', journalCheckpoint });
+        await switchLibraryMap(map, layout, { entry, journalCheckpoint });
+        scheduleDriveSync();
       }
       const target = nodes.find(node => node.id === reference.targetId);
       if (!target) throw new Error('The source node is missing from the owning map.');
@@ -40089,8 +40159,8 @@ ${document.getElementById('tablePresets').textContent}</style>
     });
     const changes = { name: name.slice(0, 160), updatedAt: Date.now(), journalCheckpoint: journalCheckpoint(id, { epoch: createJmmId() }) };
     if (!existing) changes.folderId = targetLibraryFolder();
-    await mapLibraryStorage('save', { id, changes }, archive.bytes);
-    await switchLibraryMap({ ...source, documentId: id, name }, layout, { journalCheckpoint: changes.journalCheckpoint });
+    const entry = await mapLibraryStorage('save', { id, changes }, archive.bytes);
+    await switchLibraryMap({ ...source, documentId: id, name }, layout, { entry, journalCheckpoint: changes.journalCheckpoint });
     libraryDialog.close();
   }
   window.MindMap.importNativeLibraryMap = layout => {
@@ -40157,12 +40227,13 @@ ${document.getElementById('tablePresets').textContent}</style>
         }
         if (entry.id !== libraryActive || entry.id !== activeJmmId) {
           await keepCurrentLibraryMap();
-          const { bytes, layout, journalCheckpoint } = await mapLibraryStorage('read', { id: entry.id });
+          const { bytes, layout, journalCheckpoint, entry: saved } = await mapLibraryStorage('read', { id: entry.id });
           const map = decodeJmmBytes(bytes);
           if (mapDocumentId(map.documentId) !== entry.id) throw new Error('Invalid library map');
-          await switchLibraryMap(map, layout, { reflowSavedLayout: entry.store === 'drive', journalCheckpoint });
+          await switchLibraryMap(map, layout, { entry: saved || entry, journalCheckpoint });
         }
         libraryDialog.close();
+        scheduleDriveSync();
       });
       const image = document.createElement(entry.thumbnail?.startsWith('data:image/png;base64,') ? 'img' : 'span');
       image.className = 'map-library-thumbnail';
@@ -40235,13 +40306,14 @@ ${document.getElementById('tablePresets').textContent}</style>
       libraryCards.appendChild(card);
     }
     libraryStatus.textContent = librarySaveError || (libraryStore === 'drive'
-      ? driveStatus || (driveAccount ? (maps.length ? '' : 'Move or copy a map from Local to start syncing.')
+      ? driveStatus || (driveReady() ? (maps.length ? '' : 'Move or copy a map from Local to start syncing.')
         : 'Connect Google Drive to sync this store. Cached maps can still be opened.')
       : (maps.length ? '' : (libraryCatalog.maps.some(entry => !entry.store || entry.store === 'local')
         ? 'No maps match these filters.' : 'Create a map or import a JMM to get started.')));
   }
   async function refreshLibrary() {
     libraryCatalog = await mapLibraryStorage('list');
+    updateDriveMapView(libraryCatalog.maps.find(entry => entry.id === activeJmmId));
     rememberPresenceMaps(libraryCatalog.maps);
     const folder = libraryFolder.options.length ? libraryFolder.value : '*';
     fillLibrarySelect(libraryFolder, libraryFolderOptions(true), folder);
@@ -40448,16 +40520,16 @@ ${document.getElementById('tablePresets').textContent}</style>
   };
   driveSyncButton.onclick = () => runLibraryTask(async () => {
     await checkDriveMaps();
-    driveStatus ||= cachedWebDriveMap?.id === activeJmmId
+    driveStatus ||= driveMapView?.id === activeJmmId && (!driveMapView.checkedAt || driveMapView.pending)
       ? 'The open map is still showing a cached copy.' : 'Google Drive is up to date.';
     await refreshLibrary();
   });
   driveCacheAction.onclick = () => {
-    const cached = cachedWebDriveMap;
-    if (!cached || cached.id !== activeJmmId) return;
-    if (driveAccount?.user.permissionId !== cached.account) {
-      connectLibraryDrive(true).catch(error => announceNoteAction(error.message));
-    } else if (cached.issue === 'conflict') {
+    const view = driveMapView;
+    if (!view || view.id !== activeJmmId) return;
+    if (!driveReady() || driveAccount.user.permissionId !== view.account) {
+      connectLibraryDrive(true, view.account).catch(error => announceNoteAction(error.message));
+    } else if (view.issue === 'conflict') {
       libraryStore = 'drive';
       openMapLibrary();
     } else {
@@ -40502,10 +40574,8 @@ ${document.getElementById('tablePresets').textContent}</style>
       libraryActive = id;
       librarySaved = { id, data: JSON.stringify(snapshotJmmMap({ finishEditing: false }).map) };
       replayMapJournal(journal);
-      if (hostedDriveAvailable && entry?.store === 'drive' && entry.drive?.account) {
-        cachedWebDriveMap = { id, account: entry.drive.account };
-        renderDriveCacheNotice();
-      }
+      updateDriveMapView(entry);
+      if (entry?.store === 'drive') rememberPresenceMaps([entry]);
       if (journal?.checkpointDirty) await saveCurrentLibraryMap();
     }).then(scheduleDriveSync).catch(reportJournalError);
   }
