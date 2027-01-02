@@ -3077,7 +3077,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
 </script>
 <style id="mindnoteStyles">
   html, body { margin: 0; height: 100%; background: #f5f5f5; overflow: hidden; font-family: sans-serif; color: #222; }
-  #canvas { position: absolute; top: 40px; left: 0; right: 0; bottom: 0; overflow: auto; background-attachment: local; z-index: 1; }
+  #canvas { position: absolute; top: 40px; left: 0; right: 0; bottom: var(--drive-notice-inset, 0px); overflow: auto; background-attachment: local; z-index: 1; }
   :root { --map-taskbar-height: calc(48px + env(safe-area-inset-bottom, 0px)); }
   #mapTaskbar {
     position: fixed; inset: auto 0 0; z-index: 105; box-sizing: border-box;
@@ -3087,7 +3087,7 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     border-top: 1px solid #b8c6d4; background: #edf3f9;
   }
   #mapTaskbar[hidden], body:has(#maxOverlay.open) #mapTaskbar, [data-map-minimized] { display: none !important; }
-  #mapTaskbar:not([hidden]) ~ #canvas { bottom: var(--map-taskbar-height); }
+  #mapTaskbar:not([hidden]) ~ #canvas { bottom: max(var(--map-taskbar-height), var(--drive-notice-inset, 0px)); }
   #mapTaskbar > button {
     display: inline-flex; align-items: center; flex: 0 0 auto;
     max-width: min(22ch, 48vw); height: 34px; padding: 0 10px;
@@ -4344,13 +4344,17 @@ gAFzehcAY21hcHMvVW5pS1MtVVRGOC1WLmJjbWFwUEsBAhQDFAAAAAgAAAAhALmpNWWKAAAApgAAAA0A
     max-width: calc(100vw - 48px); padding: 8px 12px; color: #fff; background: #333;
     border-radius: 6px; z-index: 1100; pointer-events: none; font-size: 13px; }
   #noteActionStatus:empty { display: none; }
-  #driveCacheNotice { position: fixed; top: 48px; inset-inline-start: 10px; z-index: 425; pointer-events: none;
+  #driveCacheNotice { position: fixed; top: var(--drive-notice-top, 48px); inset-inline-start: 10px; z-index: 425; pointer-events: none;
     max-width: calc(100vw - 20px); box-sizing: border-box; display: flex; flex-wrap: wrap;
     align-items: center; gap: 6px 10px; padding: 6px 10px; border: 1px solid #cedce7;
     border-radius: 6px; background: #f2f7fb; color: #26465d; font-size: 13px; }
   #driveCacheNotice[hidden], #driveCacheAction[hidden] { display: none; }
   #driveCacheNotice[data-live] { inset-inline-start: auto; inset-inline-end: 10px; }
   #driveCacheNotice[data-live]::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #23864e; }
+  #driveCacheNotice[data-docked] { top: auto; inset-inline: auto;
+    right: max(var(--drive-notice-right), calc(10px + env(safe-area-inset-right, 0px)));
+    bottom: max(var(--drive-notice-bottom), calc(8px + env(safe-area-inset-bottom, 0px)));
+    max-width: var(--drive-notice-width); }
   #driveCacheAction { border: 1px solid #a7bfd2; border-radius: 4px; background: #fff;
     color: #174674; font: inherit; padding: 3px 8px; cursor: pointer; pointer-events: auto; }
   .main-bar button:hover { background: #eee; }
@@ -17402,14 +17406,31 @@ let maxOverlay = null;
 let fullScreenMotion = null;
 const maxToolbars = ['mainBar', 'editBar', 'annBar', 'penBar', 'penStyleBar'].map(id => document.getElementById(id));
 const maxHeaderResize = new ResizeObserver(fitMaximized);
+let driveNoticeInset = 0;
 
 function positionDriveCacheNotice(headerBottom) {
   const notice = document.getElementById('driveCacheNotice');
-  if (!notice || notice.hidden) return;
-  const bottom = headerBottom ?? Math.max(...maxToolbars.map(bar => bar.getBoundingClientRect().bottom),
-    document.getElementById('breadcrumbBar')?.getBoundingClientRect().bottom ?? 0);
-  const top = Math.ceil(bottom) + 8 + 'px';
-  if (notice.style.top !== top) notice.style.top = top;
+  if (!notice) return;
+  const docked = !notice.hidden && maxToolbars.slice(1).some(bar => bar.offsetHeight > 0);
+  notice.toggleAttribute('data-docked', docked);
+  let inset = 0;
+  if (docked) {
+    const { width = innerWidth, height = innerHeight, offsetLeft = 0, offsetTop = 0 } = window.visualViewport || {};
+    const bottom = Math.min(offsetTop + height, mapTaskbar.offsetHeight ? mapTaskbar.getBoundingClientRect().top : innerHeight);
+    notice.style.setProperty('--drive-notice-right', Math.max(0, innerWidth - offsetLeft - width) + 10 + 'px');
+    notice.style.setProperty('--drive-notice-bottom', Math.max(0, innerHeight - bottom) + 8 + 'px');
+    notice.style.setProperty('--drive-notice-width', Math.max(0, width - 20) + 'px');
+    inset = Math.ceil(innerHeight - notice.getBoundingClientRect().top) + 8;
+  } else if (!notice.hidden) {
+    const bottom = headerBottom ?? Math.max(...maxToolbars.map(bar => bar.getBoundingClientRect().bottom),
+      document.getElementById('breadcrumbBar')?.getBoundingClientRect().bottom ?? 0);
+    notice.style.setProperty('--drive-notice-top', Math.ceil(bottom) + 8 + 'px');
+  }
+  if (inset === driveNoticeInset) return;
+  driveNoticeInset = inset;
+  document.body.style.setProperty('--drive-notice-inset', inset + 'px');
+  if (!editorMaximized) scheduleEditingFit();
+  else if (headerBottom === undefined) fitMaximized();
 }
 
 function maximizeTarget() {
@@ -17487,7 +17508,8 @@ function fitMaximized() {
     top = breadcrumb.getBoundingClientRect().bottom;
   }
   positionDriveCacheNotice(top);
-  const height = Math.max(120, (vv ? vv.height : window.innerHeight) - top);
+  const height = driveNoticeInset ? Math.max(0, innerHeight - driveNoticeInset - top)
+    : Math.max(120, (vv?.height ?? innerHeight) - top);
   maxOverlay.style.top = top + 'px';
   maxOverlay.style.left = '0';
   maxOverlay.style.right = '0';
@@ -28322,7 +28344,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 23;
-  const MINDNOTE_VERSION = '1.0.214';
+  const MINDNOTE_VERSION = '1.0.215';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
@@ -38090,8 +38112,11 @@ ${document.getElementById('tablePresets').textContent}</style>
   const driveCacheNotice = document.getElementById('driveCacheNotice');
   const driveCacheStatus = document.getElementById('driveCacheStatus');
   const driveCacheAction = document.getElementById('driveCacheAction');
-  const driveNoticeResize = new ResizeObserver(() => requestAnimationFrame(() => positionDriveCacheNotice()));
-  maxToolbars.forEach(bar => driveNoticeResize.observe(bar, { box: 'border-box' }));
+  const repositionDriveNotice = () => positionDriveCacheNotice();
+  const driveNoticeResize = new ResizeObserver(() => requestAnimationFrame(repositionDriveNotice));
+  for (const element of [...maxToolbars, mapTaskbar, driveCacheNotice]) driveNoticeResize.observe(element, { box: 'border-box' });
+  window.visualViewport?.addEventListener('resize', repositionDriveNotice);
+  window.visualViewport?.addEventListener('scroll', repositionDriveNotice);
   let libraryStore = 'local';
   let driveAccount = null;
   let webDriveSession = null;
@@ -38162,6 +38187,7 @@ ${document.getElementById('tablePresets').textContent}</style>
     const view = driveMapView;
     if (!view || view.id !== activeJmmId) {
       driveCacheNotice.hidden = true;
+      positionDriveCacheNotice();
       return;
     }
     let message = 'Checking Google Drive…';
