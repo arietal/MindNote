@@ -6939,11 +6939,14 @@ function matchingPillStyleNode(node, source = node.pillStyleSource) {
   return card?._isShadow ? card.parent : null;
 }
 
-function createsPillStyleCycle(node, source) {
+function createsPillStyleCycle(node, source, automaticNodes) {
   const visited = new Set([node]);
-  for (let current = source; current; current = matchingPillStyleNode(current) || current._source || current.parent) {
+  let current = source;
+  while (current) {
     if (visited.has(current)) return true;
     visited.add(current);
+    const choice = automaticNodes?.has(current) ? null : current.pillStyleSource;
+    current = matchingPillStyleNode(current, choice) || current._source || current.parent;
   }
   return false;
 }
@@ -8345,6 +8348,7 @@ function inheritNodeProperties(node, creator) {
   const appearance = creator._source || creator;
   const background = node._source ? null : nodeBodyBackground(creator);
   const cloud = node._source ? null : cloudFor(creator);
+  const copyTaskOptions = node._isShadow || node.parent !== creator;
   Object.assign(node, {
     pillShape: appearance.pillShape || 'rectangle',
     titleHidden: !!appearance.titleHidden,
@@ -8353,9 +8357,9 @@ function inheritNodeProperties(node, creator) {
     background: background ? { ...background } : null,
     cloud: cloud ? { ...cloud, board: node.type === 'board' && !!cloud.board } : null,
     layoutMode: creator.layoutMode || 'flow',
-    checkEnabled: !!creator.checkEnabled,
-    checkProgress: !!creator.checkProgress,
-    checkSummary: !!creator.checkSummary,
+    checkEnabled: copyTaskOptions && !!creator.checkEnabled,
+    checkProgress: copyTaskOptions && !!creator.checkProgress,
+    checkSummary: copyTaskOptions && !!creator.checkSummary,
     dueDate: creator.dueDate,
     context: creator.context,
     tags: creator.tags?.slice()
@@ -10383,7 +10387,7 @@ function showSelectedNodesMenu(anchor) {
   };
   const owners = [...new Set(selection.map(node => node._source || node))];
   if (selection.every(node => !isReadingNote(node)) && owners.every(node => !isReadingNote(node))) {
-    action('Style selected nodes', MENU_ICONS.settings, () => showSelectedNodeStyle(owners));
+    action('Style selected nodes', MENU_ICONS.settings, () => showSelectedNodeStyle(selection, owners));
   }
   if (selection.every(node => node.setRolled && !calendarMonthForDay(node))) {
     for (const [rolledUp, label] of [[true, 'Roll up selected bodies'], [false, 'Unroll selected bodies']]) {
@@ -10398,7 +10402,9 @@ function showSelectedNodesMenu(anchor) {
   placeMenu(menu, anchor);
 }
 
-function showSelectedNodeStyle(owners) {
+function showSelectedNodeStyle(selection, owners) {
+  const categoryTargets = new Set(selection.filter(node => isMatrixRow(node) && !queryShadowOwner(node))
+    .flatMap(card => [card, card._source || card]));
   const dialog = document.createElement('dialog');
   dialog.id = 'nodeSettings';
   dialog.setAttribute('aria-labelledby', 'groupStyleTitle');
@@ -10413,6 +10419,13 @@ function showSelectedNodeStyle(owners) {
         <option value="">Keep current</option><option value="visible">Visible</option><option value="invisible">Invisible</option>
       </select></label>
       <fieldset><legend>Pill colors</legend>
+        ${categoryTargets.size ? `
+          <label class="property-check">
+            <input type="checkbox" name="resetCategoryColors" aria-describedby="group-category-colors-help">
+            Reset to category colors
+          </label>
+          <small id="group-category-colors-help">Resets all three pill colors and sets Style source to Automatic on selected Kanban cards and their planning notes.</small>
+        ` : ''}
         ${PILL_COLOR_FIELDS.map(({ key, label }) => `<div class="pill-color-row">
           <label for="group-${key}">${label}</label><select id="group-${key}" name="${key}">
             <option value="">Keep current</option><option value="auto">Match style source</option><option value="custom">Custom</option>
@@ -10427,6 +10440,7 @@ function showSelectedNodeStyle(owners) {
   </form>`;
   const form = dialog.querySelector('form');
   const fields = form.elements;
+  const reset = fields.resetCategoryColors;
   const custom = {};
   for (const { key } of PILL_COLOR_FIELDS) {
     const picker = fields[key + '-pick'];
@@ -10442,11 +10456,25 @@ function showSelectedNodeStyle(owners) {
       }
     };
   }
+  if (reset) reset.onchange = () => {
+    reset.setCustomValidity('');
+    for (const { key } of PILL_COLOR_FIELDS) {
+      fields[key].disabled = fields[key + '-pick'].disabled = reset.checked;
+    }
+  };
   form.onsubmit = event => {
     event.preventDefault();
-    const colors = Object.fromEntries(PILL_COLOR_FIELDS.filter(({ key }) => fields[key].value)
+    if (reset?.checked && [...categoryTargets].some(node => {
+      const target = matchingPillStyleNode(node, null) || node._source || node.parent;
+      return createsPillStyleCycle(node, target, categoryTargets);
+    })) {
+      reset.setCustomValidity('Change the category’s style source before resetting these cards. It currently depends on one of them.');
+      reset.reportValidity();
+      return;
+    }
+    const colors = Object.fromEntries(PILL_COLOR_FIELDS.filter(({ key }) => !fields[key].disabled && fields[key].value)
       .map(({ key }) => [key, fields[key].value === 'auto' ? 'auto' : custom[key]]));
-    const changes = owners.map(node => {
+    const byNode = new Map(owners.map(node => {
       const after = {};
       if (fields.shape.value) {
         if (isMatrixColumn(node)) after.matrixColumnShape = fields.shape.value === 'underline' ? undefined : fields.shape.value;
@@ -10454,6 +10482,17 @@ function showSelectedNodeStyle(owners) {
       }
       if (fields.frame.value) after.bodyFrameInvisible = fields.frame.value === 'invisible';
       if (Object.keys(colors).length) after.pillColors = sanitizePillColors({ ...node.pillColors, ...colors });
+      return [node, after];
+    }));
+    if (reset?.checked) {
+      for (const node of categoryTargets) {
+        const after = byNode.get(node) || {};
+        after.pillColors = Object.fromEntries(PILL_COLOR_FIELDS.map(({ key }) => [key, 'auto']));
+        after.pillStyleSource = undefined;
+        byNode.set(node, after);
+      }
+    }
+    const changes = [...byNode].map(([node, after]) => {
       const before = Object.fromEntries(Object.keys(after).map(key => [key, node[key]]));
       return { node, before, after };
     }).filter(({ before, after }) => JSON.stringify(before) !== JSON.stringify(after));
@@ -28145,7 +28184,7 @@ function guardedObserver(name, callback, maxCalls = 50) {
   };
   window.MindMap.clearNativeJmm = () => { nativeImport = null; };
   const SCHEMA_VERSION = 23;
-  const MINDNOTE_VERSION = '1.0.211';
+  const MINDNOTE_VERSION = '1.0.212';
 
   function visitFormulaCarets(source, apply) {
     if (typeof source !== 'string' || !source.includes('^')) return source;
